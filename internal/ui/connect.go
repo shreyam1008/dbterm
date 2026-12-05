@@ -260,7 +260,7 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 	}
 
 	addNetworkFields := func(typeName string) {
-		form.AddInputField(connLabelDSN, fieldValues[connFieldDSN], 72, nil, nil)
+		form.AddInputField(connLabelDSN, fieldValues[connFieldDSN], 0, nil, nil)
 		form.AddInputField(connLabelHost, fieldValues[connFieldHost], 30, nil, nil)
 		form.AddInputField(connLabelPort, fieldValues[connFieldPort], 10, nil, nil)
 		form.AddInputField(connLabelUser, fieldValues[connFieldUser], 30, nil, nil)
@@ -272,19 +272,19 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 	}
 
 	addSQLiteFields := func() {
-		form.AddInputField(connLabelFilePath, fieldValues[connFieldFilePath], 60, nil, nil)
+		form.AddInputField(connLabelFilePath, fieldValues[connFieldFilePath], 0, nil, nil)
 	}
 
 	addTursoFields := func() {
 		// Re-use 'Host' for the Database URL
-		form.AddInputField(connLabelHost, fieldValues[connFieldHost], 60, nil, nil)
-		form.AddPasswordField(connLabelAuthToken, fieldValues[connFieldAuthToken], 60, '*', nil)
+		form.AddInputField(connLabelHost, fieldValues[connFieldHost], 0, nil, nil)
+		form.AddPasswordField(connLabelAuthToken, fieldValues[connFieldAuthToken], 0, '*', nil)
 	}
 
 	addD1Fields := func() {
 		form.AddInputField(connLabelAccountID, fieldValues[connFieldAccountID], 40, nil, nil)
 		form.AddInputField(connLabelDatabaseID, fieldValues[connFieldDatabaseID], 40, nil, nil)
-		form.AddPasswordField(connLabelAuthToken, fieldValues[connFieldAuthToken], 60, '*', nil)
+		form.AddPasswordField(connLabelAuthToken, fieldValues[connFieldAuthToken], 0, '*', nil)
 	}
 
 	_, initialTypeName := form.GetFormItemByLabel(connLabelType).(*tview.DropDown).GetCurrentOption()
@@ -653,7 +653,7 @@ func connectFooterText(width int, dbType config.DBType) string {
 		case width < 78:
 			return fmt.Sprintf(" [yellow]Tab[-] Next  │  [yellow]Esc[-] Back %s", iconBack)
 		default:
-			return fmt.Sprintf(" [yellow]Tab[-] Navigate  │  [yellow]Esc[-] Back %s  │  [gray]SQLite: only File Path needed[-]", iconBack)
+			return fmt.Sprintf(" [yellow]Tab[-] Navigate  │  [yellow]Esc[-] Back %s  │  [#a6adc8]Enter a name and a local file path[-]", iconBack)
 		}
 	case config.Turso:
 		return fmt.Sprintf(" [yellow]Tab[-] Navigate  │  [yellow]Esc[-] Back %s  │  [gray]Turso: URL + Auth Token[-]", iconBack)

@@ -31,6 +31,7 @@ const (
 	paletteActionExploreRelationships keymapAction = "palette_explore_relationships"
 	paletteActionSortColumn           keymapAction = "palette_sort_column"
 	paletteActionOpenRowDetail        keymapAction = "palette_open_row_detail"
+	paletteActionFitResultColumns     keymapAction = "palette_fit_result_columns"
 	paletteActionNextPage             keymapAction = "palette_next_page"
 	paletteActionPreviousPage         keymapAction = "palette_previous_page"
 	paletteActionFirstPage            keymapAction = "palette_first_page"
@@ -117,7 +118,8 @@ var commandPaletteActionSpecs = []commandPaletteActionSpec{
 	{paletteActionCopyCell, "Copy Selected Cell", "Copy the complete selected cell value, even when its visible preview is shortened.", "clipboard full raw value", "C"},
 	{paletteActionExploreRelationships, "Explore Related Rows", "Open parent or child rows using every component of a declared key; repeat across a chain and use Backspace to return.", "relationship parent child join reference navigation composite chain", "F"},
 	{paletteActionSortColumn, "Sort by Selected Column", "Toggle ascending or descending server-side sorting for the active table.", "order ascending descending", "S"},
-	{paletteActionOpenRowDetail, "Open Selected Row Details", "Inspect every full value in the selected row in a vertical detail view.", "inspect record full json", "Enter"},
+	{paletteActionOpenRowDetail, "Open Row Inspector", "Read and copy full values from the selected row, including multiline text, SQL NULL, and binary data.", "details inspect record full json blob", "Enter"},
+	{paletteActionFitResultColumns, "Fit Result Columns", "Size columns to the loaded page with a cap for long values. Table widths are remembered.", "fit resize width compact columns data grid", "A (Results)"},
 	{paletteActionNextPage, "Go to Next Result Page", "Load the next bounded page of the active table with cancellable progress.", "pagination forward", "PgDn / ]"},
 	{paletteActionPreviousPage, "Go to Previous Result Page", "Return to the previous bounded page of the active table.", "pagination back", "PgUp / ["},
 	{paletteActionFirstPage, "Go to First Result Page", "Jump to the first page of the active table.", "pagination beginning", "Home"},
@@ -1131,11 +1133,14 @@ func (a *App) executeCommandPaletteAction(action keymapAction, title string) {
 	case paletteActionOpenRowDetail:
 		a.showCommandPaletteWorkspace(a.results)
 		row, _ := a.results.GetSelection()
-		if row <= 0 {
+		if !a.isSelectableResultRow(row) {
 			a.flashStatus("[yellow]Select a data row to inspect[-]", a.currentResultRowCount(), 1600*time.Millisecond)
 			return
 		}
 		a.showRowDetail(row)
+	case paletteActionFitResultColumns:
+		a.showCommandPaletteWorkspace(a.results)
+		a.autoFitResultColumns()
 	case paletteActionNextPage:
 		a.showCommandPaletteWorkspace(a.results)
 		a.nextPage()
@@ -1161,7 +1166,7 @@ func commandPaletteActionNeedsConnection(action keymapAction) bool {
 		paletteActionFindResultColumn, paletteActionCopyColumnName,
 		paletteActionFilterColumn, paletteActionFilterClipboard, paletteActionClearFilters,
 		paletteActionCopyCell, paletteActionExploreRelationships, paletteActionSortColumn,
-		paletteActionOpenRowDetail, paletteActionNextPage, paletteActionPreviousPage,
+		paletteActionOpenRowDetail, paletteActionFitResultColumns, paletteActionNextPage, paletteActionPreviousPage,
 		paletteActionFirstPage, paletteActionLastPage:
 		return true
 	default:

@@ -109,7 +109,9 @@ func TestManualGuideSectionsAreCompleteAndUnique(t *testing.T) {
 		"dbterm backup service status --all",
 		"list_connections",
 		"smtp.gmail.com",
-		"Portable exact mode",
+		"Incremental journal",
+		"Snapshot comparison",
+		"Read a long value",
 		"recover-sudo",
 		"F8[-] This guide",
 	} {

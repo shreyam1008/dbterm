@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -941,7 +940,7 @@ func (a *App) showProfilerCellDetail(value string, returnFocus tview.Primitive) 
 	loadPage := func() {
 		start := starts[page]
 		var content string
-		content, end = profilerCellPage(value, start)
+		content, end = valueTextPage(value, start)
 		first := start + 1
 		if len(value) == 0 {
 			first = 0
@@ -982,29 +981,6 @@ func (a *App) showProfilerCellDetail(value string, returnFocus tview.Primitive) 
 	})
 	a.pages.AddPage(pageProfilerCellDetail, view, true, true)
 	a.app.SetFocus(view)
-}
-
-// Bound the text given to tview as well as the table preview. Rendering a whole
-// multi-megabyte value in TextView invokes the same expensive Unicode layout as
-// the grid. Byte windows also bound a pathological single combining cluster.
-// Ordinary page boundaries preserve complete graphemes; the hard byte ceiling
-// preserves UTF-8 code points even when a cluster alone exceeds that ceiling.
-func profilerCellPage(value string, start int) (string, int) {
-	start = max(0, min(start, len(value)))
-	end := min(start+4096, len(value))
-	for end < len(value) && end > start && !utf8.RuneStart(value[end]) {
-		end--
-	}
-	if end == start && start < len(value) {
-		// Malformed continuation bytes still need to remain reachable.
-		end = min(start+4096, len(value))
-	}
-	preview, truncated := resultTextPreview(value[start:end], 259)
-	if truncated {
-		preview = preview[:len(preview)-3]
-		end = start + len(preview)
-	}
-	return preview, end
 }
 
 func profilerDetailValue(value profiler.Value, values map[string]profiler.Value, name string) string {

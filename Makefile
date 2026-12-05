@@ -16,11 +16,13 @@ clean:
 
 test:
 	go test ./...
+	go -C internal/uniseg test ./...
 
 release: release-core release-ios
 
 deb: release-core
 	./scripts/build-deb.sh $(VERSION) dist
+	bash scripts/verify-deb.sh $(VERSION) $(COMMIT) dist
 
 apt-repo: deb
 	./scripts/build-apt-repo.sh dist/apt dist

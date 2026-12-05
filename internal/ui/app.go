@@ -156,6 +156,7 @@ type App struct {
 	paletteReturnFocus tview.Primitive
 	paletteReturnPage  string
 	guideResize        func(width int)
+	dashboardResize    func(width int)
 
 	// Import runtime state
 	importMu              sync.Mutex
@@ -314,6 +315,9 @@ func (a *App) setupUI() {
 			switch shortcut {
 			case 'c':
 				a.copyCurrentResultCell()
+				return nil
+			case 'a':
+				a.autoFitResultColumns()
 				return nil
 			case '/':
 				a.showResultFilterModal()
@@ -499,13 +503,12 @@ func (a *App) updateStatusBar(extra string, rowCount int) {
 	if width >= 104 {
 		parts = append(parts, a.sortStatus(width))
 	}
-	if extra != "" && width >= 72 {
-		parts = append(parts, extra)
-	}
-
 	// The focused panel's controls are the most immediately useful content.
-	// Keep them first so narrow terminals clip connection metadata, not actions.
+	// Keep them ahead of connection metadata and show feedback before either.
 	parts = append([]string{actionText}, parts...)
+	if extra != "" {
+		parts = append([]string{extra}, parts...)
+	}
 	a.statusBar.SetText("  " + strings.Join(parts, "  │  "))
 }
 
@@ -984,17 +987,8 @@ func (a *App) setupKeyBindings() {
 				return event
 			}
 
-			// Check if row_details is the front page.
-			// However, pages.GetFrontPage() returns the name of the *visible* page.
-			// Since we add row_details as a layer on top, we need to see if it's there.
-			// But GetFrontPage might return the last added visible page?
-			// Let's assume if "row_details" is visible, we let it handle Ctrl+C.
-			if a.pages.HasPage("row_details") {
-				// We also need to know if it's actually visible/front.
-				// TView doesn't have a simple "IsPageVisible" but we can check name.
-				if p, _ := a.pages.GetFrontPage(); p == "row_details" {
-					return event
-				}
+			if page == pageRowDetails {
+				return event
 			}
 
 			a.cleanup()
@@ -1639,6 +1633,13 @@ func (a *App) applyResponsiveLayout(width, height int) {
 			a.guideResize = nil
 		}
 	}
+	if a.dashboardResize != nil {
+		if a.pages != nil && a.pages.HasPage("dashboard") {
+			a.dashboardResize(width)
+		} else {
+			a.dashboardResize = nil
+		}
+	}
 
 	if a.tableExpanded {
 		return
@@ -1725,27 +1726,42 @@ func (a *App) statusActionText(width int) string {
 		minimal := "[yellow]Shift+C[-] Copy  │  [yellow]Esc[-] Back"
 		return footerTextThatFits(max(1, width-2), full, medium, short, compact, minimal)
 	}
+	if inResults {
+		clearFilter := "[yellow]Esc[-] Clear filters"
+		palette := "[yellow]" + paletteKey + "[-] Palette"
+		if !a.hasResultDataRows() {
+			if filterActive {
+				return clearFilter + "  │  [yellow]/[-] Change filter"
+			}
+			return palette + "  │  [yellow]Tab[-] Tables"
+		}
+		const inspect = "[yellow]Enter[-] Inspect row"
+		const copyCell = "[yellow]C[-] Copy"
+		short := inspect + "  │  " + copyCell + "  │  [yellow]A[-] Fit columns"
+		if tableActive {
+			short += "  │  [yellow]/[-] Filter"
+		}
+		medium := short + "  │  " + exportKey + " CSV"
+		full := medium + "  │  [yellow]Space[-] Select  │  " + palette
+		if tableActive {
+			full = medium + "  │  [yellow]F[-] Related rows  │  [yellow]V[-] Clipboard filter"
+		}
+		if filterActive {
+			full += "  │  " + clearFilter
+			medium += "  │  " + clearFilter
+			short += "  │  " + clearFilter
+		}
+		return footerTextThatFits(max(1, width-2), full, medium, short, inspect+"  │  "+copyCell, inspect)
+	}
 	switch {
 	case width < 72:
 		if inQuery {
 			return "[yellow]Enter[-] Run ▶  │  [yellow]Esc[-] Back"
 		}
-		if inResults {
-			if filterActive {
-				return "[yellow]Esc[-] Clear filter  │  [yellow]C[-] Copy  │  [yellow]/[-] Find"
-			}
-			return fmt.Sprintf("[yellow]C[-] Copy  │  [yellow]/[-] Filter  │  %s CSV", exportKey)
-		}
 		return fmt.Sprintf("[yellow]Space[-] Select  │  %s CSV  │  [yellow]Esc[-] Back", exportKey)
 	case width < 90:
 		if inQuery {
 			return fmt.Sprintf("[yellow]Enter[-] Run ▶  │  [yellow]Shift+Enter[-] Newline  │  [yellow]Esc[-] Back  │  %s Guide %s", helpKey, iconHelp)
-		}
-		if inResults {
-			if filterActive {
-				return fmt.Sprintf("[yellow]Esc[-] Clear filter  │  [yellow]/[-] Change  │  %s CSV", exportKey)
-			}
-			return fmt.Sprintf("[yellow]C[-] Copy  │  [yellow]/[-] Filter  │  [yellow]V[-] Clipboard  │  %s CSV", exportKey)
 		}
 		return fmt.Sprintf("[yellow]Space[-] Select  │  %s/%s All/Clear  │  %s CSV  │  %s %s", selectAllKey, clearSelectionKey, exportKey, helpKey, iconHelp)
 	case width < 120:
@@ -1753,30 +1769,12 @@ func (a *App) statusActionText(width int) string {
 			return fmt.Sprintf("[yellow]Enter[-] Run ▶  │  [yellow]Shift+Enter[-] Newline  │  [yellow]F5[-] %s  │  %s/[yellow]Esc[-] Dash %s",
 				iconRefresh, dashboardKey, iconDashboard)
 		}
-		if inResults {
-			if filterActive {
-				return fmt.Sprintf("[yellow]Esc[-] Clear filter  │  [yellow]/[-] Change  │  [yellow]C[-] Copy  │  %s CSV  │  %s %s", exportKey, helpKey, iconHelp)
-			}
-			if tableActive {
-				return fmt.Sprintf("[yellow]C[-] Copy  │  [yellow]/[-] Filter  │  [yellow]V[-] Clipboard  │  [yellow]F[-] Follow FK  │  %s CSV", exportKey)
-			}
-			return fmt.Sprintf("[yellow]C[-] Copy  │  [yellow]Enter[-] Detail  │  %s CSV  │  [yellow]%s[-] Palette", exportKey, paletteKey)
-		}
 		return fmt.Sprintf("[yellow]F5[-] %s  │  [yellow]Space[-] Toggle Sel  │  %s/%s/%s All/Clear/CSV  │  [yellow]Enter[-] Detail  │  %s/[yellow]Esc[-] Dash %s",
 			iconRefresh, selectAllKey, clearSelectionKey, exportKey, dashboardKey, iconDashboard)
 	default:
 		if inQuery {
 			return fmt.Sprintf("[yellow]Enter[-] Run ▶  │  [yellow]Shift+Enter[-] Newline  │  [yellow]F5[-] %s  │  %s Guide %s  │  [yellow]Esc/Bksp[-] Dashboard %s",
 				iconRefresh, helpKey, iconHelp, iconDashboard)
-		}
-		if inResults {
-			if filterActive {
-				return fmt.Sprintf("[yellow]Esc[-] Clear filters  │  [yellow]/[-] Change  │  [yellow]C[-] Copy  │  [yellow]V[-] Clipboard  │  [yellow]F[-] Follow FK  │  %s CSV  │  [yellow]%s[-] Palette", exportKey, paletteKey)
-			}
-			if tableActive {
-				return fmt.Sprintf("[yellow]C[-] Copy  │  [yellow]/[-] Filter  │  [yellow]V[-] Clipboard  │  [yellow]F[-] Follow FK  │  %s CSV  │  [yellow]Enter[-] Detail  │  [yellow]F5[-] %s  │  [yellow]%s[-] Palette", exportKey, iconRefresh, paletteKey)
-			}
-			return fmt.Sprintf("[yellow]C[-] Copy  │  [yellow]Space[-] Select  │  [yellow]Enter[-] Detail  │  %s CSV  │  [yellow]%s[-] Palette  │  %s %s", exportKey, paletteKey, helpKey, iconHelp)
 		}
 		return fmt.Sprintf("[yellow]F5[-] %s  │  [yellow]Space[-] Toggle Sel  │  %s All  │  %s Clear  │  %s CSV  │  [yellow]Enter[-] Detail  │  %s Guide %s  │  [yellow]Esc/Bksp[-] Dashboard %s",
 			iconRefresh, selectAllKey, clearSelectionKey, exportKey, helpKey, iconHelp, iconDashboard)
@@ -1789,7 +1787,7 @@ func (a *App) currentResultRowCount() int {
 	}
 
 	if a.results.GetRowCount() == 2 {
-		if cell := a.results.GetCell(1, 0); cell != nil && strings.Contains(cell.Text, "No rows returned") {
+		if cell := a.results.GetCell(1, 0); cell.GetReference() == nil && cell.Text == iconInfo+" No rows returned" {
 			return 0
 		}
 	}

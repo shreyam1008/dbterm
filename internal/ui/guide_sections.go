@@ -44,7 +44,7 @@ func manualGuideSections(a *App) []guideSection {
 		},
 		guideSection{
 			title:   "Change Profiler · technical reference",
-			summary: "Portable exact mode and why database logs are opt-in",
+			summary: "Incremental journals, snapshot comparison, and recovery",
 			body:    renderGuideMarkdownForApp(a, markdownDocumentBody(projectdocs.ChangeProfilerMarkdown)),
 		},
 	)

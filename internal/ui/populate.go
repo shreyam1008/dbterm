@@ -359,6 +359,10 @@ func resultTextPreview(value string, maxRunes int) (string, bool) {
 	if maxRunes <= 0 || value == "" {
 		return "", value != ""
 	}
+	if len(value) <= maxRunes {
+		// A grapheme needs at least one byte, including malformed UTF-8.
+		return value, false
+	}
 
 	var boundaries []int
 	if !utf8.ValidString(value) {

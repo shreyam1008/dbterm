@@ -231,6 +231,32 @@ func TestResultHeaderStatusExplainsColumnSearchControls(t *testing.T) {
 	}
 }
 
+func TestFitResultColumnsUsesPageDataAndPreservesCursor(t *testing.T) {
+	table := newResultTable()
+	table.SetCell(0, 0, tview.NewTableCell("id").SetReference("id"))
+	table.SetCell(0, 1, tview.NewTableCell("label").SetReference("label"))
+	table.SetCell(0, 2, tview.NewTableCell("notes").SetReference("notes"))
+	table.SetCell(1, 0, tview.NewTableCell("31"))
+	table.SetCell(1, 1, tview.NewTableCell("short"))
+	table.SetCell(2, 1, tview.NewTableCell("漢字漢字漢字"))
+	table.SetCell(2, 2, tview.NewTableCell(strings.Repeat("x", 100)))
+	table.Select(2, 1)
+	app := &App{results: table, sortColumn: -1}
+	app.autoFitResultColumns()
+	for col, want := range []int{minColWidth, 12, defaultColBase} {
+		if got := table.GetCell(0, col).MaxWidth; got != want {
+			t.Errorf("column %d fitted width = %d, want %d", col, got, want)
+		}
+	}
+	if row, col := table.GetSelection(); row != 2 || col != 1 {
+		t.Fatalf("fit moved the cursor to (%d, %d)", row, col)
+	}
+	app.resetColumnWidths()
+	if got := table.GetCell(0, 0).MaxWidth; got != defaultColBase {
+		t.Fatalf("reset did not restore the default width: %d", got)
+	}
+}
+
 func TestResultHeaderPositionRestoresPerTable(t *testing.T) {
 	table := newResultTable()
 	for col := 0; col < 3; col++ {

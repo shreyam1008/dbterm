@@ -64,11 +64,16 @@ curl -fsSL https://raw.githubusercontent.com/shreyam1008/dbterm/main/install.sh 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/shreyam1008/dbterm/main/install.ps1 | iex"
 ```
 
-### Go toolchain
+### Build with Go
 
 ```bash
-go install github.com/shreyam1008/dbterm/cmd/dbterm@latest
+git clone --depth 1 https://github.com/shreyam1008/dbterm.git
+cd dbterm
+go install ./cmd/dbterm
 ```
+
+Build from a checkout so Go can use the local Unicode layout module. The Go
+toolchain for builds is pinned in `go.mod`.
 
 ### Homebrew
 
@@ -166,6 +171,15 @@ dbterm keeps one connection profile for the signed-in OS user. Run the TUI norma
 
 Updating replaces only the dbterm executable. Saved connections, settings, query history, backup plans/run history, completed backup artifacts, and Change Profiler anchors remain in their per-user config/state locations. When `sudo dbterm --update` is needed for a system-installed binary, dbterm deliberately leaves the invoking user's data and running backup agent untouched instead of resolving a root-owned profile. Run `dbterm --info` without sudo before or after an update to see the exact connection, backup-catalog, and Change Profiler paths.
 
+## Try the workbench
+
+These steps use a build from the source checkout above.
+
+1. Run `dbterm`, then press `O` on the Dashboard to connect a SQLite file. Name the connection, enter an existing file path (or a new path in an existing directory), then choose **Save & Connect**.
+2. Press `Alt+Q`, type `SELECT 'ready' AS status, NULL AS notes;`, and press `Enter`.
+3. Press `Alt+R` to focus the result grid, then `Enter` to open **Row Inspector**. Use `↑` / `↓` to select a column and `C` to copy its complete value. For long values, `[` / `]` changes the byte range.
+4. Press `Esc` to return to the grid. `Ctrl+P` opens the command palette and `Alt+H` opens the offline guide.
+
 ## Core shortcuts
 
 | Shortcut | Action |
@@ -187,6 +201,7 @@ Updating replaces only the dbterm executable. Saved connections, settings, query
 | `Alt + A / Alt + C` | Select all result rows / clear selection |
 | `Alt + H` | Open the complete offline Guide & SQL Reference |
 | `G` (Dashboard) | Open Settings page from dashboard |
+| `O` (Dashboard) | Open a connection form with SQLite preselected |
 | `Alt + D` | Return to dashboard |
 | `Alt + S` | Open services dashboard |
 | `Alt + K` / `B` on Dashboard | Open Backup Center |
@@ -198,6 +213,8 @@ Updating replaces only the dbterm executable. Saved connections, settings, query
 | `I` (Dashboard) | Import SQL dump into selected saved PostgreSQL/MySQL connection |
 | `Alt + E` | Export selected rows, current page, or all matching table rows to CSV |
 | `C` (Results) | Copy only the selected cell |
+| `Enter` (data row) | Open Row Inspector at the selected column; `Tab` focuses the scrolling value pane, `[` / `]` pages, and `C` copies the full value |
+| `A` (Results) | Fit column widths to the loaded page; use `0` to return to standard widths |
 | `↑` from first result row | Enter the selectable header row; type to jump to and highlight a column, use Left/Right to move, and Down/Enter to return to its data |
 | `Shift + C` (result headers) | Copy the complete selected column name |
 | `Shift + C` / right-click (Tables) | Copy the selected table or expanded column name; expanded columns show `PK`, `FK`, `NN`, and a lazily loaded data type |

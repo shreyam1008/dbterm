@@ -1,6 +1,10 @@
 package uniseg
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/SCKelemen/unicode/v6/uax29"
+)
 
 func TestIndicConjunctsStayTogether(t *testing.T) {
 	tests := []struct {
@@ -51,5 +55,33 @@ func TestStepStringReportsHardBreaks(t *testing.T) {
 	cluster, rest, boundaries, _ := StepString("\nअक्षर", -1)
 	if cluster != "\n" || rest != "अक्षर" || boundaries&MaskLine != LineMustBreak {
 		t.Fatalf("newline StepString returned cluster=%q rest=%q boundary=%d", cluster, rest, boundaries&MaskLine)
+	}
+}
+
+func TestStepStringMatchesUnicodeRulesForASCIIPrefixes(t *testing.T) {
+	const word = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	for _, tail := range []string{"", "!", "\nNext", "\u0301", "क्ष", "👩‍💻"} {
+		for _, first := range word {
+			for _, second := range word + " " {
+				input := string(first) + string(second) + tail
+				end := uax29.FindGraphemeBreaks(input)[1]
+				cluster, rest, boundaries, _ := StepString(input, -1)
+				want := boundaryInfo(input, input[:end], end)
+				if cluster != input[:end] || rest != input[end:] || boundaries != want {
+					t.Fatalf("StepString(%q) = (%q, %q, %d), want (%q, %q, %d)",
+						input, cluster, rest, boundaries, input[:end], input[end:], want)
+				}
+			}
+		}
+	}
+	for _, input := range []string{"e\u0301x", "1️⃣2", "\r\nx", "A\xff", "क्षA"} {
+		wantEnd := 1
+		if input != "A\xff" {
+			wantEnd = uax29.FindGraphemeBreaks(input)[1]
+		}
+		cluster, _, _, _ := StepString(input, -1)
+		if cluster != input[:wantEnd] {
+			t.Errorf("StepString(%q) first cluster = %q, want %q", input, cluster, input[:wantEnd])
+		}
 	}
 }

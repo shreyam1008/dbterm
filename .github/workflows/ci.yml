@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -25,7 +32,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Test
-        run: go test ./...
+        run: make test
 
       - name: Vet
         run: go vet ./...
@@ -37,7 +44,7 @@ jobs:
         run: go build ./...
 
   cross-build:
-    name: Compile All Release Targets
+    name: Compile Release Targets and Verify Debian Packages
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -47,19 +54,36 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-          cache-dependency-path: go.sum
+          # Share the cross-build cache with the release job without competing
+          # with the native race/test job for the same immutable cache key.
+          cache-dependency-path: |
+            go.sum
+            Makefile
 
       # One cached runner avoids six independent checkouts, Go setups, cache
       # restores, and billed runner startups. The release Make target is the
       # canonical six-platform recipe used for publication too.
-      - name: Compile six release binaries
-        run: make release-core VERSION=ci COMMIT="${GITHUB_SHA::7}"
+      - name: Build six binaries and smoke-test Debian packages
+        run: make deb VERSION=0.0.0-ci COMMIT="${GITHUB_SHA::7}"
+
+  website:
+    name: Verify Website
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: site/package.json
+      - name: Check site, build, and verify published routes
+        working-directory: site
+        run: |
+          bun ci
+          bun run verify
 
   windows:
     name: Windows Tests, Vet & Build
     runs-on: windows-latest
     env:
-      GOFLAGS: -mod=readonly
       DBTERM_TEST_SCM: "1"
     steps:
       - name: Keep source line endings for formatting checks
@@ -92,7 +116,7 @@ jobs:
       - name: Check Go formatting
         shell: pwsh
         run: |
-          $files = @(git ls-files '*.go' | Where-Object { $_ -notlike 'internal/uniseg/*' })
+          $files = @(git ls-files '*.go')
           $unformatted = @(gofmt -l $files)
           if ($LASTEXITCODE -ne 0) { throw 'gofmt failed' }
           if ($unformatted.Count -gt 0) { throw "Unformatted Go files: $($unformatted -join ', ')" }

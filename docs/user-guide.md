@@ -42,8 +42,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 ### Go toolchain
 
 ```bash
-go install github.com/shreyam1008/dbterm/cmd/dbterm@latest
+git clone --depth 1 https://github.com/shreyam1008/dbterm.git
+cd dbterm
+go install ./cmd/dbterm
 ```
+
+Build from a checkout so Go can use the local Unicode layout module. `go.mod`
+specifies the preferred toolchain for reproducible builds.
 
 ### Homebrew tap
 
@@ -118,7 +123,7 @@ On Windows, **Services** detects MySQL/MariaDB and PostgreSQL through the Window
 
 ### SQLite
 
-Provide the path to the local SQLite database file. SQLite does not need a username, password, port, or local service manager.
+In a current source build, press `O` on the Dashboard or select **Connect a SQLite file** in Quick Start. You can also press `N` and choose **SQLite** from the type list. Name the connection and provide the path to the local file, then choose **Save & Connect**. A new file can be created inside an existing directory. SQLite does not need a username, password, port, or local service manager.
 
 ### Turso / LibSQL
 
@@ -141,13 +146,14 @@ Connection secrets are stored in a private per-user `connections.json` file so u
 
 ## Dashboard and database discovery
 
-The Dashboard owns saved logins, health checks, update access, and entry points into the major operational pages.
+The Dashboard owns saved logins, health checks, update access, and entry points into the major operational pages. In a fresh profile, use the arrow keys and `Enter` to choose a Quick Start action.
 
 | Key | Dashboard action |
 | --- | --- |
 | `Enter` | Connect to the highlighted profile or its default database |
 | `A` | Browse every database visible through the highlighted PostgreSQL/MySQL server login |
 | `N` / `E` / `D` | New, edit, or delete a connection |
+| `O` | Connect a SQLite file using the preselected form |
 | `R` | Run fresh connection health checks |
 | `Ctrl+B` | Create a scheduled backup plan with the highlighted connection preselected |
 | `B` | Open Backup Center |
@@ -224,7 +230,7 @@ Table browsing uses bounded server-side pages. Ad-hoc query results are also saf
 - From the first data row, press Up to enter the selectable header row. Type a column name to jump, Left/Right to move, and Down or `Enter` to return to that column's data.
 - `Shift+C` on a header copies the complete column name.
 - `C` on data copies the complete cell value even when its display preview is shortened.
-- `Enter` opens a vertical row-detail view with every complete value; use arrows and `C` inside it.
+- `Enter` opens **Row Inspector** at the selected column. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value; `Shift+C` copies the column name. `Esc` returns to the same grid cell.
 - `Space` toggles the current row selection. `Alt+A` selects every displayed row and `Alt+C` clears the selection.
 
 ### Filter
@@ -243,6 +249,7 @@ Inside Related Data, `V` searches exact values across same-named columns in othe
 
 - `S` toggles sorting on the selected column. Table results use server-side order; ad-hoc query results can only sort the loaded page locally.
 - `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page; Home/End jump to first/last when the count is known.
+- `A` fits the columns to the loaded page. Short fields take less space; long fields stay bounded so neighboring columns remain reachable.
 - `+` and `-` resize the selected column.
 - `Ctrl++` and `Ctrl+-`, or the terminal-safe `>` and `<`, resize all columns.
 - `0` or `Ctrl+0` resets the current table's remembered widths.
@@ -275,7 +282,7 @@ Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **In
 
 Reports load 200 changes at a time. Use `[` and `]` for previous/next pages, and `Tab` or `Shift+Tab` to switch between the table list and row grid. The title shows the displayed range and total. On narrow terminals the table list sits above the rows. `Enter` opens a row's before/after details; `Enter` on a value opens a bounded viewer with the same page keys and `C` to copy the complete value. `Esc` returns to the previous panel. SQL NULL, empty text, and absent columns have distinct labels in row details.
 
-Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](change-profiler.md).
+Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](https://dbterm.shreyam1008.com.np/change-profiler.md).
 
 Snapshot mode installs no source objects. Risky, keyless, or very large tables start excluded until explicitly selected. PostgreSQL/MySQL use a consistent repeatable-read snapshot; SQLite/Turso use a transaction; D1 is best-effort. Capture and comparison read all selected rows, with progress estimates and compressed local baselines. Existing anchors retain this behavior. Both modes require the original connection to finish; cancellation preserves the last successful report and any recovery state still needed.
 

@@ -145,7 +145,7 @@ const documentMarkers = new Map([
   ["guide.md", ["# dbterm complete user guide", "## Create and manage connections", "## Troubleshooting"]],
   ["backup.md", ["# dbterm Backup Center", "## Inspect and restore"]],
   ["agents.md", ["# dbterm MCP server", "## SQL safety"]],
-  ["change-profiler.md", ["# Change Profiler architecture", "## Portable exact mode"]],
+  ["change-profiler.md", ["# Change Profiler checkpoints", "## Incremental journal", "## Snapshot comparison"]],
   ["readme.md", ["# dbterm", "## CLI reference"]],
   ["security.md", ["# Security policy"]],
   ["llms-full.txt", [
@@ -153,7 +153,7 @@ const documentMarkers = new Map([
     "# Complete user guide",
     "# dbterm Backup Center",
     "# dbterm MCP server",
-    "# Change Profiler architecture",
+    "# Change Profiler checkpoints",
     "# Security policy",
     "# Release manifest"
   ]],
