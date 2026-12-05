@@ -1,12 +1,31 @@
 package ui
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rivo/tview"
 )
+
+func TestManualQuerySelectsFirstCellOfNewResult(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	app := &App{db: db, pages: tview.NewPages(), results: newResultTable(), statusBar: tview.NewTextView()}
+	app.results.Select(10, 5)
+	generation := app.advanceResultGeneration()
+	app.executeQueryWorker(context.Background(), func() {}, db, generation, 100, time.Now(),
+		false, "fixture", "", "SELECT 'ready' AS status")
+	row, col := app.results.GetSelection()
+	if row != 1 || col != 0 || app.results.GetCell(row, col).Text != "ready" {
+		t.Fatalf("expected first result cell selected, got (%d, %d) = %q", row, col, app.results.GetCell(row, col).Text)
+	}
+}
 
 func TestIsReadSQLToken(t *testing.T) {
 	for _, token := range []string{"SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "PRAGMA", "WITH"} {

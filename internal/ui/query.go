@@ -146,6 +146,8 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 			a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults,
 				fmt.Sprintf(" — [green]%d rows[-]%s in [teal]%s[-]", rowCount, previewBadge, formatDuration(elapsed))))
 			a.results.ScrollToBeginning()
+			// A new query may have a different shape from the previous grid.
+			a.results.Select(min(rowCount, 1), 0)
 			a.applyColumnWidths()
 			a.updateStatusBar(fmt.Sprintf("[teal]%s[-]", formatDuration(elapsed)), rowCount)
 			if truncated {

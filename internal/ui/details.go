@@ -173,6 +173,13 @@ func resultCellPage(cell resultCellReference, start int) (content, kind string, 
 		return `"" (empty text)`, kind, 0
 	}
 	content, end = valueTextPage(cell.value, start)
+	// Prefer a complete line when there is a nearby newline. Keep advancing
+	// through long single lines by the normal bounded window.
+	if end < len(cell.value) {
+		if lineEnd := strings.LastIndexByte(content, '\n') + 1; lineEnd > len(content)/2 {
+			content, end = content[:lineEnd], start+lineEnd
+		}
+	}
 	return visibleResultText(content), kind, end
 }
 

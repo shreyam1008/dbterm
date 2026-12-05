@@ -108,3 +108,20 @@ func TestResultCellPageDistinguishesTextNullAndBinary(t *testing.T) {
 		t.Fatalf("binary pages at %d–%d: %q (%s)", end, last, next, kind)
 	}
 }
+
+func TestResultTextPagesKeepCompleteLinesWhenPossible(t *testing.T) {
+	raw := strings.Repeat("Reference: [green] express · नेपाली [-]\n", 40)
+	cell := newResultCellReferenceForDatabaseType(raw, "", "TEXT")
+	var restored strings.Builder
+	for start := 0; start < len(raw); {
+		content, _, end := resultCellPage(cell, start)
+		if end <= start || !strings.HasSuffix(content, "\n") {
+			t.Fatalf("page %d–%d didn't advance to a line boundary: %q", start, end, content)
+		}
+		restored.WriteString(content)
+		start = end
+	}
+	if restored.String() != raw {
+		t.Fatal("paging changed the text")
+	}
+}
