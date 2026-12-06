@@ -1,5 +1,25 @@
 # dbterm distribution and promotion log
 
+## Tamor distribution — 6 December 2026
+
+[v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0)
+is the current GitHub release. The signed APT indexes and served packages for
+amd64 and arm64 match the release checksums. The Go proxy, product website,
+[Homebrew tap](https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb)
+and [Scoop bucket](https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json)
+all resolve to v0.13.0.
+
+WinGet's published package is still v0.11.2. The v0.12.0
+([#498284](https://github.com/microsoft/winget-pkgs/pull/498284)) and v0.13.0
+([#498309](https://github.com/microsoft/winget-pkgs/pull/498309)) manifests
+are separate submissions awaiting upstream validation and merge.
+
+The [v0.13.0.0 x64 MSIX candidate](https://github.com/shreyam1008/dbterm/actions/runs/47616843896)
+matches the released Windows binary and package identity. Upload was skipped:
+the current Partner Center sign-in could not open the Apps and Games workspace
+for the listing. The public US Store serves v0.11.1.0. The classic Snap is
+available on GitHub as a release artifact; the Snap Store has no public channel.
+
 ## Channel check — 6 December 2026
 
 GitHub and signed APT advertised v0.11.2 at the start of the workbench release.
