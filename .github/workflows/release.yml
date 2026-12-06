@@ -7,7 +7,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
 
 concurrency:
   # Website deployment waits for this workflow and shares the same publication
@@ -19,6 +23,7 @@ jobs:
   release-meta:
     name: Resolve Release Metadata
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag_name: ${{ steps.meta.outputs.tag_name }}
@@ -93,31 +98,35 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Show selected release metadata
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag_name }}
+          NAME: ${{ steps.meta.outputs.release_name }}
+          NOTES: ${{ steps.meta.outputs.release_notes }}
+          SHOULD_RELEASE: ${{ steps.meta.outputs.should_release }}
+          SKIP_REASON: ${{ steps.meta.outputs.skip_reason }}
         run: |
-          echo "version=${{ steps.meta.outputs.version }}"
-          echo "tag=${{ steps.meta.outputs.tag_name }}"
-          echo "name=${{ steps.meta.outputs.release_name }}"
-          echo "notes=${{ steps.meta.outputs.release_notes }}"
-          echo "should_release=${{ steps.meta.outputs.should_release }}"
-          if [[ "${{ steps.meta.outputs.should_release }}" != "true" ]]; then
-            echo "skip_reason=${{ steps.meta.outputs.skip_reason }}"
+          printf 'version=%s\ntag=%s\nname=%s\nnotes=%s\nshould_release=%s\n' \
+            "$VERSION" "$TAG" "$NAME" "$NOTES" "$SHOULD_RELEASE"
+          if [[ "$SHOULD_RELEASE" != "true" ]]; then
+            printf 'skip_reason=%s\n' "$SKIP_REASON"
           fi
 
   build-core:
     name: Build Core Binaries
     runs-on: ubuntu-latest
-    needs: [release-meta, quality]
+    needs: [release-meta]
     if: needs.release-meta.outputs.should_release == 'true'
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            Makefile
 
       - name: Build Core Artifacts
         run: |
@@ -137,7 +146,7 @@ jobs:
   build-snap:
     name: Build Snap Candidate
     runs-on: ubuntu-24.04
-    needs: [release-meta, quality]
+    needs: [release-meta]
     if: needs.release-meta.outputs.should_release == 'true'
     steps:
       - name: Checkout code
@@ -164,26 +173,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+      - uses: ./.github/actions/setup-go
 
-      - name: Test
-        run: go test ./...
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Race tests
-        run: go test -race ./...
+      - name: Test and vet with the race detector
+        run: make test-race
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version-file: site/package.json
 
       - name: Verify website
         working-directory: site
@@ -194,8 +192,10 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [release-meta, build-core, build-snap]
+    needs: [release-meta, quality, build-core, build-snap]
     if: needs.release-meta.outputs.should_release == 'true'
+    permissions:
+      contents: write
     steps:
       - name: Checkout code (tags)
         uses: actions/checkout@v7
@@ -210,9 +210,14 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Generate Checksums
+      - name: Verify packages and generate checksums
+        env:
+          VERSION: ${{ needs.release-meta.outputs.version }}
+          COMMIT: ${{ needs.release-meta.outputs.short_sha }}
         run: |
-          ./scripts/build-deb.sh "${{ needs.release-meta.outputs.version }}" dist
+          set -euo pipefail
+          ./scripts/build-deb.sh "$VERSION" dist
+          bash scripts/verify-deb.sh "$VERSION" "$COMMIT" dist
           cd dist
           sha256sum * > checksums.txt
 
@@ -220,6 +225,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release-meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
           name: ${{ needs.release-meta.outputs.tag_name }} - ${{ needs.release-meta.outputs.release_name }}
           body: |
             ${{ needs.release-meta.outputs.release_notes }}
@@ -276,5 +282,7 @@ jobs:
     if: needs.release-meta.outputs.should_release != 'true'
     steps:
       - name: Explain skip
+        env:
+          SKIP_REASON: ${{ needs.release-meta.outputs.skip_reason }}
         run: |
-          echo "${{ needs.release-meta.outputs.skip_reason }}"
+          printf '%s\n' "$SKIP_REASON"

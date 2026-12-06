@@ -10,6 +10,7 @@ export const GET: APIRoute = ({ site }) => {
     "User-agent: *",
     "Content-Signal: search=yes, ai-input=yes, ai-train=yes, use=full",
     "Allow: /",
+    "Disallow: /cdn-cgi/",
     `Sitemap: ${normalizedRoot}sitemap.xml`
   ].join("\n");
 

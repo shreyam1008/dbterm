@@ -42,8 +42,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 ### Go toolchain
 
 ```bash
-go install github.com/shreyam1008/dbterm/cmd/dbterm@latest
+git clone --depth 1 https://github.com/shreyam1008/dbterm.git
+cd dbterm
+go install ./cmd/dbterm
 ```
+
+Build from a checkout so Go can use the local Unicode layout module. `go.mod`
+specifies the preferred toolchain for reproducible builds.
 
 ### Homebrew tap
 
@@ -59,9 +64,17 @@ scoop bucket add shreyam1008 https://github.com/shreyam1008/scoop-bucket
 scoop install dbterm
 ```
 
-Homebrew and Scoop can lag behind the newest GitHub release. Check the version shown by the package manifest before choosing a channel. WinGet is not documented as an install option until its public package is merged. The published APT metadata is not yet signed, so use the direct `.deb` release artifact or the verified shell installer instead of treating that repository as authenticated.
+### WinGet
 
-Verify the installed build and resolved paths:
+```powershell
+winget install --id Shreyam1008.dbterm --exact --source winget
+```
+
+### Signed APT
+
+Follow the [APT setup instructions](https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md), then run `sudo apt install dbterm` on Debian or Ubuntu.
+
+Package-manager versions can lag behind GitHub Releases. Check the installed build and resolved paths:
 
 ```bash
 dbterm --version
@@ -118,7 +131,7 @@ On Windows, **Services** detects MySQL/MariaDB and PostgreSQL through the Window
 
 ### SQLite
 
-Provide the path to the local SQLite database file. SQLite does not need a username, password, port, or local service manager.
+In a current source build, press `O` on the Dashboard or select **Connect a SQLite file** in Quick Start. You can also press `N` and choose **SQLite** from the type list. Name the connection and provide the path to the local file, then choose **Save & Connect**. A new file can be created inside an existing directory. SQLite does not need a username, password, port, or local service manager.
 
 ### Turso / LibSQL
 
@@ -141,13 +154,14 @@ Connection secrets are stored in a private per-user `connections.json` file so u
 
 ## Dashboard and database discovery
 
-The Dashboard owns saved logins, health checks, update access, and entry points into the major operational pages.
+The Dashboard owns saved logins, health checks, update access, and entry points into the major operational pages. In a fresh profile, use the arrow keys and `Enter` to choose a Quick Start action.
 
 | Key | Dashboard action |
 | --- | --- |
 | `Enter` | Connect to the highlighted profile or its default database |
 | `A` | Browse every database visible through the highlighted PostgreSQL/MySQL server login |
 | `N` / `E` / `D` | New, edit, or delete a connection |
+| `O` | Connect a SQLite file using the preselected form |
 | `R` | Run fresh connection health checks |
 | `Ctrl+B` | Create a scheduled backup plan with the highlighted connection preselected |
 | `B` | Open Backup Center |
@@ -164,6 +178,15 @@ Inside the server database picker, `Enter` opens a database temporarily with the
 
 Dashboard health checks can run automatically or only when `R` is pressed. Change this in Settings if startup checks are slow on a network with unreachable servers.
 
+## Browse a database
+
+1. Press `O` in the Dashboard for SQLite, or `N` to choose a server or cloud connection. Use database-enforced read-only credentials or a read-only file mode for inspection-only access. The optional **Read-Only Guard** is an editor convenience.
+2. Press `Ctrl+P` and search for a table, view, or a qualified column such as `orders.total`. Open the match to start in Results. You can also press `Alt+T` and type in the Tables sidebar; `→` expands a table's columns and `Alt+M` shows its schema details.
+3. In Results, press `A` on a data row to fit columns or `Enter` to inspect its full values. Press `/` on a cell or header to filter by that column. Use `PgDn` and `PgUp` to page. Press `F` on a related value to explore declared foreign keys, then Backspace to return.
+4. For a read-only SQL starting point, press `Alt+Q` and `Ctrl+Space` to see templates for the selected table. Press `Ctrl+P` from any panel for shortcuts in context, or `Alt+H` for the offline guide.
+
+Tables, views, and their data are browsable. Schema details include columns, types, keys and indexes where the engine exposes them. Supported function, procedure, and trigger definitions open as separate read-only views.
+
 ## Navigate the workspace and command palette
 
 The workspace contains Tables, Query, and Results. Direct focus shortcuts and forward/backward cycling preserve each panel's current table, row, column, scroll position, and type-ahead text.
@@ -175,7 +198,7 @@ The workspace contains Tables, Query, and Results. Direct focus shortcuts and fo
 - `Esc` closes a completion or active filter first, then moves out of Query or returns to the Dashboard.
 - `Ctrl+C` cancels an active query, import, export, or cancellable loader before it quits the app.
 
-`Ctrl+P` opens the command palette. It searches documented actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, backup jobs, and other database objects. Use Up/Down to select, `Enter` to open, and `Esc` to close. Palette searches are local; they do not query the database on every keystroke.
+`Ctrl+P` opens the command palette. With an empty search it starts with actions for the Dashboard or the focused workspace panel. Type to search actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, and backup jobs. Use Up/Down to select, `Enter` to open, and `Esc` to close. Palette searches use the local catalog as it loads in the background.
 
 ## Browse tables, columns, and database objects
 
@@ -224,7 +247,7 @@ Table browsing uses bounded server-side pages. Ad-hoc query results are also saf
 - From the first data row, press Up to enter the selectable header row. Type a column name to jump, Left/Right to move, and Down or `Enter` to return to that column's data.
 - `Shift+C` on a header copies the complete column name.
 - `C` on data copies the complete cell value even when its display preview is shortened.
-- `Enter` opens a vertical row-detail view with every complete value; use arrows and `C` inside it.
+- `Enter` opens **Row Inspector** at the selected column. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value; `Shift+C` copies the column name. `Esc` returns to the same grid cell.
 - `Space` toggles the current row selection. `Alt+A` selects every displayed row and `Alt+C` clears the selection.
 
 ### Filter
@@ -242,7 +265,8 @@ Inside Related Data, `V` searches exact values across same-named columns in othe
 ### Sort, page, and size
 
 - `S` toggles sorting on the selected column. Table results use server-side order; ad-hoc query results can only sort the loaded page locally.
-- `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page; Home/End jump to first/last when the count is known.
+- `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page. Home jumps to the first page. End counts rows matching the current filters and jumps to the last page; press Esc to cancel. The exact total appears on the last page.
+- `A` fits the columns to the loaded page. Short fields take less space; long fields stay bounded so neighboring columns remain reachable.
 - `+` and `-` resize the selected column.
 - `Ctrl++` and `Ctrl+-`, or the terminal-safe `>` and `<`, resize all columns.
 - `0` or `Ctrl+0` resets the current table's remembered widths.
@@ -261,7 +285,7 @@ The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cell
 - The current displayed page.
 - Every table row matching the active filters and sort.
 
-All-matching export streams from the database instead of forcing every row into the TUI. Publication is atomic; cancellation or failure does not leave a completed-looking partial CSV.
+All-matching export writes CSV without loading rows into the TUI. The Turso and D1 HTTP drivers may still buffer the database response. Publication is atomic; cancellation or failure does not leave a completed-looking partial CSV.
 
 ## Compare changes with Change Profiler
 
@@ -275,7 +299,7 @@ Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **In
 
 Reports load 200 changes at a time. Use `[` and `]` for previous/next pages, and `Tab` or `Shift+Tab` to switch between the table list and row grid. The title shows the displayed range and total. On narrow terminals the table list sits above the rows. `Enter` opens a row's before/after details; `Enter` on a value opens a bounded viewer with the same page keys and `C` to copy the complete value. `Esc` returns to the previous panel. SQL NULL, empty text, and absent columns have distinct labels in row details.
 
-Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](change-profiler.md).
+Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](https://dbterm.shreyam1008.com.np/change-profiler.md).
 
 Snapshot mode installs no source objects. Risky, keyless, or very large tables start excluded until explicitly selected. PostgreSQL/MySQL use a consistent repeatable-read snapshot; SQLite/Turso use a transaction; D1 is best-effort. Capture and comparison read all selected rows, with progress estimates and compressed local baselines. Existing anchors retain this behavior. Both modes require the original connection to finish; cancellation preserves the last successful report and any recovery state still needed.
 
@@ -700,8 +724,6 @@ Read the startup notice and `dbterm --info`. dbterm preserves the unreadable ori
 Report vulnerabilities privately through the repository's [security advisory flow](https://github.com/shreyam1008/dbterm/security/advisories/new). Remove credentials, SQL data, paths, tokens, and encryption identities from diagnostics.
 
 ## Current release and change history
-
-This manual targets dbterm **v0.11.2 “Ganga”**. Backup Center adds focused creation forms, desktop folder browsing, searchable combined activity, filterable agent logs with follow, and configurable transient generation retries. The detailed recovery overview, independent verified copies and guarded restore remain available. Windows backup-agent registration uses a correctly encoded task definition.
 
 Run `dbterm --version` for the installed build and open Dashboard `U` for its release notes and checksum-verified updater. The repository's [release manifest](https://github.com/shreyam1008/dbterm/blob/main/cmd/dbterm/releases.txt) is the version source used by builds, while [GitHub Releases](https://github.com/shreyam1008/dbterm/releases) provides immutable artifacts, checksums, and historical notes. When an installed version differs from this page, prefer that binary's `--help`, `backup --help`, and offline Guide for exact accepted flags.
 

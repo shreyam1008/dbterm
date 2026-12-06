@@ -44,7 +44,7 @@ An older SQLite anchor that used a nullable declared primary key is marked faile
 
 ## Browsing the report
 
-Reports page through 200 changes at a time with `[` and `]`. `Tab` switches table/row focus; `Enter` opens row details, and `Enter` on a value opens a bounded viewer. `C` copies that complete value. NULL, empty text and absent columns have distinct labels. See the [synthetic-data review](reviews/scalability-and-tui.md) for test scope, timings and remaining rendering limitations.
+Reports page through 200 changes at a time with `[` and `]`. `Tab` switches table/row focus; `Enter` opens row details, and `Enter` on a value opens a bounded viewer. `C` copies that complete value. NULL, empty text and absent columns have distinct labels. See the [synthetic-data review](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/scalability-and-tui.md) for test scope, timings and remaining rendering limitations.
 
 ## Future native-log adapters
 

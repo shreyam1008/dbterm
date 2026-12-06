@@ -18,6 +18,7 @@ func keyboardHelpTextFor(a *App) string {
 [#f9e2af]START HERE — COMMON WORKFLOWS[-]
   [#89b4fa]Find a table[-]       [yellow]{{focus_tables}}[-] → type its name → [yellow]Enter[-]
   [#89b4fa]Find a column[-]      In Results press [yellow]↑[-] from the first row → type its name → [yellow]↓/Enter[-]
+  [#89b4fa]Read a long value[-]  In Results press [yellow]Enter[-] → choose a column → [yellow][ / ][-] page or [yellow]C[-] copy the full value
   [#89b4fa]Cross-table lookup[-] Select a cell → [yellow]C[-] → open another table/column → [yellow]V[-]
   [#89b4fa]Filter a column[-]    Select column → [yellow]/[-] → choose operator/value → [yellow]Enter[-]; Add AND composes
   [#89b4fa]Follow related rows[-] Select a key cell → [yellow]F[-] → choose [#a6e3a1]→ parent[-] or [#89b4fa]← children[-]; repeat for a chain
@@ -60,12 +61,15 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]V (Related Data)[-] Find the exact value in same-named columns across tables
   [yellow]Backspace[-]        Return one step through a Person → Visit → Payment-style chain
   [yellow]Esc[-]              Clear filters/reset position first; press again for Dashboard
-  [yellow]Enter[-]            Open row details; C copies the selected detail cell
+  [yellow]Enter[-]            Inspect the row, starting at the selected column
+  [yellow]↑/↓ · Tab[-]        In Row Inspector, choose a column; Tab focuses the value pane for scrolling
+  [yellow][ / ][-]            Page through a large value; C copies it in full, Shift+C copies the column name
   [yellow]Space[-]            Toggle current row selection
   [yellow]{{select_all}} / {{clear_selection}}[-]    Select all / clear selected rows
   [yellow]{{export_csv}}[-]            Export selected, current-page, or all matching rows to CSV
 
 [#a6e3a1]RESULTS — SIZE, SORT & PAGES[-]
+  [yellow]A[-]                Fit column widths to the loaded page
   [yellow]+ / -[-]            Widen / narrow selected column (remembered per table)
   [yellow]Ctrl++ / Ctrl+-[-]  Widen / narrow all columns (remembered per table)
   [yellow]> / <[-]            Same all-column resize (fallback when a terminal drops Ctrl)
@@ -101,6 +105,7 @@ func keyboardHelpTextFor(a *App) string {
 
 [#a6e3a1]DASHBOARD ` + iconDashboard + `[-]
   [yellow]Enter[-] Connect/default DB   [yellow]A[-] All DBs on selected server   [yellow]N[-] New   [yellow]E[-] Edit   [yellow]D[-] Delete
+  [yellow]O[-] Connect a SQLite file; if there are no saved connections, use ↑/↓ and Enter in Quick Start
   [yellow]R[-] Health check
   [yellow]Ctrl+B[-] New backup job for highlighted connection   [yellow]B[-] Backup Center   [yellow]I[-] Import
   [yellow]G[-] Settings   [yellow]H[-] Guide   [yellow]W / Esc[-] Workspace   [yellow]Q[-] Quit

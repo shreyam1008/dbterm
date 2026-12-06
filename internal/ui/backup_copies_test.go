@@ -899,8 +899,10 @@ func TestBackupCopyInspectPickerRendersCompactlyAndKeepsSelectedIdentity(t *test
 	}
 	newerID := "artifact_newest_1234567890abcdef"
 	olderID := "artifact_older_0987654321fedcba"
-	recordCopyArtifactForInspectionUITest(t, store, job, newerID, time.Date(2026, time.September, 3, 13, 0, 0, 0, time.UTC), 8<<20)
-	recordCopyArtifactForInspectionUITest(t, store, job, olderID, time.Date(2026, time.September, 3, 1, 0, 0, 0, time.UTC), 4<<20)
+	newerTime := time.Date(2026, time.September, 3, 13, 0, 0, 0, time.UTC)
+	olderTime := time.Date(2026, time.September, 3, 1, 0, 0, 0, time.UTC)
+	recordCopyArtifactForInspectionUITest(t, store, job, newerID, newerTime, 8<<20)
+	recordCopyArtifactForInspectionUITest(t, store, job, olderID, olderTime, 4<<20)
 
 	application := tview.NewApplication()
 	pages := tview.NewPages()
@@ -916,7 +918,11 @@ func TestBackupCopyInspectPickerRendersCompactlyAndKeepsSelectedIdentity(t *test
 	application.ForceDraw()
 	rendered := backupSimulationScreenText(screen)
 	t.Logf("80x24 recovery-point picker:\n%s", rendered)
-	for _, want := range []string{"Recovery Points", "CT400 vault", "2026-09-03 13:00", "2026-09-03 01:00", "8.0 MiB", "4.0 MiB", "sha256+format", shortCopyArtifactID(newerID), shortCopyArtifactID(olderID), "Enter", "Inspect selected"} {
+	const localDate = "2006-01-02 15:04 MST"
+	for _, want := range []string{
+		"Recovery Points", "CT400 vault", newerTime.Local().Format(localDate), olderTime.Local().Format(localDate),
+		"8.0 MiB", "4.0 MiB", "sha256+format", shortCopyArtifactID(newerID), shortCopyArtifactID(olderID), "Enter", "Inspect selected",
+	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("compact recovery-point picker missing %q:\n%s", want, rendered)
 		}

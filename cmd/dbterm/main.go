@@ -127,7 +127,7 @@ func printHelp() {
 
   ` + "\033[33m" + `QUICK START` + "\033[0m" + `
     1. Run ` + "\033[32m" + `dbterm` + "\033[0m" + `
-    2. Press ` + "\033[32m" + `N` + "\033[0m" + ` → add a new database connection
+    2. Press ` + "\033[32m" + `N` + "\033[0m" + ` for a new connection or ` + "\033[32m" + `O` + "\033[0m" + ` for a SQLite file
     3. Fill in details → Save & Connect
     4. Press ` + "\033[33m" + `Alt+H` + "\033[0m" + ` for the complete offline guide and SQL reference
 
@@ -136,9 +136,11 @@ func printHelp() {
     Alt+Q/T/R  Focus Query/Tables/Results
     Ctrl+Space SQL autocomplete; Up/Down choose, Tab inserts
     Enter      Execute query          F5 / Ctrl+F5  Refresh table / database
+    Enter      Inspect row (Results)   [ / ]  Page through a large value (Inspector)
     C, V, /    Copy cell / clipboard filter / filter builder (Results)
     F / Bksp   Follow foreign key / return    Alt+E  Scoped CSV export
     PgUp/PgDn  Previous/next page      Home/End  First/last page
+    A          Fit columns to the loaded page (Results)
     +/-        Selected column         Ctrl+/-  All-column zoom
     Alt+/-/0   Preview rows            Alt+B  Instant backup
     Alt+K      Backup Center           Alt+H  Guide

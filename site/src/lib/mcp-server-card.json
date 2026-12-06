@@ -3,7 +3,6 @@
   "serverInfo": {
     "name": "dbterm",
     "title": "dbterm local database MCP server",
-    "version": "0.11.1",
     "description": "Local STDIO MCP server for schema inspection, bounded read-only SQL, relationship navigation, and explicitly opted-in profile setup."
   },
   "publisher": { "name": "Shreyam Adhikari", "url": "https://shreyam1008.com.np/" },

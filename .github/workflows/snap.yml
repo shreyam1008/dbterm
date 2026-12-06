@@ -4,13 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Git ref containing the Snap packaging
-        required: true
-        default: main
+        description: Optional source ref for packaging fixes; defaults to the release tag
+        required: false
       release_tag:
         description: Existing GitHub release tag to receive the artifact
         required: true
-        default: v0.11.1
   push:
     tags:
       - 'v*.*.*'
@@ -30,8 +28,19 @@ jobs:
       - name: Check out release source
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_ref || github.ref }}
+          ref: ${{ inputs.source_ref || (inputs.release_tag && format('refs/tags/{0}', inputs.release_tag)) || github.ref }}
           fetch-depth: 0
+
+      - name: Check release and source versions agree
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(awk -F'|' '!/^[[:space:]]*(#|$)/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1; exit}' cmd/dbterm/releases.txt)"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$TAG" != "v$version" ]]; then
+            printf 'Release tag %s does not match source manifest version %s\n' "$TAG" "$version" >&2
+            exit 1
+          fi
 
       - name: Build classic Snap candidate
         id: snapcraft
@@ -41,15 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
+          SNAP_PATH: ${{ steps.snapcraft.outputs.snap }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version="${TAG#v}"
           asset="dbterm_${version}_amd64.snap"
-          snap_path="${{ steps.snapcraft.outputs.snap }}"
-          if [[ "$snap_path" != "$asset" ]]; then cp "$snap_path" "$asset"; fi
+          if [[ "$SNAP_PATH" != "$asset" ]]; then cp "$SNAP_PATH" "$asset"; fi
           sha256sum "$asset" > "${asset}.sha256"
-          gh release upload "$TAG" "$asset" "${asset}.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "$asset" "${asset}.sha256" --repo "$GITHUB_REPOSITORY"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7

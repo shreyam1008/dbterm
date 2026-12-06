@@ -64,6 +64,10 @@ func (a *App) handleResultColumnInput(event *tcell.EventKey) bool {
 			return true
 		}
 	case tcell.KeyRune:
+		if shortcut, ok := plainShortcutRune(event); ok && shortcut == '/' && a.isTableResultActive() {
+			a.clearResultColumnSearch()
+			return false // Let the Results shortcut filter the selected header.
+		}
 		// Mirror the Tables convention: uppercase C copies while lowercase
 		// letters remain available for type-to-find.
 		if !a.hasActiveResultColumnSearch() && isTableNameCopyKey(event) {
@@ -201,4 +205,34 @@ func (a *App) refreshResultColumnStatus() {
 	if a != nil && a.statusBar != nil {
 		a.updateStatusBar("", a.currentResultRowCount())
 	}
+}
+
+// autoFitResultColumns sizes the loaded page without retrieving more data.
+// Keep the existing 30-cell preview cap for long values; manual widths may
+// still be wider. Save the fitted widths through the same path as +/-.
+func (a *App) autoFitResultColumns() {
+	if !a.hasResultDataRows() {
+		a.flashStatus("[yellow]No result rows to fit[-]", 0, 1400*time.Millisecond)
+		return
+	}
+	screenW, _ := a.getScreenSize()
+	limit := clamp(screenW, minColWidth, defaultColBase)
+	widths := make(map[string]int, a.results.GetColumnCount())
+	for col := 0; col < a.results.GetColumnCount(); col++ {
+		name := a.resultColumnName(col)
+		// Reserve two cells for an optional sort arrow.
+		width := tview.TaggedStringWidth(tview.Escape(strings.ToUpper(name))) + 2
+		for row := 1; row < a.results.GetRowCount() && width < limit; row++ {
+			width = max(width, tview.TaggedStringWidth(a.results.GetCell(row, col).Text))
+		}
+		widths[name] = max(widths[name], clamp(width, minColWidth, limit))
+	}
+
+	a.colWidthOverrides = widths
+	a.applyColumnWidths()
+	message := "[green]Columns fitted to this page[-]"
+	if err := a.persistColumnWidths(); err != nil {
+		message = "[yellow]Columns fitted for this session; widths could not be saved[-]"
+	}
+	a.flashStatus(message, a.currentResultRowCount(), 1400*time.Millisecond)
 }

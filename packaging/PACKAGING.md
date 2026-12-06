@@ -1,13 +1,12 @@
 # dbterm — Packaging Guide
 
 Publisher: Shreyam Adhikari (shreyam1008@gmail.com)
-Current release: 0.11.2
 
 The release manifest in `cmd/dbterm/releases.txt` is the version source for the
 GitHub release, Debian packages, APT publication, and the classic Snap candidate.
 Adding a new first line automatically carries that version into the release
-workflow and Snap metadata; no package manifest version needs to be edited by
-hand.
+workflow and Snap candidate metadata. Standalone package repositories track
+their own versions and verified hashes.
 
 ---
 
@@ -18,21 +17,22 @@ hand.
 | `homebrew/dbterm.rb` | Homebrew tap formula |
 | `aur/PKGBUILD` | AUR `dbterm-bin` package |
 | `scoop/dbterm.json` | Scoop bucket manifest |
-| `winget/manifests/s/Shreyam1008/dbterm/0.6.4/` | WinGet manifests |
+| `winget/manifests/s/Shreyam1008/dbterm/0.6.4/` | Historical WinGet submission examples |
 
 ---
 
-## Last verified package-channel status (v0.11.1)
+## Package-channel status (checked 6 December 2026)
 
 | Ecosystem | Status |
 | --- | --- |
 | GitHub Releases | Published |
 | APT | Published |
 | Go module / pkg.go.dev | Published |
-| Homebrew | Published in [`shreyam1008/homebrew-tap`](https://github.com/shreyam1008/homebrew-tap) |
-| Scoop | Published in [`shreyam1008/scoop-bucket`](https://github.com/shreyam1008/scoop-bucket) |
-| WinGet | [PR 418259](https://github.com/microsoft/winget-pkgs/pull/418259) for v0.6.4 passed validation and CLA; pending maintainer merge before a v0.8.0 update |
-| AUR | v0.8.0 prepared locally; publishing requires a configured AUR account and trusted SSH setup |
+| Homebrew | Published in [`shreyam1008/homebrew-tap`](https://github.com/shreyam1008/homebrew-tap); the tap formula records the current channel version |
+| Scoop | Published in [`shreyam1008/scoop-bucket`](https://github.com/shreyam1008/scoop-bucket); the bucket manifest records the current channel version |
+| WinGet | [`Shreyam1008.dbterm`](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) is public at v0.11.2 via [PR 445489](https://github.com/microsoft/winget-pkgs/pull/445489). Update the existing portable package after validating both Windows assets. |
+| Microsoft Store | [Public listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8); its approved package can lag GitHub. See [Store packaging and updates](../docs/microsoft-store.md). |
+| AUR | Local packaging recipe only; AUR RPC returned no published `dbterm-bin` package |
 | Snap Store | Classic Snap candidate is built in the release workflow; candidate/stable publication requires an authenticated Snap Store account and review |
 | Flatpak | Held for now; dbterm is a terminal-first client with local database drivers and no hosted GUI service |
 

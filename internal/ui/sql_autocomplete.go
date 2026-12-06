@@ -1560,13 +1560,16 @@ ORDER BY c.table_name, c.ordinal_position`)
 FROM sqlite_master AS m
 JOIN pragma_table_info(m.name) AS p
 WHERE m.type IN ('table', 'view')
-  AND m.name NOT LIKE 'sqlite_%'
+  AND substr(m.name, 1, 7) <> 'sqlite_' COLLATE NOCASE
 ORDER BY m.name, p.cid`)
 		if err == nil {
 			for rows.Next() {
 				var relationName, relationType, column string
 				if rows.Scan(&relationName, &relationType, &column) != nil {
 					break
+				}
+				if dbType == config.CloudflareD1 && strings.EqualFold(relationName, "_cf_METADATA") {
+					continue
 				}
 				kind := sqlCompletionTable
 				if strings.EqualFold(relationType, "view") {
@@ -1575,6 +1578,8 @@ ORDER BY m.name, p.cid`)
 				builder.addRelation(relationName, kind, column)
 			}
 			rows.Close()
+		} else if dbType == config.CloudflareD1 && ctx.Err() == nil {
+			loadD1CompletionColumns(ctx, db, builder)
 		}
 	}
 
@@ -1593,4 +1598,49 @@ ORDER BY m.name, p.cid`)
 		cancel()
 	}
 	return builder.catalog()
+}
+
+// D1 can reject the table-valued PRAGMA used by SQLite and libSQL. Ask for
+// result headers with LIMIT 0 so the palette can still search D1 columns.
+func loadD1CompletionColumns(ctx context.Context, db *sql.DB, builder *sqlCompletionCatalogBuilder) {
+	rows, err := db.QueryContext(ctx, `SELECT name, type FROM sqlite_master
+WHERE type IN ('table', 'view') AND substr(name, 1, 7) <> 'sqlite_' COLLATE NOCASE
+  AND name <> '_cf_METADATA' COLLATE NOCASE
+ORDER BY name`)
+	if err != nil {
+		return
+	}
+	var relations []sqlCompletionRelation
+	for rows.Next() {
+		var name, relationType string
+		if err := rows.Scan(&name, &relationType); err != nil {
+			break
+		}
+		kind := sqlCompletionTable
+		if relationType == "view" {
+			kind = sqlCompletionView
+		}
+		relations = append(relations, sqlCompletionRelation{name: name, kind: kind})
+		builder.addRelation(name, kind, "")
+	}
+	rows.Close()
+
+	for _, relation := range relations {
+		if ctx.Err() != nil {
+			return
+		}
+		// sqlite_master supplies an unqualified name, including any literal dots.
+		table := `"` + strings.ReplaceAll(relation.name, `"`, `""`) + `"`
+		rows, err := db.QueryContext(ctx, "SELECT * FROM "+table+" LIMIT 0")
+		if err != nil {
+			continue
+		}
+		columns, err := rows.Columns()
+		rows.Close()
+		if err == nil {
+			for _, column := range columns {
+				builder.addRelation(relation.name, relation.kind, column)
+			}
+		}
+	}
 }

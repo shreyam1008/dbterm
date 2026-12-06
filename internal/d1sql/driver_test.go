@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -67,6 +68,35 @@ func TestRawRowsReturnsValuesInAPIMetadataOrder(t *testing.T) {
 	}
 }
 
+func TestDatabaseSQLScansD1BlobEmptyBlobAndNull(t *testing.T) {
+	var set cfd1.RawQueryResult
+	if err := json.Unmarshal([]byte(`{
+		"success":true,"results":{"columns":["payload"],"rows":[[[0,128,255]],[[]],[null]]}
+	}`), &set); err != nil {
+		t.Fatal(err)
+	}
+	conn := &connection{client: &fakeRawClient{sets: []cfd1.RawQueryResult{set}}, databaseID: "database-uuid"}
+	db := sql.OpenDB(fixedConnector{connection: conn})
+	defer db.Close()
+	rows, err := db.QueryContext(t.Context(), "SELECT payload FROM documents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for _, want := range []any{[]byte{0, 128, 255}, []byte{}, nil} {
+		if !rows.Next() {
+			t.Fatalf("missing payload %v: %v", want, rows.Err())
+		}
+		var got any
+		if err := rows.Scan(&got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("payload = %#v, %v; want %#v", got, err, want)
+		}
+	}
+	if rows.Next() || rows.Err() != nil {
+		t.Fatalf("unexpected result after three rows: %v", rows.Err())
+	}
+}
+
 func TestRawRowsSupportsEmptyAndPopulatedResultSets(t *testing.T) {
 	first := rawSet([]string{"empty"})
 	second := rawSet([]string{"value"}, []any{"present"})
@@ -95,6 +125,11 @@ func TestNormalizeDriverValueBoundsIntegers(t *testing.T) {
 	}
 	if _, err := normalizeDriverValue(struct{}{}); err == nil {
 		t.Fatal("unsupported result value succeeded")
+	}
+	for _, invalid := range []any{float64(-1), float64(256), float64(2.5), "9"} {
+		if _, err := normalizeDriverValue([]any{invalid}); err == nil {
+			t.Fatalf("invalid BLOB element %#v succeeded", invalid)
+		}
 	}
 }
 

@@ -4,9 +4,37 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
 )
+
+func TestDashboardQuickStartOpensSQLiteForm(t *testing.T) {
+	for _, useShortcut := range []bool{false, true} {
+		application := tview.NewApplication()
+		pages := tview.NewPages()
+		application.SetRoot(pages, true)
+		app := &App{app: application, pages: pages, store: &config.Store{}, lastScreenW: 80, lastScreenH: 24}
+		screen := tcell.NewSimulationScreen("UTF-8")
+		application.SetScreen(screen)
+		screen.SetSize(80, 24)
+		t.Cleanup(screen.Fini)
+		app.showDashboard()
+		list := application.GetFocus().(*tview.List)
+		setFocus := func(p tview.Primitive) { application.SetFocus(p) }
+		if useShortcut {
+			list.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'o', tcell.ModNone), setFocus)
+		} else {
+			list.SetCurrentItem(1)
+			list.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), setFocus)
+		}
+		application.ForceDraw()
+		rendered := backupSimulationScreenText(screen)
+		if !strings.Contains(rendered, "File Path (SQLite)") || !strings.Contains(rendered, "Save & Connect") {
+			t.Fatalf("SQLite form did not open (used shortcut: %t):\n%s", useShortcut, rendered)
+		}
+	}
+}
 
 func TestDashboardFooterChoosesTextThatFits(t *testing.T) {
 	for _, test := range []struct {

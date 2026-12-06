@@ -175,7 +175,7 @@ func TestProfilerCellPagesBoundLargeValuesWithoutLosingBytes(t *testing.T) {
 	} {
 		var restored strings.Builder
 		for offset := 0; offset < len(value); {
-			content, end := profilerCellPage(value, offset)
+			content, end := valueTextPage(value, offset)
 			if end <= offset || len(content) > 4096 {
 				t.Fatalf("cell page failed to advance within its byte bound: %d..%d", offset, end)
 			}

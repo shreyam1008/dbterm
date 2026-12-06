@@ -64,8 +64,13 @@ FROM information_schema.tables
 WHERE table_type = 'BASE TABLE'
   AND table_schema = DATABASE()
 ORDER BY table_name`
-	case config.SQLite, config.Turso, config.CloudflareD1:
+	case config.SQLite, config.Turso:
 		return `SELECT name FROM sqlite_master WHERE type='table' AND substr(name, 1, 7) <> 'sqlite_' COLLATE NOCASE ORDER BY name`
+	case config.CloudflareD1:
+		return `SELECT name FROM sqlite_master
+WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' COLLATE NOCASE
+  AND name <> '_cf_METADATA' COLLATE NOCASE
+ORDER BY name`
 	default:
 		return ""
 	}

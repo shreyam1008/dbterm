@@ -3,7 +3,7 @@ VERSION?=$(shell awk -F'|' '/^[[:space:]]*#/ {next} /^[[:space:]]*$$/ {next} {gs
 COMMIT?=$(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 GO_BUILD_FLAGS=-trimpath -buildvcs=false -ldflags="-s -w -buildid= -X main.version=$(VERSION) -X main.commit=$(COMMIT)"
 
-.PHONY: all build clean test release release-core release-ios deb apt-repo
+.PHONY: all build clean test test-race release release-core release-ios deb apt-repo
 
 all: build
 
@@ -16,11 +16,17 @@ clean:
 
 test:
 	go test ./...
+	go -C internal/uniseg test ./...
+
+test-race:
+	go test -race -vet=all ./...
+	go -C internal/uniseg test -race -vet=all ./...
 
 release: release-core release-ios
 
 deb: release-core
 	./scripts/build-deb.sh $(VERSION) dist
+	bash scripts/verify-deb.sh $(VERSION) $(COMMIT) dist
 
 apt-repo: deb
 	./scripts/build-apt-repo.sh dist/apt dist

@@ -18,6 +18,7 @@ const { Content } = guide;
 const headings = guide.getHeadings();
 const sections = headings.filter((heading) => heading.depth === 2);
 const canonical = "https://dbterm.shreyam1008.com.np/guide/";
+const updated = "2026-12-06";
 const articleJsonLd = {
   "@context": "https://schema.org",
   "@type": "TechArticle",
@@ -26,7 +27,7 @@ const articleJsonLd = {
   url: canonical,
   mainEntityOfPage: canonical,
   datePublished: "2026-08-20",
-  dateModified: "2026-08-20",
+  dateModified: updated,
   inLanguage: "en",
   author: {
     "@type": "Person",
@@ -81,14 +82,14 @@ const breadcrumbJsonLd = {
     </p>
     <div class="docs-actions" aria-label="Documentation formats and focused guides">
       <a class="button primary" href="#start-here">Read the manual</a>
-      <a class="button outline" href={withBase("/first-workflow/")}>Try a small database fix</a>
+      <a class="button outline" href="#browse-a-database">Browse a database</a>
       <a class="button outline" href={withBase("/guide.md")}>Plain Markdown</a>
       <a class="button outline" href={withBase("/backup.md")}>Backup handbook</a>
       <a class="button outline" href={withBase("/agents.md")}>Agent guide</a>
     </div>
     <div class="page-meta" aria-label="Guide metadata">
       <span>Maintained by <a href="https://shreyam1008.com.np/">Shreyam Adhikari</a></span>
-      <span>Updated 20 August 2026</span>
+      <span>Updated <time datetime={updated}>6 December 2026</time></span>
       <span>{sections.length} documented topics</span>
       <span>Static HTML + Markdown</span>
       <span>Offline guide: Alt+H</span>

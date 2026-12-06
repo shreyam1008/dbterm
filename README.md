@@ -1,27 +1,23 @@
 # dbterm
 
-Distribution checked 12 September 2026: GitHub downloads and signed APT are live.
-After [APT setup](https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md), run `sudo apt install dbterm`. Snap name `dbterm` is registered; the corrected v0.11.1 package awaits Canonical
-classic-confinement review. Snap Store channels and Flatpak are not published. Microsoft Store's
-package is validated, but screenshots/listing acceptance and submission remain.
-See the [shared publication status](https://shreyam1008.com.np/projects/#distribution-dbterm).
-
 **A keyboard-first terminal SQL client and database backup workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and Cloudflare D1.**
 
-[Official dbterm website](https://dbterm.shreyam1008.com.np/) · [Download dbterm](https://github.com/shreyam1008/dbterm/releases/latest) · [Getting started](https://dbterm.shreyam1008.com.np/guide/) · [Backup guide](https://dbterm.shreyam1008.com.np/backup/)
+[Website](https://dbterm.shreyam1008.com.np/) · [Download](https://github.com/shreyam1008/dbterm/releases/latest) · [Browse a database](https://dbterm.shreyam1008.com.np/guide/#browse-a-database) · [Backup guide](https://dbterm.shreyam1008.com.np/backup/)
 
 Free and open source, built in Go for Windows, macOS, and Linux. Browse databases, run SQL, compare data checkpoints, and manage backups from one terminal.
 
-For package-manager links and availability, see the [dbterm distribution tracker](https://shreyam1008.com.np/projects/#distribution-dbterm), covering signed APT, Homebrew, Scoop, and pending channels.
-
-Microsoft Store preparation: the name is reserved and a console MSIX candidate is validated. [Store packaging, edition behavior and release automation](docs/microsoft-store.md) are documented; the app is not yet published there.
+Install from GitHub, [signed APT](docs/apt-signing.md), Homebrew, Scoop, or WinGet. See the [Microsoft Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) and the [package guide](packaging/PACKAGING.md) for channel availability.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/shreyam1008/dbterm.svg)](https://pkg.go.dev/github.com/shreyam1008/dbterm)
 [![CI](https://github.com/shreyam1008/dbterm/actions/workflows/ci.yml/badge.svg)](https://github.com/shreyam1008/dbterm/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/shreyam1008/dbterm)](https://github.com/shreyam1008/dbterm/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-success.svg)](LICENSE)
 
-`dbterm` is one keyboard-first binary for connecting to database servers, exploring and querying data, operating local services, and protecting local or remote databases with durable backups.
+## Browse a database
+
+1. In the Dashboard, press **`O`** to open a SQLite file, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login or file mode for inspection-only access.
+2. Press **`Ctrl+P`** and type a table, view, or `table.column`. Open a match to browse its results; **`Alt+M`** shows the table schema, keys, and indexes when available.
+3. In Results, **`Enter`** on a data row opens Row Inspector, **`/`** filters by the selected column, and **`PgUp` / `PgDn`** change pages. Press **`Ctrl+P`** again for suggested actions in the current panel.
 
 Save a PostgreSQL or MySQL server login once—without memorizing a database name—then browse every database that account can access. Open one temporarily with the same credentials, choose a default, or save a separate database connection only when you need one.
 
@@ -64,11 +60,16 @@ curl -fsSL https://raw.githubusercontent.com/shreyam1008/dbterm/main/install.sh 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/shreyam1008/dbterm/main/install.ps1 | iex"
 ```
 
-### Go toolchain
+### Build with Go
 
 ```bash
-go install github.com/shreyam1008/dbterm/cmd/dbterm@latest
+git clone --depth 1 https://github.com/shreyam1008/dbterm.git
+cd dbterm
+go install ./cmd/dbterm
 ```
+
+Build from a checkout so Go can use the local Unicode layout module. The Go
+toolchain for builds is pinned in `go.mod`.
 
 ### Homebrew
 
@@ -84,12 +85,17 @@ scoop bucket add shreyam1008 https://github.com/shreyam1008/scoop-bucket
 scoop install dbterm
 ```
 
+### WinGet
+
+```powershell
+winget install --id Shreyam1008.dbterm --exact --source winget
+```
+
+Package-manager versions can lag behind GitHub Releases.
+
 ### Debian / Ubuntu
 
-Stable releases include versioned amd64 and arm64 `.deb` artifacts. The signed
-APT repository is published from the same release artifacts; see the
-[distribution guide](https://github.com/shreyam1008/dbterm/blob/main/packaging/PACKAGING.md) for the repository key and install
-commands.
+Stable releases include amd64 and arm64 `.deb` packages. [Set up signed APT](docs/apt-signing.md), then run `sudo apt install dbterm`.
 
 ### Snap candidate
 
@@ -166,6 +172,15 @@ dbterm keeps one connection profile for the signed-in OS user. Run the TUI norma
 
 Updating replaces only the dbterm executable. Saved connections, settings, query history, backup plans/run history, completed backup artifacts, and Change Profiler anchors remain in their per-user config/state locations. When `sudo dbterm --update` is needed for a system-installed binary, dbterm deliberately leaves the invoking user's data and running backup agent untouched instead of resolving a root-owned profile. Run `dbterm --info` without sudo before or after an update to see the exact connection, backup-catalog, and Change Profiler paths.
 
+## Try the workbench
+
+These steps use a build from the source checkout above.
+
+1. Run `dbterm`, then press `O` on the Dashboard to connect a SQLite file. Name the connection, enter an existing file path (or a new path in an existing directory), then choose **Save & Connect**.
+2. Press `Alt+Q`, type `SELECT 'ready' AS status, NULL AS notes;`, and press `Enter`.
+3. Press `Alt+R` to focus the result grid, then `Enter` to open **Row Inspector**. Use `↑` / `↓` to select a column and `C` to copy its complete value. For long values, `[` / `]` changes the byte range.
+4. Press `Esc` to return to the grid. `Ctrl+P` opens the command palette and `Alt+H` opens the offline guide.
+
 ## Core shortcuts
 
 | Shortcut | Action |
@@ -187,6 +202,7 @@ Updating replaces only the dbterm executable. Saved connections, settings, query
 | `Alt + A / Alt + C` | Select all result rows / clear selection |
 | `Alt + H` | Open the complete offline Guide & SQL Reference |
 | `G` (Dashboard) | Open Settings page from dashboard |
+| `O` (Dashboard) | Open a connection form with SQLite preselected |
 | `Alt + D` | Return to dashboard |
 | `Alt + S` | Open services dashboard |
 | `Alt + K` / `B` on Dashboard | Open Backup Center |
@@ -198,6 +214,8 @@ Updating replaces only the dbterm executable. Saved connections, settings, query
 | `I` (Dashboard) | Import SQL dump into selected saved PostgreSQL/MySQL connection |
 | `Alt + E` | Export selected rows, current page, or all matching table rows to CSV |
 | `C` (Results) | Copy only the selected cell |
+| `Enter` (data row) | Open Row Inspector at the selected column; `Tab` focuses the scrolling value pane, `[` / `]` pages, and `C` copies the full value |
+| `A` (Results) | Fit column widths to the loaded page; use `0` to return to standard widths |
 | `↑` from first result row | Enter the selectable header row; type to jump to and highlight a column, use Left/Right to move, and Down/Enter to return to its data |
 | `Shift + C` (result headers) | Copy the complete selected column name |
 | `Shift + C` / right-click (Tables) | Copy the selected table or expanded column name; expanded columns show `PK`, `FK`, `NN`, and a lazily loaded data type |

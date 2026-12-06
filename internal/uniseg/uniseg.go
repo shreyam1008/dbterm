@@ -43,6 +43,12 @@ func firstClusterEnd(text string) int {
 	if text == "" {
 		return 0
 	}
+	// ASCII neighbors always break apart except CRLF. Checking both bytes
+	// leaves combining marks and keycap sequences on the Unicode path.
+	if len(text) >= 2 && text[0] < utf8.RuneSelf && text[1] < utf8.RuneSelf &&
+		(text[0] != '\r' || text[1] != '\n') {
+		return 1
+	}
 	if !utf8.ValidString(text) {
 		_, size := utf8.DecodeRuneInString(text)
 		if size == 0 {
@@ -90,6 +96,12 @@ func runeWidth(r rune) int {
 }
 
 func clusterWidth(cluster string) int {
+	if len(cluster) == 1 && cluster[0] < utf8.RuneSelf {
+		if cluster[0] < ' ' || cluster[0] == '\x7f' {
+			return 0
+		}
+		return 1
+	}
 	runes := []rune(cluster)
 	if emojiWidth := uts51.EmojiSequenceWidth(runes); emojiWidth >= 0 {
 		return emojiWidth
@@ -111,6 +123,10 @@ func containsBreak(breaks []int, position int) bool {
 
 func boundaryInfo(text, cluster string, end int) int {
 	boundaries := clusterWidth(cluster) << ShiftWidth
+	// Word, sentence and line boundaries are mandatory at the end of text.
+	if end == len(text) {
+		return boundaries | MaskWord | MaskSentence | LineMustBreak
+	}
 
 	if containsBreak(uax29.FindWordBreaks(text), end) {
 		boundaries |= MaskWord
@@ -119,12 +135,8 @@ func boundaryInfo(text, cluster string, end int) int {
 		boundaries |= MaskSentence
 	}
 
-	// UAX #14 requires the final cluster to report a mandatory break. tview
-	// removes that flag for a final cluster without a hard line break.
 	lineBreak := LineDontBreak
-	if end == len(text) {
-		lineBreak = LineMustBreak
-	} else if containsBreak(uax14.FindLineBreakOpportunities(text, uax14.HyphensManual), end) {
+	if containsBreak(uax14.FindLineBreakOpportunities(text, uax14.HyphensManual), end) {
 		lineBreak = LineCanBreak
 	}
 	if HasTrailingLineBreakInString(cluster) {
@@ -171,9 +183,27 @@ func StepString(str string, state int) (cluster, rest string, boundaries, newSta
 		return "", "", 0, state
 	}
 
+	// UAX #29 keeps adjacent ASCII letters/digits in the same word and
+	// sentence; UAX #14 (LB23/LB25/LB28) keeps them on the same line.
+	// Before an ASCII space only the word ends (LB7 prohibits a line break).
+	// Both cases are independent of the suffix, so table rendering and typing
+	// needn't repeatedly segment the remaining string for ordinary words.
+	if len(str) >= 2 && isASCIIAlphanumeric(str[0]) {
+		if isASCIIAlphanumeric(str[1]) {
+			return str[:1], str[1:], 1 << ShiftWidth, 0
+		}
+		if str[1] == ' ' {
+			return str[:1], str[1:], 1<<ShiftWidth | MaskWord, 0
+		}
+	}
+
 	end := firstClusterEnd(str)
 	cluster, rest = str[:end], str[end:]
 	return cluster, rest, boundaryInfo(str, cluster, end), 0
+}
+
+func isASCIIAlphanumeric(b byte) bool {
+	return '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
 
 // StringWidth returns the number of terminal cells occupied by s.

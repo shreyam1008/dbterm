@@ -1,0 +1,22 @@
+name: Set up dbterm Go
+description: Install the pinned toolchain without raising the minimum module version
+inputs:
+  cache-dependency-path:
+    description: Files used to invalidate the Go cache
+    default: go.sum
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: |
+        version="$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2; exit }' go.mod)"
+        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::Expected a pinned Go toolchain in go.mod"
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@v7
+      with:
+        go-version: ${{ steps.toolchain.outputs.version }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}

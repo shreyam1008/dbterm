@@ -8,6 +8,7 @@
 # Build directory
 dist/
 .tmp/
+/.artifacts/
 
 # Test binary
 *.test

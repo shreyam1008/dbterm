@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -36,8 +37,6 @@ type resultCellReference struct {
 	rawValue     any
 	isNull       bool
 	databaseType string
-	displayValue string
-	truncated    bool
 	rowSelected  bool
 	profilerKind string
 	profilerCell bool
@@ -49,19 +48,21 @@ type resultSelectionState struct {
 	offsetRow       int
 	offsetCol       int
 	hasDataRow      bool
-	selectedRowText []string
+	selectedRowText []resultCellSignature
 }
 
 type tableResultRequest struct {
 	db             *sql.DB
 	dbType         config.DBType
 	selectedTable  string
-	quotedTable    string
-	query          string
+	baseQuery      string
 	countQuery     string
 	queryArgs      []any
 	requestedLimit int
+	pageLimit      int
+	hasColumnHint  bool
 	pageOffset     int
+	lastPage       bool
 	generation     uint64
 	selection      resultSelectionState
 	startedAt      time.Time
@@ -73,6 +74,8 @@ type tableResultSnapshot struct {
 	columnNames []string
 	rowCount    int
 	pageLimit   int
+	pageOffset  int
+	hasMore     bool
 	elapsed     time.Duration
 }
 
@@ -122,13 +125,22 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 	dbType := a.dbType
 	quotedTable := quoteIdentifier(dbType, selectedTable)
 	requestedLimit := a.effectiveResultLimit()
-	queryLimit := requestedLimit
-	if queryLimit == adaptiveTablePreviewLimit || queryLimit > maxResultRows {
-		queryLimit = maxResultRows
+	columnCount := 0
+	if selectedTable == a.activeTable && a.tableResultsActive {
+		columnCount = a.results.GetColumnCount()
+	} else if relation, ok := findSQLCompletionRelation(a.sqlCompletionCatalog, selectedTable); ok && relation.name == selectedTable {
+		columnCount = len(relation.columns)
 	}
+	pageLimit := resolvedResultLimit(requestedLimit, columnCount)
 
 	query := fmt.Sprintf("SELECT * FROM %s", quotedTable)
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s", quotedTable)
+	countExpression := "COUNT(*)"
+	if dbType == config.CloudflareD1 {
+		// The D1 client decodes JSON numbers as float64. Reading the count as
+		// text keeps it exact and avoids a scan failure on values like 1e+06.
+		countExpression = "CAST(COUNT(*) AS TEXT)"
+	}
+	countQuery := fmt.Sprintf("SELECT %s FROM %s", countExpression, quotedTable)
 	queryArgs := []any(nil)
 	if filter := a.activeResultFilter(selectedTable); filter != nil {
 		clause, filterArgs := resultFilterSQL(dbType, filter)
@@ -143,29 +155,26 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 		}
 		query = fmt.Sprintf("%s ORDER BY %s %s", query, quoteIdentifier(dbType, sortColumn), direction)
 	}
-	if queryLimit > 0 {
-		query = fmt.Sprintf("%s LIMIT %d OFFSET %d", query, queryLimit, a.pageOffset)
-	}
-	selection := a.captureResultSelection()
+	selection := defaultResultSelectionState()
 	// The visible grid still belongs to activeTable while a different table is
 	// being fetched. Restore that destination table's own cursor/scroll state
 	// instead of carrying the source table's coordinates across.
-	if selectedTable != a.activeTable {
-		selection = defaultResultSelectionState()
-		if remembered, ok := a.rememberedResultPosition(selectedTable); ok {
-			selection = remembered
-		}
+	if selectedTable == a.activeTable {
+		selection = a.captureResultSelection()
+	} else if remembered, ok := a.rememberedResultPosition(selectedTable); ok {
+		selection = remembered
 	}
 
 	return &tableResultRequest{
 		db:             a.db,
 		dbType:         dbType,
 		selectedTable:  selectedTable,
-		quotedTable:    quotedTable,
-		query:          query,
+		baseQuery:      query,
 		countQuery:     countQuery,
 		queryArgs:      queryArgs,
 		requestedLimit: requestedLimit,
+		pageLimit:      pageLimit,
+		hasColumnHint:  columnCount > 0,
 		pageOffset:     a.pageOffset,
 		// Every fetch owns a unique generation so a slower page, sort, or
 		// filter request can never overwrite a newer result set.
@@ -180,7 +189,7 @@ func defaultResultSelectionState() resultSelectionState {
 }
 
 func cloneResultSelectionState(state resultSelectionState) resultSelectionState {
-	state.selectedRowText = append([]string(nil), state.selectedRowText...)
+	state.selectedRowText = slices.Clone(state.selectedRowText)
 	return state
 }
 
@@ -228,30 +237,86 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 	if request == nil || request.db == nil {
 		return nil, fmt.Errorf("table result request is unavailable")
 	}
-	rows, err := request.db.QueryContext(ctx, request.query, request.queryArgs...)
+	offset := request.pageOffset
+	limit := request.pageLimit
+	// Before the catalog is ready, an expanded preview can otherwise send
+	// hundreds of rows of a wide table to a buffering driver. Read the shape
+	// without data first; the ordinary 100-row preview needs no extra trip.
+	if !request.hasColumnHint && limit > defaultTablePreviewLimit {
+		rows, columns, err := queryTableResultPage(ctx, request, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		limit = resolvedResultLimit(request.requestedLimit, len(columns))
+	}
+	total := -1
+	if request.lastPage {
+		if err := request.db.QueryRowContext(ctx, request.countQuery, request.queryArgs...).Scan(&total); err != nil {
+			return nil, fmt.Errorf("could not count matching rows: %w", err)
+		}
+		offset = lastResultPageOffset(total, limit)
+	}
+
+	// One extra row detects the end even when the final page is exactly full.
+	rows, columns, err := queryTableResultPage(ctx, request, limit+1, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	columnNames, err := rows.Columns()
-	if err != nil {
-		return nil, fmt.Errorf("could not read columns: %w", err)
+	pageLimit := resolvedResultLimit(request.requestedLimit, len(columns))
+	pageOffset := offset
+	if request.lastPage {
+		pageOffset = lastResultPageOffset(total, pageLimit)
 	}
-	pageLimit := resolvedResultLimit(request.requestedLimit, len(columnNames))
+	// The column hint can be stale after a schema change. If it requested too
+	// few rows or put End on the wrong boundary, retry with the live shape.
+	if pageLimit > limit || pageOffset != offset {
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		rows, columns, err = queryTableResultPage(ctx, request, pageLimit+1, pageOffset)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		if resolvedResultLimit(request.requestedLimit, len(columns)) != pageLimit {
+			return nil, fmt.Errorf("table columns changed while loading results; try again")
+		}
+	}
+
 	results := newResultTable()
-	rowCount, _, err := populateTableWithLimit(results, rows, pageLimit)
+	rowCount, hasMore, err := populateTableWithLimit(results, rows, pageLimit)
 	if err != nil {
 		return nil, err
 	}
 	return &tableResultSnapshot{
 		request:     request,
 		results:     results,
-		columnNames: columnNames,
+		columnNames: columns,
 		rowCount:    rowCount,
 		pageLimit:   pageLimit,
+		pageOffset:  pageOffset,
+		hasMore:     hasMore,
 		elapsed:     time.Since(request.startedAt),
 	}, nil
+}
+
+func queryTableResultPage(ctx context.Context, request *tableResultRequest, limit, offset int) (*sql.Rows, []string, error) {
+	query := fmt.Sprintf("%s LIMIT %d OFFSET %d", request.baseQuery, limit, offset)
+	rows, err := request.db.QueryContext(ctx, query, request.queryArgs...)
+	if err != nil {
+		return nil, nil, err
+	}
+	columns, err := rows.Columns()
+	if err != nil {
+		rows.Close()
+		return nil, nil, fmt.Errorf("could not read columns: %w", err)
+	}
+	return rows, columns, nil
 }
 
 func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
@@ -263,7 +328,7 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 		return false
 	}
 
-	if request.selectedTable != a.activeTable {
+	if request.selectedTable != a.activeTable || !a.tableResultsActive {
 		a.resultColumnSearch = ""
 	}
 	a.results.Clear()
@@ -273,6 +338,13 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 		}
 	}
 	a.pageSize = snapshot.pageLimit
+	a.pageOffset = snapshot.pageOffset
+	a.totalRowCount = -1
+	// An empty page at a nonzero offset can mean concurrent deletes. The
+	// offset alone is not an exact total, and End can find the new last page.
+	if !snapshot.hasMore && (snapshot.rowCount > 0 || snapshot.pageOffset == 0) {
+		a.totalRowCount = snapshot.pageOffset + snapshot.rowCount
+	}
 	a.tableResultsActive = true
 	a.activeTable = request.selectedTable
 	if a.visitedTables == nil {
@@ -292,8 +364,6 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 	a.applyProfilerHighlightsToResults(request.selectedTable)
 	a.restoreResultSelection(request.selection, snapshot.rowCount)
 
-	countArgs := append([]any(nil), request.queryArgs...)
-	go a.fetchTotalRowCount(request.db, request.selectedTable, request.quotedTable, request.dbType, snapshot.pageLimit, request.pageOffset, request.generation, request.countQuery, countArgs)
 	a.results.SetTitle(a.paginatedResultTitle(snapshot.rowCount, snapshot.elapsed))
 	a.updateStatusBar("", snapshot.rowCount)
 	return true
@@ -329,7 +399,6 @@ func (a *App) runTableResultRequestAsync(request *tableResultRequest, loadingTex
 			callbacks.rollback()
 		}
 		a.advanceResultGeneration()
-		a.restartTotalRowCountFetchIfNeeded()
 		return true
 	}
 
@@ -381,61 +450,6 @@ func (a *App) runTableResultRequestAsync(request *tableResultRequest, loadingTex
 	}()
 }
 
-func (a *App) restartTotalRowCountFetchIfNeeded() {
-	if a == nil || a.totalRowCount >= 0 || a.db == nil || !a.isTableResultActive() {
-		return
-	}
-	pageLimit := a.currentPageLimit()
-	if pageLimit <= 0 {
-		return
-	}
-
-	db := a.db
-	dbType := a.dbType
-	selectedTable := a.selectedTable
-	quotedTable := quoteIdentifier(dbType, selectedTable)
-	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s", quotedTable)
-	countArgs := []any(nil)
-	if filter := a.activeResultFilter(selectedTable); filter != nil {
-		clause, filterArgs := resultFilterSQL(dbType, filter)
-		countQuery += clause
-		countArgs = append(countArgs, filterArgs...)
-	}
-	generation := a.currentResultGeneration()
-	pageOffset := a.pageOffset
-	go a.fetchTotalRowCount(db, selectedTable, quotedTable, dbType, pageLimit, pageOffset, generation, countQuery, countArgs)
-}
-
-// fetchTotalRowCount queries COUNT(*) for the captured table and updates the title
-// only if the result still belongs to the active table/connection generation.
-func (a *App) fetchTotalRowCount(db *sql.DB, selectedTable, quotedTable string, dbType config.DBType, pageLimit, pageOffset int, generation uint64, countQuery string, countArgs []any) {
-	if db == nil || selectedTable == "" || pageLimit <= 0 {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	var total int
-	err := db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&total)
-	if err != nil {
-		return
-	}
-
-	a.queueUpdateDraw(func() {
-		if a.db != db || a.currentResultGeneration() != generation || a.selectedTable != selectedTable || a.dbType != dbType || quoteIdentifier(a.dbType, a.selectedTable) != quotedTable {
-			return
-		}
-
-		a.totalRowCount = total
-		a.results.SetTitle(a.paginatedResultTitle(a.currentResultRowCount(), time.Since(a.queryStart)))
-		if a.statusBar != nil {
-			a.updateStatusBar("", a.currentResultRowCount())
-		}
-		_ = pageOffset // captured for generation identity/debugging if pagination logic changes.
-	})
-}
-
 // paginatedResultTitle builds the results panel title with page info.
 func (a *App) paginatedResultTitle(rowCount int, elapsed time.Duration) string {
 	limit := a.currentPageLimit()
@@ -450,9 +464,12 @@ func (a *App) paginatedResultTitle(rowCount int, elapsed time.Duration) string {
 		}
 		return fmt.Sprintf("%s [#a6adc8](page %d/%d, %d total)[-] ", base, page, totalPages, a.totalRowCount)
 	}
-	if limit > 0 && a.pageOffset > 0 {
+	if limit > 0 {
 		page := (a.pageOffset / limit) + 1
-		return fmt.Sprintf("%s [#a6adc8](page %d)[-] ", base, page)
+		if rowCount == limit {
+			return fmt.Sprintf("%s [#a6adc8](page %d · PgDn next · End last)[-] ", base, page)
+		}
+		return fmt.Sprintf("%s [#a6adc8](page %d · End last)[-] ", base, page)
 	}
 	return base + " "
 }
@@ -482,7 +499,7 @@ func (a *App) serverSortColumnName() string {
 // nextPage advances to the next page of results.
 func (a *App) nextPage() {
 	limit := a.currentPageLimit()
-	if limit <= 0 {
+	if !a.isTableResultActive() || limit <= 0 || a.currentResultRowCount() < limit {
 		return
 	}
 	// Don't advance past the last page
@@ -495,7 +512,7 @@ func (a *App) nextPage() {
 // prevPage goes back one page of results.
 func (a *App) prevPage() {
 	limit := a.currentPageLimit()
-	if limit <= 0 || a.pageOffset <= 0 {
+	if !a.isTableResultActive() || limit <= 0 || a.pageOffset <= 0 {
 		return
 	}
 	a.loadResultPageAsync(max(0, a.pageOffset-limit), "previous page")
@@ -503,7 +520,7 @@ func (a *App) prevPage() {
 
 // firstPage jumps to the first page.
 func (a *App) firstPage() {
-	if a.pageOffset == 0 {
+	if !a.isTableResultActive() || a.pageOffset == 0 {
 		return
 	}
 	a.loadResultPageAsync(0, "first page")
@@ -511,18 +528,20 @@ func (a *App) firstPage() {
 
 // lastPage jumps to the last page.
 func (a *App) lastPage() {
-	limit := a.currentPageLimit()
-	if limit <= 0 || a.totalRowCount < 0 {
+	if !a.isTableResultActive() || a.pageSize <= 0 || a.totalRowCount >= 0 {
 		return
 	}
-	lastOffset := ((a.totalRowCount - 1) / limit) * limit
-	if lastOffset < 0 {
-		lastOffset = 0
-	}
-	if a.pageOffset == lastOffset {
-		return
-	}
-	a.loadResultPageAsync(lastOffset, "last page")
+	a.loadCurrentTableAsync(tableLoadOptions{
+		lastPage:     true,
+		loadingText:  "Counting matching rows and loading the last page...",
+		cancelText:   "Press Esc to cancel going to the last page.",
+		canceledText: "Last page canceled",
+		errorText:    "Could not load the last page",
+	})
+}
+
+func lastResultPageOffset(total, limit int) int {
+	return max(0, total-1) / limit * limit
 }
 
 func (a *App) captureResultSelection() resultSelectionState {
@@ -578,41 +597,49 @@ func (a *App) restoreResultSelection(state resultSelectionState, rowCount int) {
 	a.results.SetOffset(offsetRow, offsetCol)
 }
 
-func tableRowSignature(table *tview.Table, row, colCount int) []string {
-	signature := make([]string, colCount)
+type resultCellSignature struct {
+	value string
+	kind  resultCellSignatureKind
+}
+
+type resultCellSignatureKind uint8
+
+const (
+	signatureMissing resultCellSignatureKind = iota
+	signatureNull
+	signatureValue
+	signatureLegacy
+)
+
+func tableRowSignature(table *tview.Table, row, colCount int) []resultCellSignature {
+	signature := make([]resultCellSignature, colCount)
 	for c := 0; c < colCount; c++ {
-		cell := table.GetCell(row, c)
-		if cell == nil {
-			signature[c] = ""
-			continue
-		}
-		signature[c] = resultCellIdentity(cell)
+		signature[c] = resultCellIdentity(table.GetCell(row, c))
 	}
 	return signature
 }
 
-func resultCellIdentity(cell *tview.TableCell) string {
+func resultCellIdentity(cell *tview.TableCell) resultCellSignature {
 	if cell == nil {
-		return "missing:"
+		return resultCellSignature{kind: signatureMissing}
 	}
 	if reference, ok := cell.GetReference().(resultCellReference); ok {
 		if reference.isNull {
-			return "null:"
+			return resultCellSignature{kind: signatureNull}
 		}
-		return "value:" + reference.value
+		return resultCellSignature{kind: signatureValue, value: reference.value}
 	}
-	return "legacy:" + tview.Unescape(cell.Text)
+	return resultCellSignature{kind: signatureLegacy, value: tview.Unescape(cell.Text)}
 }
 
-func findMatchingRow(table *tview.Table, signature []string, rowCount, colCount int) int {
+func findMatchingRow(table *tview.Table, signature []resultCellSignature, rowCount, colCount int) int {
 	if len(signature) != colCount {
 		return 0
 	}
 	for row := 1; row <= rowCount; row++ {
-		current := tableRowSignature(table, row, colCount)
 		match := true
-		for c := 0; c < colCount; c++ {
-			if current[c] != signature[c] {
+		for c, want := range signature {
+			if resultCellIdentity(table.GetCell(row, c)) != want {
 				match = false
 				break
 			}

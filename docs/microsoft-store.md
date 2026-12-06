@@ -1,5 +1,7 @@
 # Microsoft Store
 
+The [public dbterm listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) is live. GitHub release artifacts and the Store's approved version may differ; an MSIX built in CI is a package candidate until Microsoft approves and publishes it.
+
 11 September 2026: **dbterm v0.11.1.0 passed Partner Center package validation**, product `9P0RG2ZJ47M8`, Submission 1 `1152921505701871959`. Properties, free pricing and age ratings are saved. Not submitted or published; screenshots and interactive acceptance remain.
 
 Identity: `shreyam1008.dbterm`; family `shreyam1008.dbterm_ax0kgekbzfne6`; publisher `CN=56C87ED7-40E5-4525-B1C3-5F8CD5E02720`, display name `shreyam1008`.

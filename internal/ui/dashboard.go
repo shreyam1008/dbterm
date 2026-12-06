@@ -20,26 +20,20 @@ func (a *App) showDashboard() {
 }
 
 func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
-	// ── Header ──
 	header := tview.NewTextView().
 		SetDynamicColors(true).
-		SetTextAlign(tview.AlignCenter)
-	header.SetBackgroundColor(bg)
+		SetTextColor(text)
+	header.SetBackgroundColor(mantle)
+	header.SetBorderPadding(1, 0, 2, 2)
 
 	connCount := len(a.store.Connections)
 	connections := append([]config.ConnectionConfig(nil), a.store.Connections...)
+	header.SetText(fmt.Sprintf("[#cba6f7::b]dbterm[-:-:-]  [#a6adc8]v%s[-]\n"+
+		"Browse databases, run SQL, and inspect results.\n"+
+		"[#a6adc8]PostgreSQL · MySQL/MariaDB · SQLite · Turso · Cloudflare D1[-]",
+		tview.Escape(a.buildInfo.Version)))
 
-	// Get quick service status for the header
-	mysqlStatus := getQuickStatus("mysql")
-	pgStatus := getQuickStatus("postgresql")
-
-	headerText := fmt.Sprintf(`
-[::b][#cba6f7]╔══════════════════════════════════╗
-║           d b t e r m            ║
-╚══════════════════════════════════╝[-][-]
-[#a6adc8]%s PostgreSQL  •  MySQL  •  SQLite[-]
-%s  %s   [#6c7086]v%s  •  B Backup Center  •  S %s  •  U Update[-]`, iconConnect, pgStatus, mysqlStatus, tview.Escape(a.buildInfo.Version), iconServices+" services")
-	header.SetText(headerText)
+	openNew := func() { a.showConnectionForm(nil, -1) }
 
 	// ── Connection List ──
 	connList := tview.NewList().ShowSecondaryText(true)
@@ -50,7 +44,8 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 	connList.SetMainTextColor(text)
 	connList.SetSecondaryTextColor(subtext0)
 	connList.SetSelectedBackgroundColor(surface0)
-	connList.SetSelectedTextColor(green)
+	connList.SetSelectedTextColor(text)
+	connList.SetHighlightFullLine(true)
 
 	baseDetails := make([]string, connCount)
 	if connCount > 0 {
@@ -78,38 +73,29 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 		}
 		a.runDashboardConnectionChecks(connList, connections, baseDetails, forceHealthChecks)
 	} else {
-		connList.SetTitle(fmt.Sprintf(" %s Saved Connections ", iconDashboard))
-		connList.AddItem(fmt.Sprintf("  [#6c7086]%s No saved connections yet[-]", iconInfo), "       Press [green]N[-] to add your first database "+iconConnect, 0, nil)
+		connList.SetTitle(" Quick Start · No saved connections ")
+		connList.AddItem("New connection", "  Set up a server or cloud database", 'N', openNew)
+		connList.AddItem("Connect a SQLite file", "  Open an existing database or create a local file", 'O', a.showSQLiteConnectionForm)
+		connList.AddItem("Read the offline guide", "  Learn the keyboard shortcuts and try your first query", 'H', a.showHelp)
 	}
 
-	// ── Footer Actions ──
 	actions := tview.NewTextView().
 		SetDynamicColors(true).
-		SetTextAlign(tview.AlignCenter)
+		SetTextAlign(tview.AlignLeft).
+		SetWrap(false)
 	actions.SetBackgroundColor(crust)
 
-	// ── Layout ──
-	screenW, screenH := a.getScreenSize()
 	hasWorkspace := a.db != nil
 	paletteShortcut := tview.Escape(a.commandPaletteShortcutHint())
-
-	if connCount > 0 {
-		actions.SetText(dashboardFooterText(true, hasWorkspace, screenW, paletteShortcut))
-	} else {
-		actions.SetText(dashboardFooterText(false, hasWorkspace, screenW, paletteShortcut))
+	a.dashboardResize = func(width int) {
+		actions.SetText(dashboardFooterText(connCount > 0, hasWorkspace, width, paletteShortcut))
 	}
-
-	headerHeight := 8
-	if screenW < 100 || screenH < 30 {
-		headerHeight = 6
-	}
-	if screenH < 22 {
-		headerHeight = 5
-	}
+	screenW, _ := a.getScreenSize()
+	a.dashboardResize(screenW)
 
 	layout := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(header, headerHeight, 0, false).
+		AddItem(header, 5, 0, false).
 		AddItem(connList, 0, 1, true).
 		AddItem(actions, 1, 0, false)
 
@@ -180,7 +166,10 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 		if event.Modifiers()&(tcell.ModCtrl|tcell.ModAlt|tcell.ModMeta) == 0 {
 			switch event.Rune() {
 			case 'n', 'N':
-				a.showConnectionForm(nil, -1)
+				openNew()
+				return nil
+			case 'o', 'O':
+				a.showSQLiteConnectionForm()
 				return nil
 			case 'a', 'A':
 				if connCount == 0 {
@@ -539,28 +528,27 @@ func dashboardFooterText(hasConnections, hasWorkspace bool, width int, paletteSh
 	if paletteShortcut == "" {
 		paletteShortcut = "Ctrl+P"
 	}
-	minimal := "  [yellow]N[-] New  │  [green]B[-] Backups  │  [#cba6f7]Q[-] Quit"
+	minimal := "  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [yellow]Q[-] Quit"
 	if hasConnections {
-		short := fmt.Sprintf("  [yellow]Enter[-] Connect %s  │  [blue]A[-] All DBs  │  [green]B[-] Backups  │  [#cba6f7]Q[-] Quit", iconConnect)
+		const more = "  │  [yellow]D[-] Delete  │  [yellow]I[-] Import  │  [yellow]Ctrl+B[-] Schedule  │  [yellow]S[-] Services  │  [yellow]U[-] Update"
+		short := "  [yellow]Enter[-] Connect  │  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [green]B[-] Backups  │  [yellow]Q[-] Quit"
 		if hasWorkspace {
-			short = fmt.Sprintf("  [yellow]Enter[-] Connect %s  │  [blue]A[-] All DBs  │  [green]B[-] Center  │  [yellow]W/Esc[-] Back %s", iconConnect, iconBack)
-			medium := fmt.Sprintf("  [yellow]Enter[-] Connect %s  │  [blue]A[-] All DBs  │  [yellow]N[-] New  │  [green]B[-] Center  │  [yellow]W/Esc[-] Back %s", iconConnect, iconBack)
-			full := fmt.Sprintf("  [green]Enter[-] Connect %s  │  [blue]A[-] All server DBs  │  [yellow]N[-] New  │  [blue]E[-] Edit  │  [red]D[-] Delete  │  [yellow]I[-] Import  │  [green]Ctrl+B[-] Schedule selected  │  [green]B[-] Backup Center  │  [#94e2d5]S[-] Services %s  │  [yellow]R[-] Recheck %s  │  [yellow]%s[-] Palette  │  [yellow]G[-] Settings  │  [yellow]U[-] Update  │  [yellow]W/Esc[-] Back %s  │  [#cba6f7]Q[-] Quit",
-				iconConnect, iconServices, iconRefresh, paletteShortcut, iconBack)
-			return footerTextThatFits(width, full, medium, short, minimal)
+			short = "  [yellow]Enter[-] Connect  │  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [yellow]W/Esc[-] Workspace"
+			medium := fmt.Sprintf("%s  │  [blue]A[-] All DBs  │  [green]B[-] Backups  │  [yellow]%s[-] Palette", short, paletteShortcut)
+			full := medium + "  │  [yellow]G[-] Settings  │  [yellow]Q[-] Quit"
+			return footerTextThatFits(width, full+more, full, medium, short, minimal)
 		}
-		medium := fmt.Sprintf("  [yellow]Enter[-] Connect %s  │  [blue]A[-] All DBs  │  [green]B[-] Center  │  [yellow]G[-] Settings  │  [teal]H[-] Guide %s", iconConnect, iconHelp)
-		full := fmt.Sprintf("  [green]Enter[-] Connect %s  │  [blue]A[-] All server DBs  │  [yellow]N[-] New  │  [blue]E[-] Edit  │  [red]D[-] Delete  │  [yellow]I[-] Import  │  [green]Ctrl+B[-] Schedule selected  │  [green]B[-] Backup Center  │  [#94e2d5]S[-] Services %s  │  [yellow]R[-] Recheck %s  │  [yellow]%s[-] Palette  │  [yellow]G[-] Settings  │  [yellow]U[-] Update  │  [teal]H[-] Guide %s  │  [#cba6f7]Q[-] Quit",
-			iconConnect, iconServices, iconRefresh, paletteShortcut, iconHelp)
-		return footerTextThatFits(width, full, medium, short, minimal)
+		medium := short + "  │  [blue]A[-] All DBs  │  [teal]H[-] Guide"
+		full := fmt.Sprintf("%s  │  [yellow]%s[-] Palette  │  [yellow]E[-] Edit  │  [yellow]R[-] Recheck", medium, paletteShortcut)
+		return footerTextThatFits(width, full+more, full, medium, short, minimal)
 	}
 
 	if hasWorkspace {
-		short := fmt.Sprintf("  [yellow]N[-] New  │  [green]B[-] Backups  │  [yellow]W/Esc[-] Back %s  │  [#cba6f7]Q[-] Quit", iconBack)
-		full := fmt.Sprintf("  [yellow]N[-] New Connection  │  [green]B[-] Backups  │  [#94e2d5]S[-] Services %s  │  [yellow]%s[-] Palette  │  [yellow]G[-] Settings  │  [yellow]U[-] Update  │  [yellow]W/Esc[-] Back %s  │  [#cba6f7]Q[-] Quit", iconServices, paletteShortcut, iconBack)
+		short := minimal + "  │  [yellow]W/Esc[-] Workspace"
+		full := fmt.Sprintf("%s  │  [green]B[-] Backups  │  [yellow]%s[-] Palette", short, paletteShortcut)
 		return footerTextThatFits(width, full, short, minimal)
 	}
-	short := fmt.Sprintf("  [yellow]N[-] New  │  [green]B[-] Backups  │  [teal]H[-] Guide %s  │  [#cba6f7]Q[-] Quit", iconHelp)
-	full := fmt.Sprintf("  [yellow]N[-] New Connection  │  [green]B[-] Backups  │  [#94e2d5]S[-] Services %s  │  [yellow]%s[-] Palette  │  [yellow]G[-] Settings  │  [yellow]U[-] Update  │  [teal]H[-] Guide %s  │  [#cba6f7]Q[-] Quit", iconServices, paletteShortcut, iconHelp)
+	short := "  [yellow]↑/↓[-] Choose  │  [yellow]Enter[-] Open  │  [green]B[-] Backups  │  [yellow]Q[-] Quit"
+	full := fmt.Sprintf("%s  │  [yellow]%s[-] Palette  │  [yellow]S[-] Services  │  [yellow]G[-] Settings", short, paletteShortcut)
 	return footerTextThatFits(width, full, short, minimal)
 }
