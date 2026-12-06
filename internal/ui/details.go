@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/SCKelemen/unicode/v6/uax29"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -188,6 +189,8 @@ func visibleResultText(value string) string {
 	for len(value) > 0 {
 		r, size := utf8.DecodeRuneInString(value)
 		switch {
+		case r == '\r' && len(value) > size && value[size] == '\n':
+			// Render CRLF as a newline while retaining the original value.
 		case r == utf8.RuneError && size == 1:
 			display.WriteString(`\x` + hex.EncodeToString([]byte{value[0]}))
 		case unicode.IsControl(r) && r != '\n':
@@ -215,8 +218,19 @@ func valueTextPage(value string, start int) (string, int) {
 	}
 	preview, truncated := resultTextPreview(value[start:end], 259)
 	if truncated {
-		preview = preview[:len(preview)-3]
-		end = start + len(preview)
+		return preview[:len(preview)-3], start + len(preview) - 3
 	}
-	return preview, end
+	if end < len(value) {
+		// Look past the byte cap to distinguish a real boundary from the
+		// artificial end of the window. An oversized cluster must still advance.
+		_, lookaheadSize := utf8.DecodeRuneInString(value[end:])
+		window := value[start : end+lookaheadSize]
+		if utf8.ValidString(window) {
+			boundaries := uax29.FindGraphemeBreaks(window)
+			if boundary := boundaries[len(boundaries)-2]; boundary > 0 {
+				end = start + boundary
+			}
+		}
+	}
+	return value[start:end], end
 }

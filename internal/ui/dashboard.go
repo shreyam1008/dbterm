@@ -530,16 +530,17 @@ func dashboardFooterText(hasConnections, hasWorkspace bool, width int, paletteSh
 	}
 	minimal := "  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [yellow]Q[-] Quit"
 	if hasConnections {
+		const more = "  │  [yellow]D[-] Delete  │  [yellow]I[-] Import  │  [yellow]Ctrl+B[-] Schedule  │  [yellow]S[-] Services  │  [yellow]U[-] Update"
 		short := "  [yellow]Enter[-] Connect  │  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [green]B[-] Backups  │  [yellow]Q[-] Quit"
 		if hasWorkspace {
 			short = "  [yellow]Enter[-] Connect  │  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [yellow]W/Esc[-] Workspace"
 			medium := fmt.Sprintf("%s  │  [blue]A[-] All DBs  │  [green]B[-] Backups  │  [yellow]%s[-] Palette", short, paletteShortcut)
 			full := medium + "  │  [yellow]G[-] Settings  │  [yellow]Q[-] Quit"
-			return footerTextThatFits(width, full, medium, short, minimal)
+			return footerTextThatFits(width, full+more, full, medium, short, minimal)
 		}
 		medium := short + "  │  [blue]A[-] All DBs  │  [teal]H[-] Guide"
 		full := fmt.Sprintf("%s  │  [yellow]%s[-] Palette  │  [yellow]E[-] Edit  │  [yellow]R[-] Recheck", medium, paletteShortcut)
-		return footerTextThatFits(width, full, medium, short, minimal)
+		return footerTextThatFits(width, full+more, full, medium, short, minimal)
 	}
 
 	if hasWorkspace {

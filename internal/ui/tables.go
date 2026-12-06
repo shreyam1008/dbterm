@@ -182,7 +182,6 @@ func (a *App) applyTableListSnapshot(snapshot *tableListSnapshot) {
 			return
 		}
 		if obj, ok := a.databaseObjects[index]; ok {
-			a.clearResultNavigation()
 			a.onDatabaseObjectSelected(obj.objType, obj.name, nil)
 			return
 		}

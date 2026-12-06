@@ -51,9 +51,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           if git diff --quiet HEAD^1 HEAD -- .github/actions/setup-go .github/workflows/ci.yml \
-            .github/workflows/release.yml Makefile go.mod go.sum cmd/dbterm/releases.txt \
-            scripts/build-deb.sh scripts/verify-deb.sh snap/snapcraft.yaml; then
-            echo "Release packaging runs on main; this PR did not change its inputs."
+            .github/workflows/release.yml .github/workflows/snap.yml \
+            Makefile go.mod go.sum internal/uniseg/go.mod internal/uniseg/go.sum cmd/dbterm/releases.txt \
+            scripts/build-deb.sh scripts/verify-deb.sh snap/snapcraft.yaml \
+            ':(glob)**/*_darwin*.go' ':(glob)**/*_arm64*.go' ':(glob)**/*_unix*.go' ':(glob)**/*_other*.go'; then
+            echo "This PR did not change package inputs or non-native platform files."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi

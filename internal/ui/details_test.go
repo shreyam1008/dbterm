@@ -92,6 +92,7 @@ func TestResultCellPageDistinguishesTextNullAndBinary(t *testing.T) {
 		{"empty text", "", "TEXT", `"" (empty text)`, "TEXT"},
 		{"empty blob", []byte{}, "BLOB", "Empty BLOB (0 bytes)", "BLOB"},
 		{"control and invalid bytes", "\n[red]\t\x00\x1b\xff", "TEXT", "\n[red]\\t\\x00\\x1b\\xff", "TEXT"},
+		{"windows line endings", "first\r\nsecond\rremaining", "TEXT", "first\nsecond\\rremaining", "TEXT"},
 		{"text returned as bytes", []byte("क्ष"), "TEXT", "क्ष", "TEXT"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -124,5 +125,22 @@ func TestResultTextPagesKeepCompleteLinesWhenPossible(t *testing.T) {
 	}
 	if restored.String() != raw {
 		t.Fatal("paging changed the text")
+	}
+}
+
+func TestResultTextPageByteLimitKeepsGraphemeClusters(t *testing.T) {
+	cluster := "👩‍👩‍👧‍👦"
+	value := strings.Repeat(cluster, 330)
+	for start := 0; start < len(value); {
+		page, end := valueTextPage(value, start)
+		if end <= start || len(page) > 4096 || len(page)%len(cluster) != 0 || page != value[start:end] {
+			t.Fatalf("page %d–%d split a grapheme or exceeded the page limit", start, end)
+		}
+		start = end
+	}
+
+	oversizedCluster := "a" + strings.Repeat("\u0301", 4100)
+	if _, end := valueTextPage(oversizedCluster, 0); end <= 0 || end > 4096 {
+		t.Fatalf("oversized grapheme page end = %d, want a bounded advance", end)
 	}
 }

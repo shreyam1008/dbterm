@@ -62,6 +62,23 @@ func TestLargeBinaryResultPreviewIsBounded(t *testing.T) {
 	}
 }
 
+func TestNumericResultPreviewKeepsTheFullValue(t *testing.T) {
+	for _, test := range []struct {
+		value float64
+		want  string
+	}{
+		{1000000, "1000000"},
+		{12345.6789, "12345.6789"},
+		{-0.0000001234567, "-1.234567e-07"},
+	} {
+		ref := newResultCellReference(test.value, "")
+		preview, _ := ref.preview()
+		if ref.value != test.want || preview != test.want {
+			t.Errorf("%v: full value %q and preview %q, want %q", test.value, ref.value, preview, test.want)
+		}
+	}
+}
+
 func TestResultTextPreviewPreservesGraphemeBoundaries(t *testing.T) {
 	longCluster := "a" + strings.Repeat("\u0301", 400)
 	tests := []struct {

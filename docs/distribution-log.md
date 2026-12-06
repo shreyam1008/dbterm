@@ -3,9 +3,9 @@
 ## Channel check — 6 December 2026
 
 GitHub and signed APT advertised v0.11.2 at the start of the workbench release.
-The owned Homebrew and Scoop repositories pointed to v0.10.0. The Microsoft
-Store listing was publicly visible. WinGet's v0.11.2 package had already
-published via [PR 445489](https://github.com/microsoft/winget-pkgs/pull/445489),
+The owned Homebrew and Scoop repositories pointed to v0.10.0. The US Microsoft
+Store catalog listed the x64 package at 0.11.1.0. WinGet's v0.11.2 package had
+already published via [PR 445489](https://github.com/microsoft/winget-pkgs/pull/445489),
 which used manifest schema 1.28.0 after Microsoft flagged the older schema.
 [PR 418259](https://github.com/microsoft/winget-pkgs/pull/418259) is the earlier
 stale submission. AUR RPC returned no published `dbterm-bin` package.

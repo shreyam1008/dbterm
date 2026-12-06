@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -181,6 +182,11 @@ func fullCellValueForDatabaseType(val any, databaseType string) string {
 	case int64:
 		return strconv.FormatInt(value, 10)
 	case float64:
+		// SQLite-backed HTTP drivers can deliver INTEGERs as floats. Keep
+		// exactly representable IDs readable without rounding other numbers.
+		if math.Abs(value) < 1<<53 && math.Trunc(value) == value {
+			return strconv.FormatFloat(value, 'f', -1, 64)
+		}
 		return strconv.FormatFloat(value, 'g', -1, 64)
 	default:
 		return fmt.Sprintf("%v", value)
@@ -309,10 +315,8 @@ func (ref resultCellReference) preview() (string, tcell.Color) {
 			return "true", green
 		}
 		return "false", red
-	case int64:
+	case int64, float64:
 		return ref.value, teal
-	case float64:
-		return strconv.FormatFloat(v, 'g', 4, 64), teal
 	default:
 		return truncateForDisplay(ref.value, maxCellPreviewRunes), text
 	}

@@ -34,22 +34,19 @@
       "channel": "Product website",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/",
-      "version": "0.11.2",
-      "verifiedAt": "2026-12-06"
+      "version": "0.12.0"
     },
     {
       "channel": "GitHub Releases",
       "status": "live",
-      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.11.2",
-      "version": "0.11.2",
-      "verifiedAt": "2026-12-06"
+      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.12.0",
+      "version": "0.12.0"
     },
     {
       "channel": "APT repository",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/apt/dists/stable/Release",
-      "version": "0.11.2",
-      "verifiedAt": "2026-12-06"
+      "version": "0.12.0"
     },
     {
       "channel": "Homebrew tap",
@@ -74,6 +71,7 @@
       "channel": "Microsoft Store listing",
       "status": "live",
       "url": "https://apps.microsoft.com/detail/9P0RG2ZJ47M8",
+      "version": "0.11.1.0",
       "verifiedAt": "2026-12-06"
     }
   ]
