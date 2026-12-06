@@ -9,6 +9,7 @@ import (
 // update their small piece of view state first, then provide rollback so a
 // canceled or failed request leaves the last complete result set intact.
 type tableLoadOptions struct {
+	lastPage     bool
 	loadingText  string
 	cancelText   string
 	canceledText string
@@ -47,6 +48,7 @@ func (a *App) loadCurrentTableAsync(options tableLoadOptions) {
 		a.ShowAlert(fmt.Sprintf("%s %s:\n\n%v", iconWarn, fallbackText(options.errorText, "Could not load table results"), err), "main")
 		return
 	}
+	request.lastPage = options.lastPage
 
 	returnFocus := a.app.GetFocus()
 	restoreFocus := func() {
@@ -138,16 +140,11 @@ func (a *App) refreshCurrentTableAsync() {
 		a.flashStatus("[yellow]No active table to refresh[-]", a.currentResultRowCount(), 1400*time.Millisecond)
 		return
 	}
-	previousTotal := a.totalRowCount
-	a.totalRowCount = -1
 	a.loadCurrentTableAsync(tableLoadOptions{
 		loadingText:  "Refreshing table...",
 		cancelText:   "Press Esc to cancel refreshing.",
 		canceledText: "Table refresh canceled",
 		errorText:    "Could not refresh table",
 		successText:  fmt.Sprintf("%s Table refreshed", iconRefresh),
-		rollback: func() {
-			a.totalRowCount = previousTotal
-		},
 	})
 }

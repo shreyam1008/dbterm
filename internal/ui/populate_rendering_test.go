@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -11,26 +12,38 @@ import (
 )
 
 func TestBinaryResultPreviewUsesHexWithoutLosingRawBytes(t *testing.T) {
-	value := []byte{0, 1, 2, '\n', '\x1b', 255, 'A'}
-	preview, _ := formatCellValueForDatabaseType(value, "BLOB")
-	if want := "BLOB 7 B: 0x0001020a1bff41"; preview != want {
-		t.Fatalf("binary preview = %q, want %q", preview, want)
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
 	}
-	reference := newResultCellReferenceForDatabaseType(value, preview, "BLOB")
-	value[0] = 'X'
+	defer db.Close()
+	rows, err := db.Query(`SELECT X'0001020a1bff41' AS payload UNION ALL SELECT X'ffffffffffffff'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	table := newResultTable()
+	if _, err := populateTable(table, rows); err != nil {
+		t.Fatal(err)
+	}
+	cell := table.GetCell(1, 0)
+	if want := "BLOB 7 B: 0x0001020a1bff41"; cell.Text != want {
+		t.Fatalf("binary preview = %q, want %q", cell.Text, want)
+	}
+	reference := cell.GetReference().(resultCellReference)
 	wantBytes := []byte{0, 1, 2, '\n', '\x1b', 255, 'A'}
 	if got, ok := reference.rawValue.([]byte); !ok || !bytes.Equal(got, wantBytes) || reference.value != string(wantBytes) {
 		t.Fatal("binary preview lost or aliased the complete raw value")
 	}
-	if reference.isNull || reference.truncated {
-		t.Fatal("complete binary preview was marked NULL or truncated")
+	if reference.isNull {
+		t.Fatal("binary preview was marked NULL")
 	}
 }
 
 func TestEmptyBinaryResultPreviewIsDistinctFromNullAndEmptyText(t *testing.T) {
-	binary, _ := formatCellValueForDatabaseType([]byte{}, "BYTEA")
-	null, _ := formatCellValueForDatabaseType(nil, "BYTEA")
-	text, _ := formatCellValueForDatabaseType([]byte{}, "TEXT")
+	binary, _ := newResultCellReference([]byte{}, "BYTEA").preview()
+	null, _ := newResultCellReference(nil, "BYTEA").preview()
+	text, _ := newResultCellReference([]byte{}, "TEXT").preview()
 	if binary != "BLOB 0 B (empty)" || null != "NULL" || text != "" {
 		t.Fatalf("empty previews = binary %q, NULL %q, text %q", binary, null, text)
 	}
@@ -38,14 +51,14 @@ func TestEmptyBinaryResultPreviewIsDistinctFromNullAndEmptyText(t *testing.T) {
 
 func TestLargeBinaryResultPreviewIsBounded(t *testing.T) {
 	value := bytes.Repeat([]byte{255}, 1024*1024)
-	preview, _ := formatCellValueForDatabaseType(value, "BYTEA")
+	reference := newResultCellReference(value, "BYTEA")
+	preview, _ := reference.preview()
 	want := "BLOB 1048576 B: 0x" + strings.Repeat("ff", maxBinaryPreviewLen) + "..."
 	if preview != want || len(preview) > maxCellPreviewRunes {
 		t.Fatalf("large binary preview = %q, want bounded %q", preview, want)
 	}
-	reference := newResultCellReferenceForDatabaseType(value, preview, "BYTEA")
-	if !reference.truncated || len(reference.value) != len(value) {
-		t.Fatal("large binary preview lost its truncation marker or full value")
+	if len(reference.value) != len(value) {
+		t.Fatal("large binary preview lost the full value")
 	}
 }
 
@@ -60,6 +73,9 @@ func TestResultTextPreviewPreservesGraphemeBoundaries(t *testing.T) {
 	}{
 		{name: "empty", limit: 5},
 		{name: "exact limit", value: "क्षक्षक्षक्षक्ष", limit: 5, want: "क्षक्षक्षक्षक्ष"},
+		{name: "ASCII prefix", value: "abcdefक्ष", limit: 5, want: "ab...", truncated: true},
+		{name: "CRLF", value: "\r\nabcd", limit: 5, want: "\r\nabcd"},
+		{name: "combining at cutoff", value: "abe\u0301cd", limit: 3, want: "abe\u0301", truncated: true},
 		{name: "Indic conjunct", value: "क्षक्षक्षक्षक्षक्ष", limit: 5, want: "क्षक्ष...", truncated: true},
 		{name: "emoji ZWJ", value: strings.Repeat("👩‍💻", 7), limit: 6, want: "👩‍💻👩‍💻👩‍💻...", truncated: true},
 		{name: "regional indicators", value: strings.Repeat("🇮🇳", 7), limit: 6, want: "🇮🇳🇮🇳🇮🇳...", truncated: true},
@@ -94,8 +110,8 @@ func TestLargeResultValueKeepsLosslessReference(t *testing.T) {
 	if !truncated || preview != strings.Repeat("界", maxCellPreviewRunes-3)+"..." {
 		t.Fatalf("large value preview = %q, truncated = %v", preview, truncated)
 	}
-	reference := newResultCellReferenceForDatabaseType(value, preview, "TEXT")
-	if reference.value != value || reference.rawValue != value || !reference.truncated {
+	reference := newResultCellReference(value, "TEXT")
+	if reference.value != value || reference.rawValue != value {
 		t.Fatal("large value lost its complete copy/export value")
 	}
 }

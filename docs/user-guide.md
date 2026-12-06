@@ -248,7 +248,7 @@ Inside Related Data, `V` searches exact values across same-named columns in othe
 ### Sort, page, and size
 
 - `S` toggles sorting on the selected column. Table results use server-side order; ad-hoc query results can only sort the loaded page locally.
-- `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page; Home/End jump to first/last when the count is known.
+- `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page. Home jumps to the first page. End counts rows matching the current filters and jumps to the last page; press Esc to cancel. The exact total appears on the last page.
 - `A` fits the columns to the loaded page. Short fields take less space; long fields stay bounded so neighboring columns remain reachable.
 - `+` and `-` resize the selected column.
 - `Ctrl++` and `Ctrl+-`, or the terminal-safe `>` and `<`, resize all columns.
@@ -268,7 +268,7 @@ The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cell
 - The current displayed page.
 - Every table row matching the active filters and sort.
 
-All-matching export streams from the database instead of forcing every row into the TUI. Publication is atomic; cancellation or failure does not leave a completed-looking partial CSV.
+All-matching export writes CSV without loading rows into the TUI. The Turso and D1 HTTP drivers may still buffer the database response. Publication is atomic; cancellation or failure does not leave a completed-looking partial CSV.
 
 ## Compare changes with Change Profiler
 

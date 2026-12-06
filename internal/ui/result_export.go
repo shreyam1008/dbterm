@@ -558,6 +558,7 @@ func streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql
 
 	values := make([]any, len(headers))
 	valuePointers := make([]any, len(headers))
+	record := make([]string, len(headers))
 	for index := range values {
 		valuePointers[index] = &values[index]
 	}
@@ -570,7 +571,6 @@ func streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql
 		if err := rows.Scan(valuePointers...); err != nil {
 			return rowCount, fmt.Errorf("scan CSV row %d: %w", rowCount+1, err)
 		}
-		record := make([]string, len(values))
 		for index, value := range values {
 			record[index] = fullCellValueForDatabaseType(value, databaseTypes[index])
 		}

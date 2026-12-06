@@ -29,9 +29,10 @@ func TestRowInspectorOpensAtResultColumnAndRestoresGrid(t *testing.T) {
 		{"reviewed", nil},
 	} {
 		app.results.SetCell(0, col, tview.NewTableCell(field.name).SetReference(field.name))
-		preview, _ := formatCellValueForDatabaseType(field.value, "TEXT")
+		ref := newResultCellReference(field.value, "TEXT")
+		preview, _ := ref.preview()
 		app.results.SetCell(1, col, tview.NewTableCell(preview).
-			SetReference(newResultCellReferenceForDatabaseType(field.value, preview, "TEXT")))
+			SetReference(ref))
 	}
 	app.results.Select(1, 1)
 	app.setFocusWithColor(app.results)
@@ -94,14 +95,14 @@ func TestResultCellPageDistinguishesTextNullAndBinary(t *testing.T) {
 		{"text returned as bytes", []byte("क्ष"), "TEXT", "क्ष", "TEXT"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cell := newResultCellReferenceForDatabaseType(test.raw, "", test.sqlType)
+			cell := newResultCellReference(test.raw, test.sqlType)
 			got, kind, _ := resultCellPage(cell, 0)
 			if got != test.want || kind != test.wantKind {
 				t.Fatalf("value = %q (%s), want %q (%s)", got, kind, test.want, test.wantKind)
 			}
 		})
 	}
-	cell := newResultCellReferenceForDatabaseType(bytes.Repeat([]byte{0xff, 0}, 70), "", "BYTEA")
+	cell := newResultCellReference(bytes.Repeat([]byte{0xff, 0}, 70), "BYTEA")
 	_, _, end := resultCellPage(cell, 0)
 	next, kind, last := resultCellPage(cell, end)
 	if end != 128 || last != 140 || kind != "BLOB (hex)" || !strings.HasPrefix(next, "00000080  ff 00") {
@@ -111,7 +112,7 @@ func TestResultCellPageDistinguishesTextNullAndBinary(t *testing.T) {
 
 func TestResultTextPagesKeepCompleteLinesWhenPossible(t *testing.T) {
 	raw := strings.Repeat("Reference: [green] express · नेपाली [-]\n", 40)
-	cell := newResultCellReferenceForDatabaseType(raw, "", "TEXT")
+	cell := newResultCellReference(raw, "TEXT")
 	var restored strings.Builder
 	for start := 0; start < len(raw); {
 		content, _, end := resultCellPage(cell, start)

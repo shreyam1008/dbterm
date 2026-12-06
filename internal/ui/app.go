@@ -128,7 +128,7 @@ type App struct {
 	// Pagination state
 	pageOffset              int           // current OFFSET for paginated table browsing
 	pageSize                int           // actual rows shown per page after safety limits
-	totalRowCount           int           // cached COUNT(*) for the selected table (-1 = unknown)
+	totalRowCount           int           // exact when this read reaches the end; -1 otherwise
 	resultGeneration        atomic.Uint64 // invalidates async result metadata updates
 	sqlCompletionGeneration atomic.Uint64 // invalidates async autocomplete metadata
 	sidebarSearchGeneration atomic.Uint64 // debounces lazy metadata while type-ahead changes
@@ -797,7 +797,7 @@ func (a *App) resultLimitStatus(width int) string {
 
 func (a *App) paginationStatus(width int) string {
 	limit := a.currentPageLimit()
-	if limit <= 0 {
+	if !a.isTableResultActive() || limit <= 0 {
 		return ""
 	}
 	page := (a.pageOffset / limit) + 1

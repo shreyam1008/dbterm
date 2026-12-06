@@ -59,7 +59,6 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 		withLoadingCancel("Press Esc to cancel refreshing.", func() {
 			canceled.Store(true)
 			cancel()
-			a.restartTotalRowCountFetchIfNeeded()
 			restoreFocus(returnFocus)
 			if callbacks.onCancel != nil {
 				callbacks.onCancel()
@@ -83,7 +82,6 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 				return
 			}
 			if err != nil {
-				a.restartTotalRowCountFetchIfNeeded()
 				restoreFocus(returnFocus)
 				if callbacks.onError != nil {
 					callbacks.onError(err)
@@ -121,7 +119,6 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 				a.resetSort()
 				a.resetPagination()
 			}
-			a.totalRowCount = -1
 			fallback := a.captureResultNavigationState()
 			restoreFocus(returnFocus)
 			a.loadCurrentTableAsync(tableLoadOptions{

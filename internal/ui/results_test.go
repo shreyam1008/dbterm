@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,12 +19,12 @@ import (
 func TestDateDatabaseValuesRemainDateOnly(t *testing.T) {
 	value := time.Date(2021, time.October, 23, 15, 4, 5, 123400000, time.FixedZone("test", 5*60*60+30*60))
 
-	display, _ := formatCellValueForDatabaseType(value, "DATE")
+	reference := newResultCellReference(value, "DATE")
+	display, _ := reference.preview()
 	if display != "2021-10-23" {
 		t.Fatalf("DATE display = %q, want date only", display)
 	}
 
-	reference := newResultCellReferenceForDatabaseType(value, display, "DATE")
 	if reference.value != "2021-10-23" {
 		t.Fatalf("DATE complete value = %q, want date only", reference.value)
 	}
@@ -39,7 +40,7 @@ func TestDateDatabaseValuesRemainDateOnly(t *testing.T) {
 		"TIMESTAMPTZ": "2021-10-23 15:04:05.1234+05:30",
 	}
 	for databaseType, want := range temporalCases {
-		got, _ := formatCellValueForDatabaseType(value, databaseType)
+		got, _ := newResultCellReference(value, databaseType).preview()
 		if got != want {
 			t.Errorf("%s display = %q, want %q", databaseType, got, want)
 		}
@@ -78,7 +79,8 @@ func TestPopulateTableEscapesLiteralTViewTags(t *testing.T) {
 
 func TestTextByteValuesUseRuneSafePreview(t *testing.T) {
 	value := []byte(strings.Repeat("界", maxCellPreviewRunes+1))
-	display, _ := formatCellValueForDatabaseType(value, "VARCHAR")
+	reference := newResultCellReference(value, "VARCHAR")
+	display, _ := reference.preview()
 	if !utf8.ValidString(display) {
 		t.Fatalf("VARCHAR preview is invalid UTF-8: %q", display)
 	}
@@ -88,8 +90,7 @@ func TestTextByteValuesUseRuneSafePreview(t *testing.T) {
 	if !strings.HasSuffix(display, "...") {
 		t.Fatalf("VARCHAR preview = %q, want ellipsis", display)
 	}
-	reference := newResultCellReferenceForDatabaseType(value, display, "VARCHAR")
-	if !reference.truncated || reference.value != string(value) {
+	if reference.value != string(value) {
 		t.Fatalf("VARCHAR reference lost full value: %#v", reference)
 	}
 }
@@ -307,7 +308,7 @@ func TestPreparedTableResultRequestRestoresDestinationTablePosition(t *testing.T
 		offsetRow:       5,
 		offsetCol:       2,
 		hasDataRow:      true,
-		selectedRowText: []string{"value:remembered"},
+		selectedRowText: []resultCellSignature{{value: "remembered", kind: signatureValue}},
 	}
 	app := &App{
 		db:                 &sql.DB{},
@@ -328,13 +329,13 @@ func TestPreparedTableResultRequestRestoresDestinationTablePosition(t *testing.T
 	if err != nil {
 		t.Fatalf("prepare request: %v", err)
 	}
-	if got := request.selection; got.row != remembered.row || got.col != remembered.col || got.offsetRow != remembered.offsetRow || got.offsetCol != remembered.offsetCol || !got.hasDataRow || strings.Join(got.selectedRowText, ",") != strings.Join(remembered.selectedRowText, ",") {
+	if got := request.selection; got.row != remembered.row || got.col != remembered.col || got.offsetRow != remembered.offsetRow || got.offsetCol != remembered.offsetCol || !got.hasDataRow || !slices.Equal(got.selectedRowText, remembered.selectedRowText) {
 		t.Fatalf("request selection = %#v, want remembered %#v", got, remembered)
 	}
 
 	// The request owns a copy so later cache mutations cannot alter in-flight work.
-	app.resultPositions["orders"].selectedRowText[0] = "value:changed"
-	if got := request.selection.selectedRowText[0]; got != "value:remembered" {
+	app.resultPositions["orders"].selectedRowText[0].value = "changed"
+	if got := request.selection.selectedRowText[0].value; got != "remembered" {
 		t.Fatalf("request selection signature mutated to %q", got)
 	}
 }
@@ -510,8 +511,8 @@ func TestApplyColumnWidthsUsesUniformFixedDefault(t *testing.T) {
 func TestLocalSortUsesCompleteValuesInsteadOfRoundedPreview(t *testing.T) {
 	table := newResultTable()
 	table.SetCell(0, 0, tview.NewTableCell("AMOUNT").SetReference("amount"))
-	table.SetCell(1, 0, tview.NewTableCell("1.235").SetReference(newResultCellReference(1.2349, "1.235")))
-	table.SetCell(2, 0, tview.NewTableCell("1.235").SetReference(newResultCellReference(1.2341, "1.235")))
+	table.SetCell(1, 0, tview.NewTableCell("1.235").SetReference(newResultCellReference(1.2349, "")))
+	table.SetCell(2, 0, tview.NewTableCell("1.235").SetReference(newResultCellReference(1.2341, "")))
 
 	app := &App{results: table, sortColumn: 0, sortAsc: true}
 	app.applySort()
@@ -525,8 +526,8 @@ func TestLocalSortUsesCompleteValuesInsteadOfRoundedPreview(t *testing.T) {
 func TestRowSignatureUsesCompleteValuesInsteadOfTruncatedPreview(t *testing.T) {
 	table := newResultTable()
 	table.SetCell(0, 0, tview.NewTableCell("VALUE").SetReference("value"))
-	table.SetCell(1, 0, tview.NewTableCell("same preview...").SetReference(newResultCellReference("first complete value", "same preview...")))
-	table.SetCell(2, 0, tview.NewTableCell("same preview...").SetReference(newResultCellReference("second complete value", "same preview...")))
+	table.SetCell(1, 0, tview.NewTableCell("same preview...").SetReference(newResultCellReference("first complete value", "")))
+	table.SetCell(2, 0, tview.NewTableCell("same preview...").SetReference(newResultCellReference("second complete value", "")))
 
 	signature := tableRowSignature(table, 2, 1)
 	if got := findMatchingRow(table, signature, 2, 1); got != 2 {
@@ -662,6 +663,109 @@ func TestFetchTableResultSnapshotAppliesComposableFiltersAndNull(t *testing.T) {
 	deletedReference, ok := snapshot.results.GetCell(1, 3).GetReference().(resultCellReference)
 	if !ok || !deletedReference.isNull {
 		t.Fatalf("filtered NULL cell reference = %#v", snapshot.results.GetCell(1, 3).GetReference())
+	}
+}
+
+func TestTablePaginationFindsExactFilteredEnd(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE items(id INTEGER PRIMARY KEY, code TEXT);
+		INSERT INTO items VALUES (1, 'a'), (2, 'a'), (3, 'a'), (4, 'b'),
+			(5, 'a'), (6, 'a'), (7, 'b'), (8, 'a');`); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		db: db, dbType: config.SQLite, selectedTable: "items", results: newResultTable(),
+		resultLimit: 3, statusBar: tview.NewTextView(),
+		resultFilter: &resultValueFilter{table: "items", column: "code", value: "a"},
+		sortColumn:   0, sortMode: "server", sortAsc: false,
+	}
+	app.results.SetCell(0, 0, tview.NewTableCell("ID").SetReference("id"))
+
+	load := func(offset int, lastPage bool, wantFirstID string, wantRows, wantOffset, wantTotal int) {
+		t.Helper()
+		app.pageOffset = offset
+		request, err := app.prepareTableResultRequest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.lastPage = lastPage
+		snapshot, err := fetchTableResultSnapshot(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !app.applyTableResultSnapshot(snapshot) {
+			t.Fatal("snapshot rejected")
+		}
+		if snapshot.rowCount != wantRows || app.pageOffset != wantOffset || app.totalRowCount != wantTotal {
+			t.Fatalf("rows, offset, total = (%d, %d, %d), want (%d, %d, %d)",
+				snapshot.rowCount, app.pageOffset, app.totalRowCount, wantRows, wantOffset, wantTotal)
+		}
+		if wantRows > 0 && app.results.GetCell(1, 0).Text != wantFirstID {
+			t.Fatalf("first id = %s, want %s", app.results.GetCell(1, 0).Text, wantFirstID)
+		}
+	}
+	load(0, false, "8", 3, 0, -1) // Ordinary browse uses one-row look-ahead.
+	load(0, true, "3", 3, 3, 6)   // End finds a full final page.
+	load(0, false, "8", 3, 0, -1) // Earlier pages don't reuse a stale total.
+	if _, err := db.Exec("DELETE FROM items WHERE id < 5"); err != nil {
+		t.Fatal(err)
+	}
+	load(3, false, "", 0, 3, -1) // Deletes can leave an empty page beyond the end.
+	load(3, true, "8", 3, 0, 3)
+
+	if _, err := db.Exec("DELETE FROM items WHERE id = 6"); err != nil {
+		t.Fatal(err)
+	}
+	load(0, false, "8", 2, 0, 2)
+	app.resultFilter = &resultValueFilter{table: "items", column: "code", value: "missing"}
+	load(0, true, "", 0, 0, 0)
+}
+
+func TestTablePaginationRecoversFromStaleColumnHint(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE items(id INTEGER PRIMARY KEY);
+		WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 150)
+		INSERT INTO items SELECT id FROM seq;`); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		db: db, dbType: config.SQLite, selectedTable: "items", results: newResultTable(),
+		resultLimit: 100, sortColumn: -1,
+		sqlCompletionCatalog: sqlCompletionCatalog{relations: []sqlCompletionRelation{
+			{name: "items", columns: make([]string, 250)},
+		}},
+	}
+	request, err := app.prepareTableResultRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.pageLimit >= app.resultLimit {
+		t.Fatal("test requires a column hint that reduces the initial limit")
+	}
+	first, err := fetchTableResultSnapshot(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.rowCount != 100 || first.pageLimit != 100 || !first.hasMore {
+		t.Fatalf("first page has size %d, %d rows and more=%v", first.pageLimit, first.rowCount, first.hasMore)
+	}
+	request.lastPage = true
+	last, err := fetchTableResultSnapshot(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last.pageOffset != 100 || last.rowCount != 50 || last.hasMore {
+		t.Fatalf("last page offset=%d, rows=%d, more=%v", last.pageOffset, last.rowCount, last.hasMore)
 	}
 }
 

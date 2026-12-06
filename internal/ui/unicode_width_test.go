@@ -65,7 +65,7 @@ func TestTruncateForDisplayDoesNotSplitGraphemeClusters(t *testing.T) {
 	if got := truncateForDisplay(value, 5); got != "क्षक्ष..." {
 		t.Fatalf("truncateForDisplay(%q, 5) = %q, want %q", value, got, "क्षक्ष...")
 	}
-	if !resultCellDisplayIsTruncated(strings.Repeat("क्ष", maxCellPreviewRunes+1), "TEXT") {
-		t.Fatal("resultCellDisplayIsTruncated did not count Indic grapheme clusters")
+	if _, truncated := resultTextPreview(strings.Repeat("क्ष", maxCellPreviewRunes+1), maxCellPreviewRunes); !truncated {
+		t.Fatal("resultTextPreview did not count Indic grapheme clusters")
 	}
 }

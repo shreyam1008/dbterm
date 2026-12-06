@@ -21,10 +21,10 @@ func TestPrepareSelectedResultExportUsesFullCellReferences(t *testing.T) {
 	app := &App{results: newResultTable()}
 	app.results.SetCell(0, 0, tview.NewTableCell("DESCRIPTION ▲").SetReference("description"))
 	app.results.SetCell(0, 1, tview.NewTableCell("AMOUNT").SetReference("amount"))
-	app.results.SetCell(1, 0, tview.NewTableCell("full-value-...").SetReference(newResultCellReference(longValue, "full-value-...")))
-	app.results.SetCell(1, 1, tview.NewTableCell("1.235").SetReference(newResultCellReference(preciseFloat, "1.235")))
-	app.results.SetCell(2, 0, tview.NewTableCell("ignored").SetReference(newResultCellReference("ignored", "ignored")))
-	app.results.SetCell(2, 1, tview.NewTableCell("9").SetReference(newResultCellReference(int64(9), "9")))
+	app.results.SetCell(1, 0, tview.NewTableCell("full-value-...").SetReference(newResultCellReference(longValue, "")))
+	app.results.SetCell(1, 1, tview.NewTableCell("1.235").SetReference(newResultCellReference(preciseFloat, "")))
+	app.results.SetCell(2, 0, tview.NewTableCell("ignored").SetReference(newResultCellReference("ignored", "")))
+	app.results.SetCell(2, 1, tview.NewTableCell("9").SetReference(newResultCellReference(int64(9), "")))
 	if !app.setResultRowSelected(1, true) {
 		t.Fatal("select first result row")
 	}

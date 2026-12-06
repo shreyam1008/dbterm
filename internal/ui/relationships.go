@@ -70,7 +70,6 @@ func (a *App) exploreSelectedRelationships() {
 	tableNames := append([]string(nil), a.tableOrder...)
 	a.cancelActiveQuery()
 	resultGeneration := a.advanceResultGeneration()
-	a.restartTotalRowCountFetchIfNeeded()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	var canceled atomic.Bool
 	loadingToken := a.showLoadingModal(

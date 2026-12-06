@@ -166,39 +166,29 @@ func TestChangedResultFilterPredicatesSeparatesApplyFromAddAND(t *testing.T) {
 }
 
 func TestNewResultCellReferencePreservesRawDisplayAndNullIdentity(t *testing.T) {
-	nullReference := newResultCellReference(nil, "NULL")
+	nullReference := newResultCellReference(nil, "")
 	if !nullReference.isNull || nullReference.rawValue != nil || nullReference.value != "NULL" {
 		t.Fatalf("NULL reference = %#v", nullReference)
 	}
 
-	literalReference := newResultCellReference("NULL", "NULL")
+	literalReference := newResultCellReference("NULL", "")
 	if literalReference.isNull || literalReference.rawValue != "NULL" || literalReference.value != "NULL" {
 		t.Fatalf("literal NULL reference = %#v", literalReference)
 	}
 
 	longValue := strings.Repeat("x", maxCellPreviewRunes+1)
-	display, _ := formatCellValue(longValue)
-	longReference := newResultCellReference(longValue, display)
-	if longReference.value != longValue || longReference.displayValue != display || !longReference.truncated {
+	longReference := newResultCellReference(longValue, "")
+	display, _ := longReference.preview()
+	if longReference.value != longValue || !strings.HasSuffix(display, "...") || len(display) >= len(longReference.value) {
 		t.Fatalf("long reference did not preserve raw/display distinction: %#v", longReference)
-	}
-}
-
-func TestNewResultCellReferenceClonesBinaryScanBuffer(t *testing.T) {
-	input := []byte("original")
-	reference := newResultCellReference(input, "original")
-	input[0] = 'X'
-	raw, ok := reference.rawValue.([]byte)
-	if !ok || string(raw) != "original" || reference.value != "original" {
-		t.Fatalf("binary reference changed with scan buffer: raw=%q value=%q", raw, reference.value)
 	}
 }
 
 func TestCopiedSQLNullBecomesIsNullWhileTextNullDoesNot(t *testing.T) {
 	results := tview.NewTable().SetSelectable(true, true)
 	results.SetCell(0, 0, tview.NewTableCell("DELETED_AT").SetReference("deleted_at"))
-	results.SetCell(1, 0, tview.NewTableCell("NULL").SetReference(newResultCellReference(nil, "NULL")))
-	results.SetCell(2, 0, tview.NewTableCell("NULL").SetReference(newResultCellReference("NULL", "NULL")))
+	results.SetCell(1, 0, tview.NewTableCell("NULL").SetReference(newResultCellReference(nil, "")))
+	results.SetCell(2, 0, tview.NewTableCell("NULL").SetReference(newResultCellReference("NULL", "")))
 
 	app := &App{results: results, copiedCellValue: "NULL", hasCopiedCellValue: true}
 	app.cacheCopiedResultCellIdentity(1, 0)

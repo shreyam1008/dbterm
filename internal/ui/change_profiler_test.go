@@ -77,10 +77,10 @@ func TestProfilerHighlightsVisibleUpdatedAndInsertedRows(t *testing.T) {
 	results := newResultTable()
 	results.SetCell(0, 0, tview.NewTableCell("ID").SetReference("id"))
 	results.SetCell(0, 1, tview.NewTableCell("NAME").SetReference("name"))
-	results.SetCell(1, 0, tview.NewTableCell("1").SetReference(newResultCellReference(int64(1), "1")))
-	results.SetCell(1, 1, tview.NewTableCell("after").SetReference(newResultCellReference("after", "after")))
-	results.SetCell(2, 0, tview.NewTableCell("2").SetReference(newResultCellReference(int64(2), "2")))
-	results.SetCell(2, 1, tview.NewTableCell("new").SetReference(newResultCellReference("new", "new")))
+	results.SetCell(1, 0, tview.NewTableCell("1").SetReference(newResultCellReference(int64(1), "")))
+	results.SetCell(1, 1, tview.NewTableCell("after").SetReference(newResultCellReference("after", "")))
+	results.SetCell(2, 0, tview.NewTableCell("2").SetReference(newResultCellReference(int64(2), "")))
+	results.SetCell(2, 1, tview.NewTableCell("new").SetReference(newResultCellReference("new", "")))
 	app := &App{results: results, profilerStore: store, profilerAnchorID: anchor.ID,
 		profilerTableChanges: map[string]profiler.TableSummary{"users": summaries[0]}}
 	app.applyProfilerHighlightsToResults("users")

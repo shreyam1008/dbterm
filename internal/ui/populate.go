@@ -87,7 +87,8 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 		}
 
 		for c, val := range values {
-			cellValue, cellColor := formatCellValueForDatabaseType(val, databaseTypes[c])
+			reference := newResultCellReference(val, databaseTypes[c])
+			cellValue, cellColor := reference.preview()
 			expansion := 0
 			if !hasMultipleColumns || c > 0 {
 				expansion = 1
@@ -95,7 +96,7 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 
 			cell := tview.NewTableCell(tview.Escape(cellValue)).
 				SetTextColor(cellColor).
-				SetReference(newResultCellReferenceForDatabaseType(val, cellValue, databaseTypes[c])).
+				SetReference(reference).
 				SetExpansion(expansion)
 			if compactFirstCol && c == 0 {
 				cell.SetMaxWidth(18)
@@ -136,22 +137,15 @@ func resultDatabaseTypes(rows *sql.Rows, columnCount int) []string {
 	return databaseTypes
 }
 
-// newResultCellReference keeps rendering concerns out of the underlying cell
-// value. In particular, SQL NULL is distinct from the string "NULL", and
-// binary values are copied because some database drivers reuse scan buffers.
-func newResultCellReference(rawValue any, displayValue string) resultCellReference {
-	return newResultCellReferenceForDatabaseType(rawValue, displayValue, "")
-}
-
-func newResultCellReferenceForDatabaseType(rawValue any, displayValue, databaseType string) resultCellReference {
-	cloned := cloneResultRawValue(rawValue)
+// newResultCellReference takes ownership of its value. Rows.Scan into *any
+// already gives the caller its own copy of []byte, even for drivers that
+// reuse their network or row buffers.
+func newResultCellReference(rawValue any, databaseType string) resultCellReference {
 	return resultCellReference{
-		value:        fullCellValueForDatabaseType(cloned, databaseType),
-		rawValue:     cloned,
+		value:        fullCellValueForDatabaseType(rawValue, databaseType),
+		rawValue:     rawValue,
 		isNull:       rawValue == nil,
 		databaseType: databaseType,
-		displayValue: displayValue,
-		truncated:    resultCellDisplayIsTruncated(rawValue, databaseType),
 	}
 }
 
@@ -162,22 +156,6 @@ func cloneResultRawValue(value any) any {
 		return cloned
 	}
 	return value
-}
-
-func resultCellDisplayIsTruncated(value any, databaseType string) bool {
-	switch typed := value.(type) {
-	case []byte:
-		if databaseByteValueIsText(databaseType) {
-			_, truncated := resultTextPreview(string(typed), maxCellPreviewRunes)
-			return truncated
-		}
-		return len(typed) > maxBinaryPreviewLen
-	case string:
-		_, truncated := resultTextPreview(typed, maxCellPreviewRunes)
-		return truncated
-	default:
-		return false
-	}
 }
 
 func fullCellValue(val any) string {
@@ -307,20 +285,16 @@ func formatDatabaseTimezoneOffset(value time.Time) string {
 	return formatted
 }
 
-// formatCellValue converts a database value to a display string and color
-func formatCellValue(val any) (string, tcell.Color) {
-	return formatCellValueForDatabaseType(val, "")
-}
-
-func formatCellValueForDatabaseType(val any, databaseType string) (string, tcell.Color) {
-	if val == nil {
+// preview formats only the visible text and leaves the owned result untouched.
+func (ref resultCellReference) preview() (string, tcell.Color) {
+	if ref.isNull {
 		return "NULL", overlay0
 	}
 
-	switch v := val.(type) {
+	switch v := ref.rawValue.(type) {
 	case []byte:
-		if databaseByteValueIsText(databaseType) {
-			return truncateForDisplay(string(v), maxCellPreviewRunes), text
+		if databaseByteValueIsText(ref.databaseType) {
+			return truncateForDisplay(ref.value, maxCellPreviewRunes), text
 		}
 		if len(v) == 0 {
 			return "BLOB 0 B (empty)", teal
@@ -330,19 +304,17 @@ func formatCellValueForDatabaseType(val any, databaseType string) (string, tcell
 			preview += "..."
 		}
 		return preview, teal
-	case string:
-		return truncateForDisplay(v, maxCellPreviewRunes), text
 	case bool:
 		if v {
 			return "true", green
 		}
 		return "false", red
 	case int64:
-		return fmt.Sprintf("%d", v), teal
+		return ref.value, teal
 	case float64:
-		return fmt.Sprintf("%.4g", v), teal
+		return strconv.FormatFloat(v, 'g', 4, 64), teal
 	default:
-		return truncateForDisplay(fullCellValueForDatabaseType(v, databaseType), maxCellPreviewRunes), text
+		return truncateForDisplay(ref.value, maxCellPreviewRunes), text
 	}
 }
 
@@ -362,6 +334,16 @@ func resultTextPreview(value string, maxRunes int) (string, bool) {
 	if len(value) <= maxRunes {
 		// A grapheme needs at least one byte, including malformed UTF-8.
 		return value, false
+	}
+
+	// A prefix of maxRunes+1 ASCII bytes proves truncation without reading
+	// the rest of a large document. CRLF, combining marks and multibyte
+	// prefixes still go through the grapheme segmenter.
+	if asciiPreviewPrefix(value[:maxRunes+1]) {
+		if maxRunes <= 3 {
+			return value[:maxRunes], true
+		}
+		return value[:maxRunes-3] + "...", true
 	}
 
 	var boundaries []int
@@ -403,6 +385,15 @@ func resultTextPreview(value string, maxRunes int) (string, bool) {
 		return value[:boundaries[maxRunes]], true
 	}
 	return value[:boundaries[maxRunes-3]] + "...", true
+}
+
+func asciiPreviewPrefix(prefix string) bool {
+	for index := 0; index < len(prefix); index++ {
+		if prefix[index] >= utf8.RuneSelf || prefix[index] == '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 func isLikelyCompactColumn(columnName string) bool {

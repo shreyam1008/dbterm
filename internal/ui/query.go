@@ -50,22 +50,12 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 		}
 	}()
 
-	// Check connection health before executing.
+	// QueryContext/ExecContext report connection failures and let
+	// database/sql replace a bad connection. A preflight ping can add a
+	// round trip without guaranteeing the next statement succeeds.
 	if db == nil {
 		a.queueUpdateDraw(func() {
 			a.ShowAlert(fmt.Sprintf("%s Not connected to any database.\n\nPress %s to go to Dashboard and connect.", iconWarn, a.escapedActionShortcut(actionDashboard)), "main")
-		})
-		return
-	}
-
-	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-	defer pingCancel()
-	if err := db.PingContext(pingCtx); err != nil {
-		if a.handleQueryCancellation(err) {
-			return
-		}
-		a.queueUpdateDraw(func() {
-			a.ShowAlert(fmt.Sprintf("%s Connection lost: %v\n\nPress %s to reconnect from Dashboard.", iconWarn, err, a.escapedActionShortcut(actionDashboard)), "main")
 		})
 		return
 	}
