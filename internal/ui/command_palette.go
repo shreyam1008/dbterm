@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ const (
 	pageCommandPalette       = "commandPalette"
 	commandPaletteQueryLimit = 24
 
+	paletteActionConnectSQLite        keymapAction = "palette_connect_sqlite"
+	paletteActionNewConnection        keymapAction = "palette_new_connection"
 	paletteActionRunQuery             keymapAction = "palette_run_query"
 	paletteActionSQLSuggestions       keymapAction = "palette_sql_suggestions"
 	paletteActionRefreshTable         keymapAction = "palette_refresh_table"
@@ -86,6 +89,8 @@ type commandPaletteActionSpec struct {
 }
 
 var commandPaletteActionSpecs = []commandPaletteActionSpec{
+	{paletteActionConnectSQLite, "Connect a SQLite File", "Open a local SQLite file with the SQLite connection form.", "open local file sqlite database quick start", "O (Dashboard)"},
+	{paletteActionNewConnection, "New Database Connection", "Set up a saved connection to a local database, server, or cloud service.", "connect new saved login mysql mariadb postgres sqlite turso d1", "N (Dashboard)"},
 	{actionFocusTables, "Focus Tables & Schema", "Move focus to the searchable schema tree so you can expand tables and open columns.", "sidebar objects columns navigation browse", ""},
 	{actionFocusQuery, "Focus Query Editor", "Move focus to the SQL editor and keep the current query text intact.", "sql statement editor write", ""},
 	{actionFocusResults, "Focus Results", "Move focus to the result grid for cell navigation, filtering, and row actions.", "data grid cells rows navigation", ""},
@@ -117,13 +122,13 @@ var commandPaletteActionSpecs = []commandPaletteActionSpec{
 	{paletteActionClearFilters, "Clear All Active Filters", "Remove every active table predicate and reload the first page.", "reset where predicates", "Esc"},
 	{paletteActionCopyCell, "Copy Selected Cell", "Copy the complete selected cell value, even when its visible preview is shortened.", "clipboard full raw value", "C"},
 	{paletteActionExploreRelationships, "Explore Related Rows", "Open parent or child rows using every component of a declared key; repeat across a chain and use Backspace to return.", "relationship parent child join reference navigation composite chain", "F"},
-	{paletteActionSortColumn, "Sort by Selected Column", "Toggle ascending or descending server-side sorting for the active table.", "order ascending descending", "S"},
+	{paletteActionSortColumn, "Sort by Selected Column", "Toggle the sort order. Table browsing sorts on the server; manual SQL results sort the loaded rows.", "order ascending descending", "S"},
 	{paletteActionOpenRowDetail, "Open Row Inspector", "Read and copy full values from the selected row, including multiline text, SQL NULL, and binary data.", "details inspect record full json blob", "Enter"},
 	{paletteActionFitResultColumns, "Fit Result Columns", "Size columns to the loaded page with a cap for long values. Table widths are remembered.", "fit resize width compact columns data grid", "A (Results)"},
 	{paletteActionNextPage, "Go to Next Result Page", "Load the next bounded page of the active table with cancellable progress.", "pagination forward", "PgDn / ]"},
 	{paletteActionPreviousPage, "Go to Previous Result Page", "Return to the previous bounded page of the active table.", "pagination back", "PgUp / ["},
 	{paletteActionFirstPage, "Go to First Result Page", "Jump to the first page of the active table.", "pagination beginning", "Home"},
-	{paletteActionLastPage, "Go to Last Result Page", "Jump to the final page once the matching row count is known.", "pagination end", "End"},
+	{paletteActionLastPage, "Go to Last Result Page", "Count rows matching the active filters and open the final page. Press Esc to cancel.", "pagination end", "End"},
 }
 
 func (a *App) showCommandPalette() {
@@ -217,7 +222,11 @@ func (a *App) showCommandPalette() {
 	refreshMatches := func(query string) {
 		matches = a.searchCommandPaletteItemsWithColumns(items, query, 80)
 		list.Clear()
-		list.SetTitle(fmt.Sprintf(" Matches (%d) ", len(matches)))
+		if strings.TrimSpace(query) == "" {
+			list.SetTitle(" Start here · type to search ")
+		} else {
+			list.SetTitle(fmt.Sprintf(" Matches (%d) ", len(matches)))
+		}
 		if len(matches) == 0 {
 			list.AddItem("  [#6c7086]No matches[-]", "", 0, nil)
 			updateDetail(-1)
@@ -635,17 +644,65 @@ func commandPaletteMatchLess(left, right commandPaletteMatch) bool {
 }
 
 func (a *App) searchCommandPaletteItemsWithColumns(items []commandPaletteItem, query string, limit int) []commandPaletteMatch {
-	columnMatches := searchSidebarColumnPaletteWithLookup(a.sidebarSearchIndex, a.sidebarSearchLookup, query, limit)
 	trimmedQuery := strings.TrimSpace(query)
-	if len(columnMatches) > 0 && (strings.Contains(trimmedQuery, ".") || len(strings.Fields(trimmedQuery)) > 1) {
-		return columnMatches
+	if trimmedQuery == "" {
+		return a.commandPaletteStartMatches(items, limit)
 	}
-	matches := searchCommandPaletteItemsLimit(items, query, limit)
+	columnMatches := searchSidebarColumnPaletteWithLookup(a.sidebarSearchIndex, a.sidebarSearchLookup, trimmedQuery, limit)
+	matches := searchCommandPaletteItemsLimit(items, trimmedQuery, limit)
 	matches = append(matches, columnMatches...)
 	sort.SliceStable(matches, func(i, j int) bool { return commandPaletteMatchLess(matches[i], matches[j]) })
 	if limit > 0 && len(matches) > limit {
 		matches = matches[:limit]
 	}
+	return matches
+}
+
+func (a *App) commandPaletteStartMatches(items []commandPaletteItem, limit int) []commandPaletteMatch {
+	var suggested []keymapAction
+	switch {
+	case a.db == nil || a.paletteReturnPage == "dashboard":
+		suggested = []keymapAction{paletteActionConnectSQLite, paletteActionNewConnection, actionHelp}
+	case a.paletteReturnFocus == a.results && a.hasResultDataRows():
+		row, _ := a.results.GetSelection()
+		hasSelectedRow := a.isSelectableResultRow(row)
+		if hasSelectedRow {
+			suggested = append(suggested, paletteActionOpenRowDetail)
+		}
+		suggested = append(suggested, paletteActionFindResultColumn, paletteActionFitResultColumns)
+		if a.isTableResultActive() {
+			suggested = append(suggested, paletteActionFilterColumn)
+			if hasSelectedRow {
+				suggested = append(suggested, paletteActionExploreRelationships)
+			}
+		}
+	case a.queryInput != nil && a.paletteReturnFocus == a.queryInput:
+		suggested = []keymapAction{paletteActionSQLSuggestions, actionHistory}
+		if strings.TrimSpace(a.queryInput.GetText()) != "" {
+			suggested = append(suggested, paletteActionRunQuery)
+		}
+	default:
+		if a.selectedTable != "" {
+			suggested = append(suggested, actionInspectSchema)
+		}
+		suggested = append(suggested, actionFocusQuery, actionHelp)
+	}
+	capacity := len(items)
+	if limit > 0 {
+		capacity = min(capacity, limit)
+	}
+	matches := make([]commandPaletteMatch, 0, capacity)
+	for index, item := range items {
+		if a.db == nil && commandPaletteActionNeedsConnection(item.action) {
+			continue
+		}
+		match := commandPaletteMatch{item: item, sourceIndex: index}
+		if priority := slices.Index(suggested, item.action); priority >= 0 {
+			match.score = priority - len(suggested)
+		}
+		matches = appendLimitedCommandPaletteMatch(matches, match, limit)
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return commandPaletteMatchLess(matches[i], matches[j]) })
 	return matches
 }
 
@@ -1033,6 +1090,10 @@ func (a *App) executeCommandPaletteAction(action keymapAction, title string) {
 	}
 
 	switch action {
+	case paletteActionConnectSQLite:
+		a.showSQLiteConnectionForm()
+	case paletteActionNewConnection:
+		a.showConnectionForm(nil, -1)
 	case actionFocusTables:
 		a.showCommandPaletteWorkspace(a.tables)
 	case actionFocusQuery:
@@ -1207,7 +1268,7 @@ func (a *App) openCommandPaletteTable(tableName string) {
 		}
 	}
 	a.setFocusWithColor(a.tables)
-	a.openSidebarTable(tableName, nil)
+	a.openSidebarTable(tableName, func() { a.setFocusWithColor(a.results) })
 }
 
 func (a *App) openCommandPaletteColumn(tableName, columnName string) {
@@ -1225,7 +1286,6 @@ func (a *App) openCommandPaletteDatabaseObject(objectType database.DBObjectType,
 		return
 	}
 	a.pages.SwitchToPage("main")
-	a.clearResultNavigation()
 	for index, object := range a.databaseObjects {
 		if object.objType == objectType && object.name == objectName {
 			a.tables.SetCurrentItem(index)
@@ -1233,7 +1293,7 @@ func (a *App) openCommandPaletteDatabaseObject(objectType database.DBObjectType,
 		}
 	}
 	a.setFocusWithColor(a.tables)
-	a.onDatabaseObjectSelected(objectType, objectName)
+	a.onDatabaseObjectSelected(objectType, objectName, func() { a.setFocusWithColor(a.results) })
 }
 
 func (a *App) loadCommandPaletteQuery(query string) {

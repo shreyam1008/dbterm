@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,41 +20,48 @@ concurrency:
 
 jobs:
   quality:
-    name: Test, Vet & Build
+    name: Linux tests, vet and race
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+      - uses: ./.github/actions/setup-go
 
-      - name: Test
-        run: make test
+      - name: Check Go formatting
+        run: |
+          unformatted="$(git ls-files -z '*.go' | xargs -0 -r gofmt -l)"
+          if [[ -n "$unformatted" ]]; then
+            printf 'Unformatted Go files:\n%s\n' "$unformatted"
+            exit 1
+          fi
 
-      - name: Vet
-        run: go vet ./...
-
-      - name: Race tests
-        run: go test -race ./...
-
-      - name: Build
-        run: go build ./...
+      - name: Test and vet with the race detector
+        run: make test-race
 
   cross-build:
     name: Compile Release Targets and Verify Debian Packages
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Check whether packaging inputs changed
+        id: package
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- .github/actions/setup-go .github/workflows/ci.yml \
+            .github/workflows/release.yml Makefile go.mod go.sum cmd/dbterm/releases.txt \
+            scripts/build-deb.sh scripts/verify-deb.sh snap/snapcraft.yaml; then
+            echo "Release packaging runs on main; this PR did not change its inputs."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        if: github.event_name != 'pull_request' || steps.package.outputs.changed == 'true'
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache: true
           # Share the cross-build cache with the release job without competing
           # with the native race/test job for the same immutable cache key.
           cache-dependency-path: |
@@ -64,6 +72,7 @@ jobs:
       # restores, and billed runner startups. The release Make target is the
       # canonical six-platform recipe used for publication too.
       - name: Build six binaries and smoke-test Debian packages
+        if: github.event_name != 'pull_request' || steps.package.outputs.changed == 'true'
         run: make deb VERSION=0.0.0-ci COMMIT="${GITHUB_SHA::7}"
 
   website:
@@ -81,14 +90,11 @@ jobs:
           bun run verify
 
   windows:
-    name: Windows Tests, Vet & Build
+    name: Windows tests and vet
     runs-on: windows-latest
     env:
       DBTERM_TEST_SCM: "1"
     steps:
-      - name: Keep source line endings for formatting checks
-        run: git config --global core.autocrlf false
-
       - uses: actions/checkout@v7
 
       # The image's default TEMP uses an 8.3 user alias (RUNNER~1). Backup
@@ -100,26 +106,7 @@ jobs:
           "TEMP=$tempDirectory" >> $env:GITHUB_ENV
           "TMP=$tempDirectory" >> $env:GITHUB_ENV
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+      - uses: ./.github/actions/setup-go
 
-      - name: Test including disposable Windows service lifecycle
-        run: go test ./...
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Check Go formatting
-        shell: pwsh
-        run: |
-          $files = @(git ls-files '*.go')
-          $unformatted = @(gofmt -l $files)
-          if ($LASTEXITCODE -ne 0) { throw 'gofmt failed' }
-          if ($unformatted.Count -gt 0) { throw "Unformatted Go files: $($unformatted -join ', ')" }
-
-      - name: Build
-        run: go build ./...
+      - name: Test and vet including disposable Windows service lifecycle
+        run: go test -vet=all ./...

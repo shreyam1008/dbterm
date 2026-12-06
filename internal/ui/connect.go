@@ -184,6 +184,10 @@ func (a *App) showPrefilledConnectionForm(prefill *config.ConnectionConfig, titl
 	return a.showConnectionFormWithInitial(nil, -1, nil, prefill, title)
 }
 
+func (a *App) showSQLiteConnectionForm() {
+	a.showPrefilledConnectionForm(&config.ConnectionConfig{Type: config.SQLite}, " Connect a SQLite file ")
+}
+
 func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, editIndex int, continuation *connectionSaveContinuation, prefill *config.ConnectionConfig, titleOverride string) *tview.Form {
 	isEdit := editConn != nil
 	initialConn := editConn

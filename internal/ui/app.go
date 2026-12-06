@@ -1712,9 +1712,13 @@ func (a *App) statusActionText(width int) string {
 		if a.resultColumnSearch != "" {
 			find = fmt.Sprintf(" [#a6adc8]find:[-][yellow]%s[-]  │ ", tview.Escape(a.resultColumnSearch))
 		}
-		full := find + "[yellow]Type[-] Find column  │  [yellow]←/→[-] Headers  │  [yellow]↓/Enter[-] Data  │  [yellow]Shift+C[-] Copy name  │  [yellow]Tab[-] Tables"
-		medium := find + "[yellow]Type[-] Find  │  [yellow]←/→[-] Move  │  [yellow]↓[-] Data  │  [yellow]Shift+C[-] Copy  │  [yellow]Tab[-] Tables"
-		short := find + "[yellow]Type[-] Find column  │  [yellow]↓[-] Data  │  [yellow]Tab[-] Tables"
+		filter := ""
+		if tableActive {
+			filter = "  │  [yellow]/[-] Filter"
+		}
+		full := find + "[yellow]Type[-] Find column  │  [yellow]←/→[-] Headers  │  [yellow]↓/Enter[-] Data" + filter + "  │  [yellow]Shift+C[-] Copy name  │  [yellow]Tab[-] Tables"
+		medium := find + "[yellow]Type[-] Find  │  [yellow]←/→[-] Move  │  [yellow]↓[-] Data" + filter + "  │  [yellow]Shift+C[-] Copy  │  [yellow]Tab[-] Tables"
+		short := find + "[yellow]Type[-] Find column  │  [yellow]↓[-] Data" + filter + "  │  [yellow]Tab[-] Tables"
 		minimal := "[yellow]↓[-] Data  │  [yellow]Tab[-] Tables"
 		return footerTextThatFits(max(1, width-2), full, medium, short, minimal)
 	}

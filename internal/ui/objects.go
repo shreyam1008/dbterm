@@ -123,7 +123,7 @@ func (a *App) loadDatabaseObjects() {
 }
 
 // onDatabaseObjectSelected handles selection of a database object from the sidebar.
-func (a *App) onDatabaseObjectSelected(objType database.DBObjectType, name string) {
+func (a *App) onDatabaseObjectSelected(objType database.DBObjectType, name string, onRowsLoaded func()) {
 	switch objType {
 	case database.ObjViews:
 		// Views can be queried like tables
@@ -138,6 +138,7 @@ func (a *App) onDatabaseObjectSelected(objType database.DBObjectType, name strin
 			cancelText:   "Press Esc to cancel opening this view.",
 			canceledText: "View loading canceled",
 			errorText:    fmt.Sprintf("Could not load view %q", name),
+			onSuccess:    onRowsLoaded,
 			rollback: func() {
 				a.restoreResultNavigationState(previous)
 				a.resultNavStack = previousStack

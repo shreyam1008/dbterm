@@ -222,13 +222,22 @@ func TestResultHeaderStatusExplainsColumnSearchControls(t *testing.T) {
 	table.SetCell(0, 0, tview.NewTableCell("EMAIL").SetReference("email").SetSelectable(true))
 	table.SetCell(1, 0, tview.NewTableCell("a@example.com"))
 	table.Select(0, 0)
-	app := &App{results: table, focusedPanel: table, resultColumnSearch: "em"}
+	app := &App{
+		results: table, focusedPanel: table, resultColumnSearch: "em",
+		selectedTable: "users", tableResultsActive: true,
+	}
 
 	hint := app.statusActionText(140)
-	for _, want := range []string{"find:", "Type", "Find column", "↓/Enter", "Shift+C", "Tab", "Tables"} {
+	for _, want := range []string{"find:", "Type", "Find column", "↓/Enter", "Filter", "Shift+C", "Tab", "Tables"} {
 		if !strings.Contains(hint, want) {
 			t.Fatalf("header status = %q, want %q", hint, want)
 		}
+	}
+	if app.handleResultColumnInput(tcell.NewEventKey(tcell.KeyRune, '/', tcell.ModNone)) {
+		t.Fatal("table header swallowed the filter shortcut")
+	}
+	if app.hasActiveResultColumnSearch() {
+		t.Fatal("the filter shortcut left column search active")
 	}
 }
 

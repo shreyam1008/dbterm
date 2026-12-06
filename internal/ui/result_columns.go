@@ -64,6 +64,10 @@ func (a *App) handleResultColumnInput(event *tcell.EventKey) bool {
 			return true
 		}
 	case tcell.KeyRune:
+		if shortcut, ok := plainShortcutRune(event); ok && shortcut == '/' && a.isTableResultActive() {
+			a.clearResultColumnSearch()
+			return false // Let the Results shortcut filter the selected header.
+		}
 		// Mirror the Tables convention: uppercase C copies while lowercase
 		// letters remain available for type-to-find.
 		if !a.hasActiveResultColumnSearch() && isTableNameCopyKey(event) {

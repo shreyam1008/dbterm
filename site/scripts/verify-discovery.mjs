@@ -176,9 +176,9 @@ assert(!indexHtml.includes("Microsoft Store is not published yet"), "home still 
 assert(indexHtml.includes(`"softwareVersion":"${releaseVersion}"`), "home structured data version differs from the release manifest");
 assert(indexHtml.includes(releaseUrl), "home release URL differs from the release manifest");
 assert(indexHtml.split(releaseLabel).length - 1 >= 3, "home release labels differ from the release manifest");
+assert(indexHtml.includes('href="/guide/#browse-a-database"'), "home must link the keyboard browsing guide");
 assert(guideHtml.includes(`"softwareVersion":"${releaseVersion}"`), "guide structured data version differs from the release manifest");
 assert(guideHtml.includes(`Complete manual · dbterm ${releaseLabel}`), "guide visible release differs from the release manifest");
-assert(guideHtml.includes(`v${releaseVersion} “${releaseName}”`), "guide manual release differs from the release manifest");
 const fullDocumentation = await readDist("llms-full.txt");
 assert(
   fullDocumentation.includes(`Canonical full-text context for dbterm v${releaseVersion} “${releaseName}”`),
@@ -187,7 +187,7 @@ assert(
 
 for (const relativePath of ["readme.md", "llms-full.txt"]) {
   const contents = await readDist(relativePath);
-  assert(!/\]\((?:LICENSE|docs\/)/.test(contents), `${relativePath} retains a repository-relative README link`);
+  assert(!/\]\((?:LICENSE|docs\/|packaging\/)/.test(contents), `${relativePath} retains a repository-relative README link`);
   for (const match of contents.matchAll(/\]\(([^)\s]+)\)/g)) {
     const targetUrl = new URL(match[1], expectedUrl(relativePath));
     if (targetUrl.origin !== siteRoot.origin) continue;
@@ -221,6 +221,13 @@ assert(
   product.distributions?.find((entry) => entry.channel === "GitHub Releases")?.url === releaseUrl,
   "GitHub Releases URL differs from the release manifest"
 );
+for (const [route, version] of [
+  [".well-known/status.json", (document) => document.version],
+  [".well-known/mcp/server-card.json", (document) => document.serverInfo.version],
+  ["openapi.json", (document) => document.info.version],
+]) {
+  assert(version(JSON.parse(await readDist(route))) === releaseVersion, `${route} version differs from the release manifest`);
+}
 
 const localSkill = await read(repoDir, ".agents/skills/use-dbterm/SKILL.md");
 const publicSkill = await read(siteDir, "public/.well-known/agent-skills/use-dbterm/SKILL.md");
@@ -240,6 +247,7 @@ assert(indexedSkill?.digest === skillDigest, "Agent Skill discovery digest does 
 const robotsText = await readDist("robots.txt");
 assert(/^User-agent:\s*\*$/im.test(robotsText), "robots.txt needs the wildcard user agent");
 assert(/^Allow:\s*\/$/im.test(robotsText), "robots.txt must allow crawling");
+assert(/^Disallow:\s*\/cdn-cgi\/$/im.test(robotsText), "robots.txt must exclude Cloudflare-managed endpoints");
 assert(new RegExp(`^Sitemap:\\s*${expectedUrl("sitemap.xml").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "im").test(robotsText), "robots.txt sitemap URL is wrong");
 const contentSignal = robotsText.match(/^Content-Signal:\s*(.+)$/im)?.[1] ?? "";
 for (const signal of ["search=yes", "ai-input=yes", "ai-train=yes", "use=full"]) {

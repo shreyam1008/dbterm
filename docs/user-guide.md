@@ -64,9 +64,17 @@ scoop bucket add shreyam1008 https://github.com/shreyam1008/scoop-bucket
 scoop install dbterm
 ```
 
-Homebrew and Scoop can lag behind the newest GitHub release. Check the version shown by the package manifest before choosing a channel. WinGet is not documented as an install option until its public package is merged. The published APT metadata is not yet signed, so use the direct `.deb` release artifact or the verified shell installer instead of treating that repository as authenticated.
+### WinGet
 
-Verify the installed build and resolved paths:
+```powershell
+winget install --id Shreyam1008.dbterm --exact --source winget
+```
+
+### Signed APT
+
+Follow the [APT setup instructions](https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md), then run `sudo apt install dbterm` on Debian or Ubuntu.
+
+Package-manager versions can lag behind GitHub Releases. Check the installed build and resolved paths:
 
 ```bash
 dbterm --version
@@ -170,6 +178,15 @@ Inside the server database picker, `Enter` opens a database temporarily with the
 
 Dashboard health checks can run automatically or only when `R` is pressed. Change this in Settings if startup checks are slow on a network with unreachable servers.
 
+## Browse a database
+
+1. Press `O` in the Dashboard for SQLite, or `N` to choose a server or cloud connection. Use database-enforced read-only credentials or a read-only file mode for inspection-only access. The optional **Read-Only Guard** is an editor convenience.
+2. Press `Ctrl+P` and search for a table, view, or a qualified column such as `orders.total`. Open the match to start in Results. You can also press `Alt+T` and type in the Tables sidebar; `→` expands a table's columns and `Alt+M` shows its schema details.
+3. In Results, press `A` on a data row to fit columns or `Enter` to inspect its full values. Press `/` on a cell or header to filter by that column. Use `PgDn` and `PgUp` to page. Press `F` on a related value to explore declared foreign keys, then Backspace to return.
+4. For a read-only SQL starting point, press `Alt+Q` and `Ctrl+Space` to see templates for the selected table. Press `Ctrl+P` from any panel for shortcuts in context, or `Alt+H` for the offline guide.
+
+Tables, views, and their data are browsable. Schema details include columns, types, keys and indexes where the engine exposes them. Supported function, procedure, and trigger definitions open as separate read-only views.
+
 ## Navigate the workspace and command palette
 
 The workspace contains Tables, Query, and Results. Direct focus shortcuts and forward/backward cycling preserve each panel's current table, row, column, scroll position, and type-ahead text.
@@ -181,7 +198,7 @@ The workspace contains Tables, Query, and Results. Direct focus shortcuts and fo
 - `Esc` closes a completion or active filter first, then moves out of Query or returns to the Dashboard.
 - `Ctrl+C` cancels an active query, import, export, or cancellable loader before it quits the app.
 
-`Ctrl+P` opens the command palette. It searches documented actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, backup jobs, and other database objects. Use Up/Down to select, `Enter` to open, and `Esc` to close. Palette searches are local; they do not query the database on every keystroke.
+`Ctrl+P` opens the command palette. With an empty search it starts with actions for the Dashboard or the focused workspace panel. Type to search actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, and backup jobs. Use Up/Down to select, `Enter` to open, and `Esc` to close. Palette searches use the local catalog as it loads in the background.
 
 ## Browse tables, columns, and database objects
 
@@ -707,8 +724,6 @@ Read the startup notice and `dbterm --info`. dbterm preserves the unreadable ori
 Report vulnerabilities privately through the repository's [security advisory flow](https://github.com/shreyam1008/dbterm/security/advisories/new). Remove credentials, SQL data, paths, tokens, and encryption identities from diagnostics.
 
 ## Current release and change history
-
-This manual targets dbterm **v0.11.2 “Ganga”**. Backup Center adds focused creation forms, desktop folder browsing, searchable combined activity, filterable agent logs with follow, and configurable transient generation retries. The detailed recovery overview, independent verified copies and guarded restore remain available. Windows backup-agent registration uses a correctly encoded task definition.
 
 Run `dbterm --version` for the installed build and open Dashboard `U` for its release notes and checksum-verified updater. The repository's [release manifest](https://github.com/shreyam1008/dbterm/blob/main/cmd/dbterm/releases.txt) is the version source used by builds, while [GitHub Releases](https://github.com/shreyam1008/dbterm/releases) provides immutable artifacts, checksums, and historical notes. When an installed version differs from this page, prefer that binary's `--help`, `backup --help`, and offline Guide for exact accepted flags.
 

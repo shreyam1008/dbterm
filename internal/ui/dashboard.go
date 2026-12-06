@@ -34,9 +34,6 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 		tview.Escape(a.buildInfo.Version)))
 
 	openNew := func() { a.showConnectionForm(nil, -1) }
-	openSQLite := func() {
-		a.showPrefilledConnectionForm(&config.ConnectionConfig{Type: config.SQLite}, " Connect a SQLite file ")
-	}
 
 	// ── Connection List ──
 	connList := tview.NewList().ShowSecondaryText(true)
@@ -78,7 +75,7 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 	} else {
 		connList.SetTitle(" Quick Start · No saved connections ")
 		connList.AddItem("New connection", "  Set up a server or cloud database", 'N', openNew)
-		connList.AddItem("Connect a SQLite file", "  Open an existing database or create a local file", 'O', openSQLite)
+		connList.AddItem("Connect a SQLite file", "  Open an existing database or create a local file", 'O', a.showSQLiteConnectionForm)
 		connList.AddItem("Read the offline guide", "  Learn the keyboard shortcuts and try your first query", 'H', a.showHelp)
 	}
 
@@ -172,7 +169,7 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 				openNew()
 				return nil
 			case 'o', 'O':
-				openSQLite()
+				a.showSQLiteConnectionForm()
 				return nil
 			case 'a', 'A':
 				if connCount == 0 {

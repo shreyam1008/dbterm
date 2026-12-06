@@ -1,5 +1,20 @@
 # dbterm distribution and promotion log
 
+## Channel check — 6 December 2026
+
+GitHub and signed APT advertised v0.11.2 at the start of the workbench release.
+The owned Homebrew and Scoop repositories pointed to v0.10.0. The Microsoft
+Store listing was publicly visible. WinGet's v0.11.2 package had already
+published via [PR 445489](https://github.com/microsoft/winget-pkgs/pull/445489),
+which used manifest schema 1.28.0 after Microsoft flagged the older schema.
+[PR 418259](https://github.com/microsoft/winget-pkgs/pull/418259) is the earlier
+stale submission. AUR RPC returned no published `dbterm-bin` package.
+
+Google Search Console's October 404 notice identified only the Cloudflare
+email-obfuscation path `/cdn-cgi/l/email-protection`. The other crawled but
+unindexed URLs were machine-readable documents or APT metadata, outside the
+HTML sitemap. The crawler policy excludes `/cdn-cgi/`.
+
 ## Personal Ubuntu publication checkpoint — 12 September 2026
 
 Exact Snap name `dbterm` is registered to `shreyam1008`. PR #17 merged after CI passed. The metadata-only corrected `dbterm_0.11.1_amd64-store1.snap` and its SHA-256/provenance receipts are attached to v0.11.1. Upload now awaits manual classic review; invalid app plugs no longer block review. No candidate/stable channel is public.
@@ -10,7 +25,7 @@ The owner approved the Canonical requests, but separate forum authentication has
 Owner: Shreyam Adhikari (`@shreyam1008`)
 Canonical product URL: <https://dbterm.shreyam1008.com.np/>
 Repository: <https://github.com/shreyam1008/dbterm>
-Last verified: 6 September 2026
+Last package and site check: 6 December 2026
 
 This is the execution record for dbterm's public distribution, directory submissions, community posts, authorship links, package listings, and agent-discovery surfaces. Update this file after every submission or status change. Do not mark a platform **live** until a public URL can be opened without the submitting account.
 
@@ -51,7 +66,7 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 | Product website | **Live** | <https://dbterm.shreyam1008.com.np/> | Made the custom domain canonical, deployed the site, enabled HTTPS, and updated product/creator branding. |
 | Legacy GitHub Pages URL | **Live redirect** | <https://shreyam1008.github.io/dbterm/> | Redirects to the canonical custom domain. Keep this redirect indefinitely. |
 | GitHub repository | **Live** | <https://github.com/shreyam1008/dbterm> | Updated repository homepage, description, topics, README identity, install paths, and release metadata. |
-| Current release | **Live** | <https://github.com/shreyam1008/dbterm/releases/tag/v0.11.0> | Published v0.11.0 “Ganga” with verified backup/copy workflows, six cross-platform binaries, Debian packages, and checksums. |
+| Current release | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | Release notes, cross-platform binaries, Debian packages, and checksums. |
 | Personal case study | **Live** | <https://shreyam1008.com.np/log/building-dbterm/> | Published a personal, screenshot-led case study connecting dbterm to Shreyam Adhikari. The old `/projects/dbterm` route redirects here. |
 | Personal identity | **Live** | <https://shreyam1008.com.np/> | Consistent identity used across the product: Shreyam Adhikari, `@shreyam1008`, `shreyam1008.com.np`, and `dbterm.shreyam1008.com.np`. |
 
@@ -59,14 +74,15 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 
 | Ecosystem | Status | Public link | Current evidence / next action |
 | --- | --- | --- | --- |
-| GitHub Releases | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | v0.11.0 is published. |
-| Debian packages | **Live** | <https://github.com/shreyam1008/dbterm/releases/tag/v0.11.0> | v0.11.0 `.deb` artifacts for amd64 and arm64 are attached to the release. |
-| APT repository | **Live; signed** | <https://dbterm.shreyam1008.com.np/apt/dists/stable/InRelease> | v0.11.0 signed metadata and public key published. Anonymous HTTPS install/removal on Ubuntu amd64 passed in [run 34028772854](https://github.com/shreyam1008/dbterm/actions/runs/34028772854); arm64 indexes are also published. See [signing recovery and installation](apt-signing.md). |
+| GitHub Releases | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | Hosts checksummed release assets. |
+| Debian packages | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | `.deb` assets for amd64 and arm64. |
+| APT repository | **Live; signed** | <https://dbterm.shreyam1008.com.np/apt/dists/stable/InRelease> | Signed amd64 and arm64 indexes. See [signing recovery and installation](apt-signing.md). |
 | Go module / pkg.go.dev | **Live** | <https://pkg.go.dev/github.com/shreyam1008/dbterm> | Public Go package page and README badge are live. |
-| Homebrew | **Live** | <https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb> | Personal tap formula is public and currently points to v0.8.0. Install with `brew tap shreyam1008/tap` then `brew install shreyam1008/tap/dbterm`. |
-| Scoop | **Live** | <https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json> | Personal bucket manifest is public and currently points to v0.8.0. |
-| WinGet | **Pending maintainer review** | <https://github.com/microsoft/winget-pkgs/pull/418259> | v0.6.4 PR is open and mergeable. All 10 validation checks and Microsoft's CLA check pass. After merge, submit a v0.8.0 update. |
-| AUR | **Prepared** | <https://aur.archlinux.org/packages/dbterm-bin> | v0.8.0 package files exist locally, but AUR RPC currently returns no published `dbterm-bin` package. Requires Shreyam's configured AUR account and trusted SSH setup. |
+| Homebrew | **Live** | <https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb> | The formula records the published version. |
+| Scoop | **Live** | <https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json> | The manifest records the published version and Windows asset hashes. |
+| WinGet | **Live** | <https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm> | Install with `winget install --id Shreyam1008.dbterm --exact --source winget`. |
+| Microsoft Store | **Listing live** | <https://apps.microsoft.com/detail/9P0RG2ZJ47M8> | MSIX candidates and Store publication are tracked separately. |
+| AUR | **Prepared** | — | Local `dbterm-bin` recipe; requires an AUR account to publish. |
 
 ## Directory and catalogue submissions
 
@@ -74,7 +90,8 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 | --- | --- | --- | --- |
 | Awesome TUI | **Submitted, public URL unavailable** | <https://awesometui.com/contribute> | The contribution form was submitted during the 16 August launch work. No public dbterm listing or review URL has been verified yet. |
 | Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/post/> | The curator was emailed with the prepared submission details. No public dbterm listing has been found yet. Follow up only after allowing normal review time. |
-| AlternativeTo | **Submitted, public URL unavailable** | <https://alternativeto.net/manage-item/> | Product scope, platforms, license, source link, comparisons, and media were submitted. No public dbterm product URL has been verified yet. |
+| AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Public project listing points to the canonical website and repository. |
+| SaaSHub | **Live** | <https://www.saashub.com/dbterm> | Public project listing points to the canonical website. |
 
 The exact submission copy for these catalogues remains in [marketing-plan.md](marketing-plan.md#ready-to-use-launch-copy).
 
@@ -108,23 +125,22 @@ These were made before the 16 August launch campaign. They remain useful history
 | Sitemap | **Live** | <https://dbterm.shreyam1008.com.np/sitemap.xml> | Canonical product pages for search discovery. |
 | Product Markdown | **Live** | <https://dbterm.shreyam1008.com.np/product.md> | Compact machine-readable product description at a direct static endpoint. The GitHub Pages origin does not negotiate Markdown from the homepage. |
 | `llms.txt` | **Live** | <https://dbterm.shreyam1008.com.np/llms.txt> | Short agent-readable product, docs, package, and scope index. |
-| `llms-full.txt` | **Live; replacement prepared** | <https://dbterm.shreyam1008.com.np/llms-full.txt> | The current public file is compact. The next site deployment replaces it with the generated full repository-backed manual corpus. |
-| Product JSON | **Prepared** | <https://dbterm.shreyam1008.com.np/product.json> | Public structured product and documentation metadata is generated from the repository record and requires the next site deployment. |
+| `llms-full.txt` | **Live** | <https://dbterm.shreyam1008.com.np/llms-full.txt> | Generated full repository-backed manual corpus. |
+| Product JSON | **Live** | <https://dbterm.shreyam1008.com.np/product.json> | Structured product, documentation, and distribution metadata. |
 | Agent guide | **Live** | <https://dbterm.shreyam1008.com.np/agents/> | Explains the local MCP server, safety boundary, and agent setup. |
 | Agent Skill | **Live** | <https://dbterm.shreyam1008.com.np/.well-known/agent-skills/use-dbterm/SKILL.md> | Installable instructions for agents that use dbterm's local MCP server. |
 | Skill index | **Live** | <https://dbterm.shreyam1008.com.np/.well-known/agent-skills/index.json> | Machine-readable Agent Skill discovery index. |
-| Documentation Markdown endpoints | **Prepared** | <https://dbterm.shreyam1008.com.np/guide.md> | Direct Markdown endpoints for the user guide, backup handbook, MCP guide, Change Profiler guide, README, and security policy are implemented locally and require the next site deployment before they can be marked live. |
-| RFC 8288 discovery headers | **Not done** | <https://dbterm.shreyam1008.com.np/> | The current GitHub Pages origin does not emit sitewide HTTP `Link` headers. Discovery uses direct Markdown endpoints, `llms.txt`, and page-level HTML alternate links instead. |
+| Documentation Markdown endpoints | **Live** | <https://dbterm.shreyam1008.com.np/guide.md> | Direct Markdown endpoints for the user guide, backup handbook, MCP guide, Change Profiler guide, README, and security policy. |
+| RFC 8288 discovery headers | **Live** | <https://dbterm.shreyam1008.com.np/> | The canonical homepage exposes its Markdown alternate, full corpus, agent index, and user guide in HTTP `Link` headers. |
 
 ## Not completed yet
 
 - AUR account/SSH publication of `dbterm-bin`.
-- WinGet maintainer merge, followed by a v0.8.0 update PR.
-- Public approval/listing URLs for Awesome TUI, Terminal Trove, and AlternativeTo.
+- Public approval/listing URLs for Awesome TUI and Terminal Trove.
 - `r/golang` moderator approval.
 - A carefully tailored `r/selfhosted` post; do not publish it merely to satisfy a count.
 - Show HN, Product Hunt, DEV/Hashnode, or newsletter outreach.
-- Google Search Console and Bing Webmaster Tools verification/recrawl evidence in this repository.
+- Bing Webmaster Tools verification/recrawl evidence in this repository.
 - A current short GIF and updated social-preview card.
 
 ## Update procedure

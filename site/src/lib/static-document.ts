@@ -7,6 +7,8 @@ export const staticDocument = (body: string, contentType: string) =>
   });
 
 const readmeLinkTargets = new Map([
+  ["docs/apt-signing.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md"],
+  ["packaging/PACKAGING.md", "https://github.com/shreyam1008/dbterm/blob/main/packaging/PACKAGING.md"],
   ["docs/microsoft-store.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/microsoft-store.md"],
   ["LICENSE", "https://github.com/shreyam1008/dbterm/blob/main/LICENSE"],
   ["docs/user-guide.md", "https://dbterm.shreyam1008.com.np/guide.md"],

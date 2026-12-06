@@ -338,6 +338,18 @@ func normalizeDriverValue(value any) (driver.Value, error) {
 		return value, nil
 	}
 	switch typed := value.(type) {
+	case []any:
+		// D1 represents BLOBs as JSON arrays of byte values. SQL NULL and an
+		// empty BLOB must remain distinct when the grid scans them.
+		blob := make([]byte, len(typed))
+		for index, element := range typed {
+			number, ok := element.(float64)
+			if !ok || number < 0 || number > 255 || number != math.Trunc(number) {
+				return nil, fmt.Errorf("invalid BLOB byte at index %d", index)
+			}
+			blob[index] = byte(number)
+		}
+		return blob, nil
 	case int:
 		return int64(typed), nil
 	case int8:

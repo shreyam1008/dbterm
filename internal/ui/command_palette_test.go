@@ -61,6 +61,68 @@ func TestUnifiedPaletteKeepsTableForSingleTermAndNarrowsQualifiedColumnIntent(t 
 	}
 }
 
+func TestCommandPaletteKeepsCommandsVisibleWhenColumnsMatch(t *testing.T) {
+	entries := buildSidebarSearchIndex([]string{"orders"}, sqlCompletionCatalog{relations: []sqlCompletionRelation{
+		{name: "orders", columns: []string{"row_inspector"}, kind: sqlCompletionTable},
+	}}, nil)
+	app := &App{db: &sql.DB{}, sidebarSearchIndex: entries, sidebarSearchLookup: buildSidebarSearchLookup(entries)}
+	items := app.buildCommandPaletteItems()
+	var action, column bool
+	for _, match := range app.searchCommandPaletteItemsWithColumns(items, "row inspector", 20) {
+		action = action || match.item.action == paletteActionOpenRowDetail
+		column = column || match.item.columnName == "row_inspector"
+	}
+	if !action || !column {
+		t.Fatalf("search found the Row Inspector action=%v and matching column=%v; want both", action, column)
+	}
+}
+
+func TestCommandPaletteKeepsExactQualifiedTableAheadOfItsColumns(t *testing.T) {
+	entries := buildSidebarSearchIndex([]string{"public.orders"}, sqlCompletionCatalog{relations: []sqlCompletionRelation{
+		{name: "public.orders", columns: []string{"id", "total"}, kind: sqlCompletionTable},
+	}}, nil)
+	app := &App{sidebarSearchIndex: entries, sidebarSearchLookup: buildSidebarSearchLookup(entries)}
+	items := []commandPaletteItem{{kind: commandPaletteTable, title: "public.orders", objectName: "public.orders"}}
+	matches := app.searchCommandPaletteItemsWithColumns(items, "public.orders", 20)
+	if len(matches) == 0 || matches[0].item.kind != commandPaletteTable {
+		t.Fatalf("public.orders should open the table first, got %#v", matches)
+	}
+	matches = app.searchCommandPaletteItemsWithColumns(items, "public.orders.total", 20)
+	if len(matches) == 0 || matches[0].item.columnName != "total" {
+		t.Fatalf("public.orders.total should open the column first, got %#v", matches)
+	}
+}
+
+func TestEmptyCommandPaletteStartsWithUsefulActions(t *testing.T) {
+	app := &App{}
+	items := app.buildCommandPaletteItems()
+	matches := app.searchCommandPaletteItemsWithColumns(items, "", 80)
+	if len(matches) == 0 || matches[0].item.action != paletteActionConnectSQLite {
+		t.Fatal("offline palette did not start with Connect a SQLite File")
+	}
+	for _, match := range matches {
+		if commandPaletteActionNeedsConnection(match.item.action) {
+			t.Fatalf("offline palette suggested %s", match.item.title)
+		}
+	}
+
+	app.db = &sql.DB{}
+	app.results = newResultTable()
+	app.results.SetCell(0, 0, tview.NewTableCell("id"))
+	app.results.SetCell(1, 0, tview.NewTableCell("1"))
+	app.results.Select(1, 0)
+	app.paletteReturnFocus = app.results
+	matches = app.searchCommandPaletteItemsWithColumns(items, "", 1)
+	if len(matches) != 1 || matches[0].item.action != paletteActionOpenRowDetail {
+		t.Fatal("Results palette did not start with Row Inspector")
+	}
+	app.results.Select(0, 0)
+	matches = app.searchCommandPaletteItemsWithColumns(items, "", 1)
+	if len(matches) != 1 || matches[0].item.action != paletteActionFindResultColumn {
+		t.Fatal("Results header palette did not start with Find a Result Column")
+	}
+}
+
 func TestCommandPaletteColumnOpensActiveTableHeaderDirectly(t *testing.T) {
 	app := testExpandableSidebarApp()
 	application := tview.NewApplication()
