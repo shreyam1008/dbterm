@@ -4,21 +4,33 @@ A checkpoint answers **“what changed between Start and Stop?”** Open `Alt+W`
 
 ## Incremental journal
 
-This mode installs private journal tables and triggers after an explicit confirmation. Start reads metadata, not existing table contents. Committed writes from all connections to the selected tables record their row images in the same transaction as the write. Stop freezes the journal, reduces its events and saves a local report before removing the source objects. SQLite conflict handling also uses indexed lookups for affected identities at Stop.
+This mode installs private journal tables and triggers after an explicit confirmation. Start reads only metadata. On each write, the source database keeps the first before-image and latest after-image for each touched key in the same transaction as the change. Stop freezes the journal and streams net changes to the local report before removing the source objects. SQLite uses indexed point lookups to resolve possible replacement conflicts at Stop.
 
-Work and storage depend on writes during the checkpoint and the size of changed values, rather than the total number of existing rows. A write-heavy checkpoint can still produce a large journal: updates store complete row images, and reduction holds changed identities in memory. Keep checkpoints short and stop or discard them when finished. This is a temporary diagnostic recorder, not a backup or an indefinite audit service.
+The journal has at most one entry per touched key, and the report writer keeps only the current entry in memory. Writes still pay for trigger execution and complete row images. A bulk operation can create a large journal and report; physical disk use also depends on the engine's transaction logs and storage reclamation. Keep checkpoints short and stop or discard them when finished. Checkpoints created by v0.12.0 still use their original event-stream reader when you finish or clean them up.
 
 | Engine | Capture and continuity | Limits |
 | --- | --- | --- |
-| SQLite | Transactional row triggers; writer transactions establish Start/Stop boundaries. Schema version and exact source objects are checked. Recording survives closing dbterm. | Requires stable indexed keys. Unsupported virtual tables and partial/expression/custom-collation unique indexes are rejected. Schema changes invalidate coverage. Replacement conflicts are handled even with recursive triggers disabled. |
+| SQLite | Transactional row triggers; writer transactions establish Start/Stop boundaries. Schema version and exact source objects are checked. Recording survives closing dbterm. | Requires stable indexed keys. Virtual tables and partial/expression/custom-collation unique indexes are rejected. Schema changes invalidate coverage. Replacement conflicts are handled even with recursive triggers disabled. Tables with application triggers recheck their touched keys at Stop. |
 | Turso/libSQL | Uses the SQLite SQL-journal route, subject to server capabilities and permissions. | Hosted Turso was not exercised in this review; Start must succeed with the actual service. |
-| PostgreSQL | Transactional row triggers and a gate drain in-flight writers at Start/Stop. A retained connection holds `SHARE UPDATE EXCLUSIVE` locks to prevent capture gaps from schema/trigger changes. | Keep dbterm's connection open. Requires at least two pool connections. Locks block DDL, `TRUNCATE`, and autovacuum/ANALYZE on tracked tables until Stop/discard. Repeatable-read/serializable writers may need transaction retries at boundaries. Partitions, inheritance, RLS and keyless tables are rejected. |
+| PostgreSQL | Transactional row triggers and a gate drain in-flight writers at Start/Stop. A retained connection holds `SHARE UPDATE EXCLUSIVE` locks to prevent capture gaps from schema/trigger changes. | Keep dbterm's connection open. Requires at least two pool connections. Locks block DDL, `TRUNCATE`, and autovacuum/ANALYZE on tracked tables until Stop/discard. Repeatable-read/serializable writers may need transaction retries at boundaries. Requires an immediately enforced unique identity; partitions, inheritance and row-level security are unsupported. |
 | MySQL | Transactional row triggers and a gate drain in-flight writers; a retained metadata transaction protects table/trigger definitions. | Keep dbterm's connection open; at least two pool connections are needed. InnoDB only. DDL/`TRUNCATE` wait until Stop/discard. Cascading foreign-key writes are rejected because MySQL does not fire row triggers for them. Tested against official MySQL 8.4; MariaDB compatibility is not established. |
 | Cloudflare D1 | Snapshot comparison only. | No supported incremental SQL-journal adapter. |
 
 Installation permissions are engine-specific: SQLite needs writable schema access, PostgreSQL needs schema/table/trigger/function privileges, and MySQL needs table/trigger privileges and any server-required routine permissions. Installation failure is visible; dbterm does not silently switch to a full scan. A read-only connection defaults to snapshot mode.
 
 These are SQL change journals, not PostgreSQL WAL consumers or MySQL binlog consumers. dbterm does not enable replication, create replication slots, or change server logging configuration. The source's transactional guarantees and ordinary privileged-administrator trust still apply; a database administrator can alter the database or terminate guards. Missing continuity evidence causes Stop to refuse a complete report. PostgreSQL/MySQL checkpoints cannot resume guaranteed recording after a process or guard-connection loss; discard their retained source journal and start a new checkpoint.
+
+### Million-row measurements
+
+One local run per mode on disposable PostgreSQL 19, MySQL 8.4.11 and the bundled SQLite engine. Each table had 1,000,000 rows with an integer primary key and a 128-byte text payload. Start and Stop include the local store and source journal setup/cleanup. Server connections were local; timings are observations, not limits.
+
+| Engine | Sparse: snapshot Start / Stop | Sparse: incremental Start / Stop | Repeated: Stop, v0.12.0 → v0.13.0 | Broad: Stop heap growth, v0.12.0 → v0.13.0 |
+| --- | ---: | ---: | ---: | ---: |
+| PostgreSQL | 17.3 s / 22.4 s | 22 ms / 26 ms | 2.98 s → 0.40 s | 288 MiB → 3.01 MiB |
+| MySQL | 17.4 s / 22.0 s | 89 ms / 59 ms | 2.99 s → 0.42 s | 271 MiB → 2.80 MiB |
+| SQLite | 19.0 s / 23.2 s | 6 ms / 1 ms | 2.66 s → 0.40 s | 285 MiB → 2.95 MiB |
+
+The sparse run saved three changed rows. The repeated run issued 240,000 updates over 20,000 keys, reducing the number of journal entries from 240,000 to 20,000. Trigger-side write time increased from 3.70 to 3.90 seconds on PostgreSQL, 4.45 to 5.04 seconds on MySQL, and 0.96 to 1.25 seconds on SQLite; total write-plus-Stop time fell on all three. The broad run saved 150,000 updates across distinct keys; Stop heap growth measures dbterm's sampled Go heap above its pre-Stop baseline, excluding the database server and disk caches.
 
 ## Recovery and source ownership
 

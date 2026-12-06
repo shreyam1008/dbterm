@@ -18,6 +18,11 @@ const (
 	CaptureJournal  CaptureMode = "journal"
 )
 
+const (
+	eventJournalVersion = 1
+	keyedJournalVersion = 2
+)
+
 // JournalSpec is saved locally before reading the source log. Engine state
 // contains object identities and continuity evidence, never credentials.
 type JournalSpec struct {
@@ -29,15 +34,31 @@ type JournalSpec struct {
 	Frozen  bool            `json:"frozen"`
 }
 
-// JournalEvent contains lossless encodedRow images from one committed write.
-// SQLite conflict probes provide initial before-evidence and a final point
-// lookup image; the reducer applies their final images after ordinary events.
+// JournalEvent contains lossless encodedRow images. Legacy entries are
+// individual writes or SQLite conflict probes; keyed entries are the two
+// checkpoint boundaries for one identity.
 type JournalEvent struct {
 	Sequence int64
 	Table    string
 	Before   []byte
 	After    []byte
 	Probe    bool
+
+	beforeCells []encodedCell
+	afterCells  []encodedCell
+}
+
+func journalKeyPlan(plan TablePlan) TablePlan {
+	key := TablePlan{Name: plan.Name, KeyKind: plan.KeyKind, KeyColumns: plan.KeyColumns}
+	for _, name := range plan.KeyColumns {
+		for _, column := range plan.Columns {
+			if column.Name == name {
+				key.Columns = append(key.Columns, column)
+				break
+			}
+		}
+	}
+	return key
 }
 
 type journalRecorderKey struct{}

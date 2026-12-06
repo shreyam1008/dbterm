@@ -173,7 +173,7 @@ func TestJournalStoreCanceledReductionRetainsFrozenJournalForRetry(t *testing.T)
 	canceled, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if _, err := store.Scan(canceled, source, anchor.ID, true, func(progress Progress) {
-		if progress.Phase == "reducing committed changes" {
+		if progress.Phase == "saving net row changes" {
 			cancel()
 		}
 	}); err == nil {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -27,6 +28,7 @@ type sqliteJournalSpec struct {
 	Tables        []TablePlan           `json:"tables"`
 	Frozen        bool                  `json:"frozen"`
 	Encoding      string                `json:"encoding"`
+	Keyed         bool                  `json:"keyed,omitempty"`
 }
 
 type sqliteJournalObject struct {
@@ -53,16 +55,16 @@ func installSQLiteJournal(ctx context.Context, source *sql.DB, id string, plans 
 	state, err := sqliteJournalInstall(ctx, tx, id, plans)
 	if err != nil {
 		payload, _ := json.Marshal(state)
-		return JournalSpec{Version: 1, ID: id, Engine: config.SQLite, Plans: plans, State: payload}, err
+		return JournalSpec{Version: keyedJournalVersion, ID: id, Engine: config.SQLite, Plans: plans, State: payload}, err
 	}
 	payload, err := json.Marshal(state)
 	if err != nil {
 		return JournalSpec{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return JournalSpec{Version: 1, ID: id, Engine: config.SQLite, Plans: plans, State: payload}, fmt.Errorf("commit SQLite journal installation: %w", err)
+		return JournalSpec{Version: keyedJournalVersion, ID: id, Engine: config.SQLite, Plans: plans, State: payload}, fmt.Errorf("commit SQLite journal installation: %w", err)
 	}
-	return JournalSpec{Version: 1, ID: id, Engine: config.SQLite, Plans: plans, State: payload}, nil
+	return JournalSpec{Version: keyedJournalVersion, ID: id, Engine: config.SQLite, Plans: plans, State: payload}, nil
 }
 
 func freezeSQLiteJournal(ctx context.Context, source *sql.DB, spec JournalSpec) (JournalSpec, error) {
@@ -162,18 +164,20 @@ func readSQLiteJournal(ctx context.Context, source *sql.DB, spec JournalSpec, em
 	return sqliteJournalRead(ctx, source, state, func(change sqliteJournalChange) error {
 		event := JournalEvent{Sequence: change.Sequence, Table: change.Table, Probe: change.Probe}
 		if change.Before != nil {
-			payload, _, err := encodeRow(*change.Before)
+			payload, err := json.Marshal(*change.Before)
 			if err != nil {
 				return err
 			}
 			event.Before = payload
+			event.beforeCells = change.Before.Cells
 		}
 		if change.After != nil {
-			payload, _, err := encodeRow(*change.After)
+			payload, err := json.Marshal(*change.After)
 			if err != nil {
 				return err
 			}
 			event.After = payload
+			event.afterCells = change.After.Cells
 		}
 		return emit(event)
 	})
@@ -238,6 +242,9 @@ func sqliteJournalCheckReceipt(spec JournalSpec, state sqliteJournalSpec) error 
 	if state.Name != expected {
 		return fmt.Errorf("SQLite journal object does not belong to this checkpoint")
 	}
+	if state.Keyed != (spec.Version == keyedJournalVersion) {
+		return fmt.Errorf("SQLite journal receipt format does not match the checkpoint")
+	}
 	if len(state.Tables) != len(spec.Plans) {
 		return fmt.Errorf("SQLite journal receipt selected-table set changed")
 	}
@@ -280,7 +287,7 @@ func sqliteJournalCheckReceipt(spec JournalSpec, state sqliteJournalSpec) error 
 // on every connection, and their writes roll back with the source transaction.
 func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id string, plans []TablePlan) (sqliteJournalSpec, error) {
 	hash := sha256.Sum256([]byte(id))
-	spec := sqliteJournalSpec{Name: "__dbterm_cp_" + hex.EncodeToString(hash[:12]), Tables: plans}
+	spec := sqliteJournalSpec{Name: "__dbterm_cp_" + hex.EncodeToString(hash[:12]), Tables: plans, Keyed: true}
 	if len(plans) == 0 {
 		return spec, fmt.Errorf("select at least one table for the change journal")
 	}
@@ -288,7 +295,8 @@ func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id 
 	if err := source.QueryRowContext(ctx, `PRAGMA encoding`).Scan(&spec.Encoding); err != nil {
 		return spec, fmt.Errorf("read SQLite text encoding: %w", err)
 	}
-	create := `CREATE TABLE ` + journal + ` (seq INTEGER PRIMARY KEY,table_name TEXT NOT NULL,op TEXT NOT NULL,before_row TEXT,after_row TEXT)`
+	create := `CREATE TABLE ` + journal + ` (seq INTEGER PRIMARY KEY,table_name TEXT NOT NULL,op TEXT NOT NULL,
+		before_row TEXT,after_row TEXT,key_data TEXT,inconsistent INTEGER NOT NULL DEFAULT 0,UNIQUE(table_name,key_data))`
 	spec.Objects = append(spec.Objects, sqliteJournalObject{Type: "table", Name: spec.Name, SQL: create})
 	for index, plan := range plans {
 		if plan.KeyKind == KeyFullRow || len(plan.KeyColumns) == 0 {
@@ -304,7 +312,7 @@ func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id 
 		if strings.HasPrefix(plan.Name, "__dbterm_cp_") || strings.HasPrefix(plan.Name, "sqlite_") {
 			return spec, fmt.Errorf("%s is an internal table and cannot be monitored", plan.Name)
 		}
-		uniqueKeys, err := sqliteJournalUniqueKeys(ctx, source, plan)
+		uniqueKeys, identity, err := sqliteJournalUniqueKeys(ctx, source, plan)
 		if err != nil {
 			return spec, err
 		}
@@ -317,14 +325,35 @@ func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id 
 		if err != nil {
 			return spec, err
 		}
-		for _, event := range []struct{ suffix, action, before, after string }{
-			{"insert", "INSERT", "NULL", newRow},
-			{"update", "UPDATE", oldRow, newRow},
-			{"delete", "DELETE", oldRow, "NULL"},
+		oldKey := sqliteJournalValues(plan, plan.KeyColumns, "OLD")
+		newKey := sqliteJournalValues(plan, plan.KeyColumns, "NEW")
+		// An application trigger can introduce a new conflict after our
+		// BEFORE probe ran. Recheck touched identities on such tables at Stop.
+		var hasTriggers bool
+		if err := source.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name=?)`, plan.Name).Scan(&hasTriggers); err != nil {
+			return spec, fmt.Errorf("inspect SQLite application triggers on %s: %w", plan.Name, err)
+		}
+		op := "'row'"
+		if hasTriggers {
+			op = "'probe'"
+		}
+		record := func(key, before, after, condition string) string {
+			return `INSERT INTO ` + journal + `(table_name,op,key_data,before_row,after_row) SELECT ` +
+				sqliteJournalLiteral(plan.Name) + `,` + op + `,` + key + `,` + before + `,` + after + ` WHERE ` + condition +
+				` ON CONFLICT(table_name,key_data) DO UPDATE SET
+					inconsistent = inconsistent OR (op <> 'probe' AND after_row IS NOT excluded.before_row AND after_row IS NOT excluded.after_row),
+					after_row = excluded.after_row; `
+		}
+		keyMoved := oldKey + ` <> ` + newKey
+		for _, event := range []struct{ suffix, action, record string }{
+			{"insert", "INSERT", record(newKey, "NULL", newRow, "1")},
+			{"update", "UPDATE", record(oldKey, oldRow, "NULL", keyMoved) +
+				record(newKey, `CASE WHEN `+oldKey+` = `+newKey+` THEN `+oldRow+` END`, newRow, "1")},
+			{"delete", "DELETE", record(oldKey, oldRow, "NULL", "1")},
 		} {
 			name := fmt.Sprintf("%s_%d_%s", spec.Name, index, event.suffix)
 			statement := `CREATE TRIGGER ` + quoteName(config.SQLite, name) + ` AFTER ` + event.action + ` ON ` + quoteName(config.SQLite, plan.Name) +
-				` BEGIN INSERT INTO ` + journal + `(table_name,op,before_row,after_row) VALUES (` + sqliteJournalLiteral(plan.Name) + `,` + sqliteJournalLiteral(event.suffix) + `,` + event.before + `,` + event.after + `); END`
+				` BEGIN ` + event.record + `END`
 			spec.Objects = append(spec.Objects, sqliteJournalObject{Type: "trigger", Name: name, SQL: statement})
 		}
 		// SQLite's REPLACE conflict handler can remove a conflicting row without
@@ -336,6 +365,7 @@ func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id 
 		if err != nil {
 			return spec, err
 		}
+		probeKey := sqliteJournalValues(plan, plan.KeyColumns, "candidate")
 		for _, action := range []string{"INSERT", "UPDATE"} {
 			name := fmt.Sprintf("%s_%d_probe_%s", spec.Name, index, strings.ToLower(action))
 			var body strings.Builder
@@ -343,27 +373,23 @@ func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id 
 				conditions := make([]string, len(key))
 				for columnIndex, column := range key {
 					quoted := quoteName(config.SQLite, column.Name)
-					left := `candidate.` + quoted
-					if column.Collation != "" {
-						left += ` COLLATE ` + quoteName(config.SQLite, column.Collation)
-					}
-					conditions[columnIndex] = left + ` = NEW.` + quoted
+					conditions[columnIndex] = sqliteJournalIndexedColumn(column) + ` = NEW.` + quoted
 				}
 				if action == "UPDATE" {
 					// The ordinary UPDATE event already carries this row's exact
-					// before image. Probe only a different row that a conflict
-					// handler could evict, keeping normal updates to one event.
-					self := make([]string, len(plan.KeyColumns))
-					for keyIndex, name := range plan.KeyColumns {
-						if plan.KeyKind == KeyRowID && name == "__dbterm_rowid" {
-							name = sqliteRowIDAlias(plan.Columns)
-						}
-						quoted := quoteName(config.SQLite, name)
-						self[keyIndex] = `candidate.` + quoted + ` IS OLD.` + quoted
+					// before image. Use the identity index's collation so a
+					// different row is not mistaken for this one.
+					self := make([]string, len(identity))
+					for keyIndex, column := range identity {
+						self[keyIndex] = sqliteJournalIndexedColumn(column) + ` IS OLD.` + quoteName(config.SQLite, column.Name)
 					}
 					conditions = append(conditions, `NOT (`+strings.Join(self, ` AND `)+`)`)
 				}
-				body.WriteString(`INSERT INTO ` + journal + `(table_name,op,before_row,after_row) SELECT ` + sqliteJournalLiteral(plan.Name) + `,'probe',` + probeRow + `,NULL FROM ` + quoteName(config.SQLite, plan.Name) + ` AS candidate WHERE ` + strings.Join(conditions, ` AND `) + `; `)
+				body.WriteString(`INSERT INTO ` + journal + `(table_name,op,key_data,before_row,after_row) SELECT ` +
+					sqliteJournalLiteral(plan.Name) + `,'probe',` + probeKey + `,` + probeRow + `,` + probeRow +
+					` FROM ` + quoteName(config.SQLite, plan.Name) + ` AS candidate WHERE ` + strings.Join(conditions, ` AND `) +
+					` ON CONFLICT(table_name,key_data) DO UPDATE SET
+					inconsistent = inconsistent OR (op <> 'probe' AND after_row IS NOT excluded.before_row), op='probe'; `)
 			}
 			statement := `CREATE TRIGGER ` + quoteName(config.SQLite, name) + ` BEFORE ` + action + ` ON ` + quoteName(config.SQLite, plan.Name) + ` BEGIN ` + body.String() + ` END`
 			spec.Objects = append(spec.Objects, sqliteJournalObject{Type: "trigger", Name: name, SQL: statement})
@@ -373,7 +399,7 @@ func sqliteJournalInstall(ctx context.Context, source sqliteJournalExecutor, id 
 	if err != nil {
 		return spec, err
 	}
-	if err := persistJournalInstall(ctx, JournalSpec{Version: 1, ID: id, Engine: config.SQLite, Plans: plans, State: planned}); err != nil {
+	if err := persistJournalInstall(ctx, JournalSpec{Version: keyedJournalVersion, ID: id, Engine: config.SQLite, Plans: plans, State: planned}); err != nil {
 		return spec, fmt.Errorf("save SQLite journal installation receipt: %w", err)
 	}
 	for _, object := range spec.Objects {
@@ -444,7 +470,13 @@ func sqliteJournalRead(ctx context.Context, source Queryer, spec sqliteJournalSp
 	for _, plan := range spec.Tables {
 		plans[plan.Name] = plan
 	}
-	rows, err := source.QueryContext(ctx, `SELECT seq,table_name,op,before_row,after_row FROM `+quoteName(config.SQLite, spec.Name)+` WHERE seq>0 ORDER BY seq`)
+	inconsistent := "0"
+	filter := "seq>0"
+	if spec.Keyed {
+		inconsistent = "inconsistent"
+		filter += " AND (before_row IS NOT after_row OR inconsistent)"
+	}
+	rows, err := source.QueryContext(ctx, `SELECT seq,table_name,op,before_row,after_row,`+inconsistent+` FROM `+quoteName(config.SQLite, spec.Name)+` WHERE `+filter+` ORDER BY seq`)
 	if err != nil {
 		return fmt.Errorf("read SQLite change journal: %w", err)
 	}
@@ -453,17 +485,21 @@ func sqliteJournalRead(ctx context.Context, source Queryer, spec sqliteJournalSp
 		var change sqliteJournalChange
 		var op string
 		var before, after sql.NullString
-		if err := rows.Scan(&change.Sequence, &change.Table, &op, &before, &after); err != nil {
+		var invalid bool
+		if err := rows.Scan(&change.Sequence, &change.Table, &op, &before, &after, &invalid); err != nil {
 			return err
+		}
+		if invalid {
+			return fmt.Errorf("SQLite checkpoint journal continuity lost for %s at entry %d", change.Table, change.Sequence)
 		}
 		plan, ok := plans[change.Table]
 		if !ok {
 			return fmt.Errorf("unexpected table %q in checkpoint journal", change.Table)
 		}
-		if op != "insert" && op != "update" && op != "delete" && op != "probe" {
+		if op != "probe" && (spec.Keyed && op != "row" || !spec.Keyed && op != "insert" && op != "update" && op != "delete") {
 			return fmt.Errorf("unexpected checkpoint journal operation %q", op)
 		}
-		change.Probe = op == "probe"
+		change.Probe = !spec.Keyed && op == "probe"
 		if before.Valid {
 			row, err := sqliteJournalDecodeRowEncoding(plan, before.String, spec.Encoding)
 			if err != nil {
@@ -522,55 +558,77 @@ func sqliteJournalLiteral(value string) string {
 	return `'` + strings.ReplaceAll(value, `'`, `''`) + `'`
 }
 
-// Every conflict probe is an indexed lookup. Expression/partial UNIQUE indexes
-// cannot be reconstructed safely from PRAGMA index_info, so fail explicitly
-// instead of quietly missing a REPLACE eviction through one of those indexes.
 type sqliteJournalKeyCell struct{ Name, Collation string }
 
-func sqliteJournalUniqueKeys(ctx context.Context, source Queryer, plan TablePlan) ([][]sqliteJournalKeyCell, error) {
-	keys := [][]sqliteJournalKeyCell{}
-	if plan.KeyKind == KeyRowID {
-		keys = append(keys, []sqliteJournalKeyCell{{Name: sqliteRowIDAlias(plan.Columns)}})
-	} else {
-		key := make([]sqliteJournalKeyCell, len(plan.KeyColumns))
-		for index, name := range plan.KeyColumns {
-			key[index] = sqliteJournalKeyCell{Name: name}
-		}
-		keys = append(keys, key)
+func sqliteJournalIndexedColumn(column sqliteJournalKeyCell) string {
+	expression := `candidate.` + quoteName(config.SQLite, column.Name)
+	if column.Collation != "" {
+		expression += ` COLLATE ` + quoteName(config.SQLite, column.Collation)
 	}
+	return expression
+}
+
+// Conflict probes use the actual UNIQUE index collations. Expression and
+// partial indexes cannot be probed safely from index metadata alone.
+func sqliteJournalUniqueKeys(ctx context.Context, source Queryer, plan TablePlan) ([][]sqliteJournalKeyCell, []sqliteJournalKeyCell, error) {
 	rows, err := source.QueryContext(ctx, `PRAGMA index_list(`+quoteName(config.SQLite, plan.Name)+`)`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var indexes []string
+	var indexes []sqliteIndex
+	hasPrimaryIndex := false
 	for rows.Next() {
 		var seq, unique, partial int
 		var name, origin string
 		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		if unique == 0 {
 			continue
 		}
 		if partial != 0 {
 			rows.Close()
-			return nil, fmt.Errorf("%s has partial UNIQUE index %s; journal mode cannot guarantee REPLACE coverage, use snapshot comparison", plan.Name, name)
+			return nil, nil, fmt.Errorf("%s has partial UNIQUE index %s; journal mode cannot guarantee REPLACE coverage, use snapshot comparison", plan.Name, name)
 		}
-		indexes = append(indexes, name)
+		hasPrimaryIndex = hasPrimaryIndex || origin == "pk"
+		indexes = append(indexes, sqliteIndex{name: name, origin: origin})
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	initialIdentity, _ := json.Marshal(keys[0])
-	seen := map[string]bool{string(initialIdentity): true}
+	// INTEGER PRIMARY KEY aliases and ordinary rowids have no separate index.
+	var keys [][]sqliteJournalKeyCell
+	var identity []sqliteJournalKeyCell
+	switch {
+	case plan.KeyKind == KeyRowID:
+		identity = []sqliteJournalKeyCell{{Name: sqliteRowIDAlias(plan.Columns)}}
+	case plan.KeyKind == KeyPrimary && !hasPrimaryIndex && len(plan.KeyColumns) == 1:
+		identity = []sqliteJournalKeyCell{{Name: plan.KeyColumns[0]}}
+	}
+	seen := make(map[string]bool, len(indexes)+1)
+	if len(identity) > 0 {
+		keys = append(keys, identity)
+		identityJSON, _ := json.Marshal(identity)
+		seen[string(identityJSON)] = true
+	} else if alias := sqliteRowIDAlias(plan.Columns); alias != "" {
+		// Even when the report uses a declared UNIQUE/PRIMARY key, a writer
+		// can replace a row by explicitly assigning its rowid.
+		var withoutRowID bool
+		if err := source.QueryRowContext(ctx, `SELECT wr FROM pragma_table_list(?) WHERE schema='main' AND type='table'`, plan.Name).Scan(&withoutRowID); err != nil {
+			return nil, nil, fmt.Errorf("inspect SQLite rowid support on %s: %w", plan.Name, err)
+		}
+		if !withoutRowID {
+			keys = append(keys, []sqliteJournalKeyCell{{Name: alias}})
+		}
+	}
 	for _, index := range indexes {
-		rows, err := source.QueryContext(ctx, `PRAGMA index_xinfo(`+quoteName(config.SQLite, index)+`)`)
+		rows, err := source.QueryContext(ctx, `PRAGMA index_xinfo(`+quoteName(config.SQLite, index.name)+`)`)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var columns []sqliteJournalKeyCell
 		for rows.Next() {
@@ -578,37 +636,43 @@ func sqliteJournalUniqueKeys(ctx context.Context, source Queryer, plan TablePlan
 			var name, collation sql.NullString
 			if err := rows.Scan(&seq, &cid, &name, &desc, &collation, &key); err != nil {
 				rows.Close()
-				return nil, err
+				return nil, nil, err
 			}
 			if key == 0 {
 				continue
 			}
 			if cid < 0 || !name.Valid {
 				rows.Close()
-				return nil, fmt.Errorf("%s has expression UNIQUE index %s; journal mode cannot guarantee REPLACE coverage, use snapshot comparison", plan.Name, index)
+				return nil, nil, fmt.Errorf("%s has expression UNIQUE index %s; journal mode cannot guarantee REPLACE coverage, use snapshot comparison", plan.Name, index.name)
 			}
 			// Match the index's collation explicitly: it can differ from the
 			// column's declared collation, e.g. UNIQUE(value COLLATE NOCASE).
 			if collation.Valid && !strings.EqualFold(collation.String, "BINARY") && !strings.EqualFold(collation.String, "NOCASE") && !strings.EqualFold(collation.String, "RTRIM") {
 				rows.Close()
-				return nil, fmt.Errorf("%s has UNIQUE index %s with collation %s; use snapshot comparison", plan.Name, index, collation.String)
+				return nil, nil, fmt.Errorf("%s has UNIQUE index %s with collation %s; use snapshot comparison", plan.Name, index.name, collation.String)
 			}
 			columns = append(columns, sqliteJournalKeyCell{Name: name.String, Collation: collation.String})
 		}
 		if err := rows.Close(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := rows.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		identityJSON, _ := json.Marshal(columns)
-		identity := string(identityJSON)
-		if len(columns) != 0 && !seen[identity] {
+		if identity == nil && (plan.KeyKind != KeyPrimary || index.origin == "pk") &&
+			slices.EqualFunc(columns, plan.KeyColumns, func(column sqliteJournalKeyCell, name string) bool { return column.Name == name }) {
+			identity = columns
+		}
+		keyJSON, _ := json.Marshal(columns)
+		if len(columns) != 0 && !seen[string(keyJSON)] {
 			keys = append(keys, columns)
-			seen[identity] = true
+			seen[string(keyJSON)] = true
 		}
 	}
-	return keys, nil
+	if len(identity) == 0 || identity[0].Name == "" {
+		return nil, nil, fmt.Errorf("%s no longer has its reviewed SQLite identity index", plan.Name)
+	}
+	return keys, identity, nil
 }
 
 func sqliteJournalResolveProbes(ctx context.Context, source sqliteJournalExecutor, spec sqliteJournalSpec) error {
@@ -616,26 +680,35 @@ func sqliteJournalResolveProbes(ctx context.Context, source sqliteJournalExecuto
 	for _, plan := range spec.Tables {
 		byName[plan.Name] = plan
 	}
+	type probeLookup struct {
+		plan TablePlan
+		sql  string
+	}
+	lookups := make(map[string]probeLookup, len(spec.Tables))
 	var lastSequence int64
+	probeColumn := "before_row"
+	if spec.Keyed {
+		probeColumn = "key_data"
+	}
 	for {
-		rows, err := source.QueryContext(ctx, `SELECT seq,table_name,before_row FROM `+quoteName(config.SQLite, spec.Name)+` WHERE op='probe' AND seq>? ORDER BY seq LIMIT 64`, lastSequence)
+		rows, err := source.QueryContext(ctx, `SELECT seq,table_name,`+probeColumn+` FROM `+quoteName(config.SQLite, spec.Name)+` WHERE op='probe' AND seq>? ORDER BY seq LIMIT 64`, lastSequence)
 		if err != nil {
 			return err
 		}
 		type pendingProbe struct {
-			sequence      int64
-			table, before string
+			sequence     int64
+			table, image string
 		}
 		var probes []pendingProbe
 		bytesRead := 0
 		for rows.Next() {
 			var probe pendingProbe
-			if err := rows.Scan(&probe.sequence, &probe.table, &probe.before); err != nil {
+			if err := rows.Scan(&probe.sequence, &probe.table, &probe.image); err != nil {
 				rows.Close()
 				return err
 			}
 			probes = append(probes, probe)
-			bytesRead += len(probe.before)
+			bytesRead += len(probe.image)
 			if bytesRead >= 4<<20 {
 				break
 			}
@@ -657,18 +730,37 @@ func sqliteJournalResolveProbes(ctx context.Context, source sqliteJournalExecuto
 			if !ok {
 				return fmt.Errorf("unexpected probe table %q", probe.table)
 			}
-			before, err := sqliteJournalDecodeRowEncoding(plan, probe.before, spec.Encoding)
+			lookup, ok := lookups[plan.Name]
+			if !ok {
+				_, identity, err := sqliteJournalUniqueKeys(ctx, source, plan)
+				if err != nil {
+					return err
+				}
+				conditions := make([]string, len(identity))
+				for index, column := range identity {
+					conditions[index] = sqliteJournalIndexedColumn(column) + ` IS ?`
+				}
+				expression, err := sqliteJournalRowExpression(plan, "candidate")
+				if err != nil {
+					return err
+				}
+				lookup.plan = plan
+				if spec.Keyed {
+					lookup.plan = journalKeyPlan(plan)
+					// The index can find a different spelling of the key;
+					// the ordinary trigger owns that spelling's own entry.
+					conditions = append(conditions, sqliteJournalValues(plan, plan.KeyColumns, "candidate")+` = ?`)
+				}
+				lookup.sql = `SELECT ` + expression + ` FROM ` + quoteName(config.SQLite, plan.Name) +
+					` AS candidate WHERE ` + strings.Join(conditions, ` AND `) + ` LIMIT 1`
+				lookups[plan.Name] = lookup
+			}
+			before, err := sqliteJournalDecodeRowEncoding(lookup.plan, probe.image, spec.Encoding)
 			if err != nil {
 				return err
 			}
-			conditions := make([]string, len(plan.KeyColumns))
 			arguments := make([]any, len(plan.KeyColumns))
 			for index, key := range plan.KeyColumns {
-				actual := key
-				if plan.KeyKind == KeyRowID && key == "__dbterm_rowid" {
-					actual = sqliteRowIDAlias(plan.Columns)
-				}
-				conditions[index] = `candidate.` + quoteName(config.SQLite, actual) + ` IS ?`
 				found := false
 				for _, cell := range before.Cells {
 					if cell.Name != key {
@@ -685,13 +777,12 @@ func sqliteJournalResolveProbes(ctx context.Context, source sqliteJournalExecuto
 					return fmt.Errorf("missing probe identity column %s", key)
 				}
 			}
-			expression, err := sqliteJournalRowExpression(plan, "candidate")
-			if err != nil {
-				return err
+			if spec.Keyed {
+				arguments = append(arguments, probe.image)
 			}
 			var final any
 			var payload string
-			err = source.QueryRowContext(ctx, `SELECT `+expression+` FROM `+quoteName(config.SQLite, plan.Name)+` AS candidate WHERE `+strings.Join(conditions, ` AND `)+` LIMIT 1`, arguments...).Scan(&payload)
+			err = source.QueryRowContext(ctx, lookup.sql, arguments...).Scan(&payload)
 			if err == nil {
 				final = payload
 			} else if err != sql.ErrNoRows {
@@ -748,6 +839,10 @@ func sqliteJournalRowExpression(plan TablePlan, image string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return sqliteJournalValues(plan, names, image), nil
+}
+
+func sqliteJournalValues(plan TablePlan, names []string, image string) string {
 	parts := make([]string, len(names))
 	for index, name := range names {
 		if name == "__dbterm_rowid" && plan.KeyKind == KeyRowID {
@@ -758,7 +853,7 @@ func sqliteJournalRowExpression(plan TablePlan, image string) (string, error) {
 		// text at embedded NUL, and JSON text encoders may normalize bytes.
 		parts[index] = `(CASE typeof(` + value + `) WHEN 'null' THEN 'n;' WHEN 'integer' THEN 'i'||CAST(` + value + ` AS TEXT)||';' WHEN 'real' THEN 'r'||printf('%!.26g',` + value + `)||';' WHEN 'text' THEN 't'||hex(CAST(` + value + ` AS BLOB))||';' WHEN 'blob' THEN 'b'||hex(` + value + `)||';' END)`
 	}
-	return sqliteJournalConcat(parts), nil
+	return sqliteJournalConcat(parts)
 }
 
 // Balanced concatenation keeps trigger expression depth logarithmic even for

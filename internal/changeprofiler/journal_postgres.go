@@ -106,22 +106,17 @@ func postgresLiteral(value string) string {
 	return "E'" + strings.ReplaceAll(strings.ReplaceAll(value, `\`, `\\`), "'", "''") + "'"
 }
 
-// postgresJournalRow returns the existing lossless encodedRow format using
-// source-side text output. In particular JSON values never pass through a
-// float64, arbitrary bytes use base64, and SQL NULL remains distinct from text.
-// The source function fixes the GUCs that affect textual output.
+// The journal already has the column metadata, so only store the values in
+// column order. Use the type's fixed text output (or base64 for bytea).
 func postgresJournalRow(plan TablePlan, record string) string {
 	cells := make([]string, 0, len(plan.Columns))
 	for _, column := range plan.Columns {
 		value := record + "." + quoteName(config.PostgreSQL, column.Name)
-		kind, data := "text", value+"::text"
+		data := value + "::text"
 		if strings.EqualFold(column.Type, "bytea") {
-			kind = "bytes"
 			data = "pg_catalog.replace(pg_catalog.encode(" + value + ", 'base64'), E'\\n', '')"
 		}
-		cells = append(cells, "pg_catalog.jsonb_build_object('n', "+postgresLiteral(column.Name)+
-			", 'k', CASE WHEN "+value+" IS NULL THEN 'null' ELSE '"+kind+"' END, 't', "+postgresLiteral(column.Type)+
-			", 'v', COALESCE("+data+", ''))")
+		cells = append(cells, data)
 	}
 	// PostgreSQL functions accept at most 100 arguments. Wide tables must not
 	// make either Start or their first write fail with too_many_arguments.
@@ -130,10 +125,7 @@ func postgresJournalRow(plan TablePlan, record string) string {
 		end := min(begin+64, len(cells))
 		arrays = append(arrays, "pg_catalog.jsonb_build_array("+strings.Join(cells[begin:end], ", ")+")")
 	}
-	if len(arrays) == 0 {
-		arrays = append(arrays, "'[]'::jsonb")
-	}
-	return "pg_catalog.jsonb_build_object('c', " + strings.Join(arrays, " || ") + ")"
+	return strings.Join(arrays, " || ")
 }
 
 func postgresJournalPlans(plans []TablePlan) []TablePlan {
@@ -223,6 +215,9 @@ func installPostgresJournal(ctx context.Context, source *sql.DB, id string, plan
 		if err != nil || !bytes.Equal(actual, expected) {
 			return spec, fmt.Errorf("table %s changed while preparing the journal; review its tables again", plan.Name)
 		}
+		if err := validatePostgresJournalKey(ctx, tx, plan); err != nil {
+			return spec, err
+		}
 	}
 	state := postgresJournalState{Schema: postgresJournalSchema(id), Tables: map[string]postgresJournalTableState{}}
 	for _, plan := range selected {
@@ -236,7 +231,7 @@ func installPostgresJournal(ctx context.Context, source *sql.DB, id string, plan
 	if err != nil {
 		return spec, err
 	}
-	spec = JournalSpec{Version: 1, ID: id, Engine: config.PostgreSQL, Plans: selected, State: stateJSON}
+	spec = JournalSpec{Version: keyedJournalVersion, ID: id, Engine: config.PostgreSQL, Plans: selected, State: stateJSON}
 	if err := persistJournalInstall(ctx, spec); err != nil {
 		return spec, err
 	}
@@ -249,7 +244,10 @@ func installPostgresJournal(ctx context.Context, source *sql.DB, id string, plan
 		"REVOKE ALL ON SCHEMA " + schema + " FROM PUBLIC",
 		"CREATE TABLE " + postgresJournalObject(id, "session") + " (anchor_id text PRIMARY KEY, active boolean NOT NULL DEFAULT false, frozen boolean NOT NULL DEFAULT false)",
 		"INSERT INTO " + postgresJournalObject(id, "session") + " (anchor_id) VALUES (" + postgresLiteral(id) + ")",
-		"CREATE TABLE " + log + " (sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, table_name text NOT NULL, before_row jsonb, after_row jsonb)",
+		"CREATE TABLE " + log + ` (
+			sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, table_name text COLLATE "C" NOT NULL,
+			key_hash bytea NOT NULL, key_data jsonb NOT NULL, before_row jsonb, after_row jsonb,
+			inconsistent boolean NOT NULL DEFAULT false, UNIQUE (table_name, key_hash))`,
 		"CREATE TABLE " + meta + " (table_name text PRIMARY KEY, table_oid oid NOT NULL, row_trigger oid NOT NULL, truncate_trigger oid NOT NULL)",
 	}
 	for _, statement := range statements {
@@ -264,11 +262,8 @@ func installPostgresJournal(ctx context.Context, source *sql.DB, id string, plan
 		truncateTrigger := trigger + "_truncate"
 		table := quoteIdentifier(config.PostgreSQL, plan.Name)
 		functionSettings := " LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET TimeZone = 'UTC' SET DateStyle = 'ISO, YMD' SET IntervalStyle = 'iso_8601' SET extra_float_digits = 3 SET lc_monetary = 'C' SET bytea_output = 'hex' "
-		gate := "DECLARE checkpoint_active boolean; BEGIN SELECT active INTO checkpoint_active FROM " + postgresJournalObject(id, "session") + " WHERE anchor_id=" + postgresLiteral(id) + " FOR SHARE; IF NOT FOUND THEN RAISE EXCEPTION 'Transaction predates checkpoint installation; retry the transaction' USING ERRCODE='40001'; END IF; IF checkpoint_active IS DISTINCT FROM TRUE THEN RETURN NULL; END IF; "
-		body := gate + "IF TG_OP = 'INSERT' THEN INSERT INTO " + log + " (table_name, after_row) VALUES (" + postgresLiteral(plan.Name) + ", " + postgresJournalRow(plan, "NEW") + "); " +
-			"ELSIF TG_OP = 'DELETE' THEN INSERT INTO " + log + " (table_name, before_row) VALUES (" + postgresLiteral(plan.Name) + ", " + postgresJournalRow(plan, "OLD") + "); " +
-			"ELSE INSERT INTO " + log + " (table_name, before_row, after_row) VALUES (" + postgresLiteral(plan.Name) + ", " + postgresJournalRow(plan, "OLD") + ", " + postgresJournalRow(plan, "NEW") + "); END IF; RETURN NULL; END;"
-		truncateBody := gate + "INSERT INTO " + log + " (table_name, before_row) SELECT " + postgresLiteral(plan.Name) + ", " + postgresJournalRow(plan, "source_row") + " FROM " + table + " AS source_row; RETURN NULL; END;"
+		gate := "BEGIN SELECT active INTO checkpoint_active FROM " + postgresJournalObject(id, "session") + " WHERE anchor_id=" + postgresLiteral(id) + " FOR SHARE; IF NOT FOUND THEN RAISE EXCEPTION 'Transaction predates checkpoint installation; retry the transaction' USING ERRCODE='40001'; END IF; IF checkpoint_active IS DISTINCT FROM TRUE THEN RETURN NULL; END IF; "
+		body, truncateBody := postgresKeyedJournalBodies(log, table, gate, plan)
 		statements := []string{
 			"CREATE FUNCTION " + function + "() RETURNS trigger" + functionSettings + "AS " + postgresLiteral(body),
 			"CREATE FUNCTION " + truncateFunction + "() RETURNS trigger" + functionSettings + "AS " + postgresLiteral(truncateBody),
@@ -369,9 +364,68 @@ func installPostgresJournal(ctx context.Context, source *sql.DB, id string, plan
 	return spec, nil
 }
 
+// One journal entry must never stand for two simultaneously existing rows.
+// A deferred constraint can allow overlapping identities during a key swap.
+func validatePostgresJournalKey(ctx context.Context, source Queryer, plan TablePlan) error {
+	columns, err := json.Marshal(plan.KeyColumns)
+	if err != nil {
+		return err
+	}
+	var immediate bool
+	err = source.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_catalog.pg_index i
+		WHERE i.indrelid=pg_catalog.to_regclass($1) AND i.indisunique AND i.indimmediate AND i.indisvalid
+			AND i.indpred IS NULL AND i.indexprs IS NULL AND $2::jsonb = (
+				SELECT pg_catalog.jsonb_agg(a.attname ORDER BY k.position)
+				FROM pg_catalog.unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, position)
+				JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum
+				WHERE k.position <= i.indnkeyatts
+			)
+	)`, quoteIdentifier(config.PostgreSQL, plan.Name), string(columns)).Scan(&immediate)
+	if err != nil {
+		return fmt.Errorf("verify PostgreSQL checkpoint key on %s: %w", plan.Name, err)
+	}
+	if !immediate {
+		return fmt.Errorf("%s needs an immediately enforced unique identity for incremental capture; use snapshot comparison with a deferrable key", plan.Name)
+	}
+	return nil
+}
+
+func postgresKeyedJournalBodies(log, table, gate string, plan TablePlan) (string, string) {
+	key := journalKeyPlan(plan)
+	insert := "INSERT INTO " + log + " AS saved (table_name,key_hash,key_data,before_row,after_row) "
+	// Hashing keeps the index small even when the original key is wide. Check
+	// the complete key and preceding image before trusting a conflict as an
+	// update to this identity; an inconsistency invalidates the final report.
+	upsert := ` ON CONFLICT (table_name,key_hash) DO UPDATE SET
+		inconsistent = saved.inconsistent OR saved.key_data IS DISTINCT FROM EXCLUDED.key_data
+			OR (saved.after_row IS DISTINCT FROM EXCLUDED.before_row
+				AND saved.after_row IS DISTINCT FROM EXCLUDED.after_row),
+		after_row = EXCLUDED.after_row; `
+	keyHash := func(expression string) string {
+		return "pg_catalog.sha256(pg_catalog.convert_to(" + expression + "::text, 'UTF8'))"
+	}
+	tableName := postgresLiteral(plan.Name)
+	record := func(keyVar, before, after string) string {
+		return insert + "VALUES (" + tableName + "," + keyHash(keyVar) + "," + keyVar + "," + before + "," + after + ")" + upsert
+	}
+	oldRow, newRow := postgresJournalRow(plan, "OLD"), postgresJournalRow(plan, "NEW")
+	body := "DECLARE checkpoint_active boolean; old_key jsonb; new_key jsonb; " + gate +
+		"IF TG_OP <> 'INSERT' THEN old_key := " + postgresJournalRow(key, "OLD") + "; END IF; " +
+		"IF TG_OP <> 'DELETE' THEN new_key := " + postgresJournalRow(key, "NEW") + "; END IF; " +
+		"IF TG_OP = 'UPDATE' AND old_key = new_key THEN " + record("new_key", oldRow, newRow) +
+		"ELSE IF TG_OP <> 'INSERT' THEN " + record("old_key", oldRow, "NULL") + "END IF; " +
+		"IF TG_OP <> 'DELETE' THEN " + record("new_key", "NULL", newRow) + "END IF; END IF; RETURN NULL; END;"
+	truncate := "DECLARE checkpoint_active boolean; " + gate + insert + "SELECT " + tableName + "," +
+		keyHash("entries.key_data") + ",entries.key_data,entries.row_data,NULL FROM (SELECT " +
+		postgresJournalRow(key, "source_row") + " AS key_data," + postgresJournalRow(plan, "source_row") +
+		" AS row_data FROM " + table + " AS source_row) AS entries" + upsert + "RETURN NULL; END;"
+	return body, truncate
+}
+
 func postgresJournalStateFor(spec JournalSpec) (postgresJournalState, error) {
 	var state postgresJournalState
-	if spec.Engine != config.PostgreSQL || spec.ID == "" || spec.Version != 1 {
+	if spec.Engine != config.PostgreSQL || spec.ID == "" || (spec.Version != eventJournalVersion && spec.Version != keyedJournalVersion) {
 		return state, fmt.Errorf("invalid PostgreSQL checkpoint journal identity")
 	}
 	if err := json.Unmarshal(spec.State, &state); err != nil || state.Schema != postgresJournalSchema(spec.ID) || len(state.Tables) != len(postgresJournalPlans(spec.Plans)) {
@@ -416,6 +470,11 @@ func validatePostgresJournalCoverage(ctx context.Context, tx *sql.Tx, spec Journ
 		}
 		if hex.EncodeToString(hash) != expected.SchemaHash {
 			return fmt.Errorf("schema changed for %s during journal capture; a complete diff cannot be guaranteed", plan.Name)
+		}
+		if spec.Version == keyedJournalVersion {
+			if err := validatePostgresJournalKey(ctx, tx, plan); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -554,29 +613,34 @@ func readPostgresJournal(ctx context.Context, source *sql.DB, spec JournalSpec, 
 	if err := source.QueryRowContext(ctx, "SELECT anchor_id, frozen FROM "+postgresJournalObject(spec.ID, "session")).Scan(&anchorID, &frozen); err != nil || anchorID != spec.ID || !frozen {
 		return fmt.Errorf("PostgreSQL checkpoint must be frozen before reading its final journal")
 	}
-	rows, err := source.QueryContext(ctx, "SELECT sequence, table_name, before_row, after_row FROM "+postgresJournalObject(spec.ID, "events")+" ORDER BY sequence")
+	inconsistent := "false"
+	filter := ""
+	var plans map[string]TablePlan
+	if spec.Version == keyedJournalVersion {
+		inconsistent = "inconsistent"
+		filter = " WHERE before_row IS DISTINCT FROM after_row OR inconsistent"
+		var err error
+		plans, err = journalPlansByTable(spec.Plans)
+		if err != nil {
+			return err
+		}
+	}
+	rows, err := source.QueryContext(ctx, "SELECT sequence, table_name, before_row, after_row, "+inconsistent+" FROM "+postgresJournalObject(spec.ID, "events")+filter+" ORDER BY sequence")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var event JournalEvent
-		if err := rows.Scan(&event.Sequence, &event.Table, &event.Before, &event.After); err != nil {
+		var invalid bool
+		if err := rows.Scan(&event.Sequence, &event.Table, &event.Before, &event.After, &invalid); err != nil {
 			return err
 		}
-		// jsonb object order is intentionally immaterial. Canonicalize through
-		// encodedRow so equality, key construction, and compression use exactly
-		// the same representation as every other checkpoint adapter.
-		for _, payload := range []*[]byte{&event.Before, &event.After} {
-			if len(*payload) == 0 {
-				continue
-			}
-			var row encodedRow
-			if err := json.Unmarshal(*payload, &row); err != nil {
-				return fmt.Errorf("decode PostgreSQL journal row: %w", err)
-			}
-			*payload, _, err = encodeRow(row)
-			if err != nil {
+		if invalid {
+			return fmt.Errorf("PostgreSQL checkpoint journal continuity lost for %s at entry %d", event.Table, event.Sequence)
+		}
+		if plans != nil {
+			if err := event.expandJSONImages(plans, func(columnType string) bool { return strings.EqualFold(columnType, "bytea") }); err != nil {
 				return err
 			}
 		}

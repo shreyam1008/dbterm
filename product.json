@@ -34,19 +34,19 @@
       "channel": "Product website",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/",
-      "version": "0.12.0"
+      "version": "0.13.0"
     },
     {
       "channel": "GitHub Releases",
       "status": "live",
-      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.12.0",
-      "version": "0.12.0"
+      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0",
+      "version": "0.13.0"
     },
     {
       "channel": "APT repository",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/apt/dists/stable/Release",
-      "version": "0.12.0"
+      "version": "0.13.0"
     },
     {
       "channel": "Homebrew tap",
