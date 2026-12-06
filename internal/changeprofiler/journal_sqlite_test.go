@@ -68,7 +68,7 @@ func TestSQLiteJournalCapturesExternalCommittedWritesAndReplacementConflicts(t *
 	if err := readSQLiteJournal(ctx, source, spec, func(event JournalEvent) error { events = append(events, event); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	var lostReplacement, movedKey, exactText, blob, real bool
+	var lostReplacement, removedOldKey, insertedNewKey, exactText, blob, real bool
 	for _, event := range events {
 		var before, after encodedRow
 		if len(event.Before) > 0 {
@@ -87,20 +87,23 @@ func TestSQLiteJournalCapturesExternalCommittedWritesAndReplacementConflicts(t *
 				t.Fatal("rolled-back write was recorded")
 			}
 		}
-		if event.Probe && sqliteJournalTestCell(before, "id").Data == "1" && event.After == nil {
+		if sqliteJournalTestCell(before, "id").Data == "1" && event.After == nil {
 			lostReplacement = true
 		}
-		if !event.Probe && sqliteJournalTestCell(before, "id").Data == "2" && sqliteJournalTestCell(after, "id").Data == "4" {
-			movedKey = true
+		if sqliteJournalTestCell(before, "id").Data == "2" && event.After == nil {
+			removedOldKey = true
 		}
-		if !event.Probe && sqliteJournalTestCell(after, "id").Data == "3" {
+		if event.Before == nil && sqliteJournalTestCell(after, "id").Data == "4" {
+			insertedNewKey = true
+		}
+		if event.Before == nil && sqliteJournalTestCell(after, "id").Data == "3" {
 			exactText = sqliteJournalTestCell(after, "mixed").Data == "a\x00b"
 			blob = sqliteJournalTestCell(after, "payload").Data == "AQCA/w=="
 			real = sqliteJournalTestCell(after, "number").Data == "3ff3c0ca428c59fb"
 		}
 	}
-	if !lostReplacement || !movedKey || !exactText || !blob || !real {
-		t.Fatalf("coverage replacement=%v move=%v text=%v blob=%v float=%v (%d events)", lostReplacement, movedKey, exactText, blob, real, len(events))
+	if !lostReplacement || !removedOldKey || !insertedNewKey || !exactText || !blob || !real {
+		t.Fatalf("coverage replacement=%v removed old key=%v inserted new key=%v text=%v blob=%v float=%v (%d entries)", lostReplacement, removedOldKey, insertedNewKey, exactText, blob, real, len(events))
 	}
 }
 
@@ -405,7 +408,7 @@ func TestSQLiteJournalNetDiffMatchesIndependentSnapshotsAcrossConflictWrites(t *
 		}
 	}
 	seen := map[string]bool{}
-	err = reduceJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error { return readSQLiteJournal(ctx, source, spec, emit) }, func(diff JournalDiff) error {
+	err = streamKeyedJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error { return readSQLiteJournal(ctx, source, spec, emit) }, func(diff JournalDiff) error {
 		key := string(diff.Key)
 		if !expected[key] || seen[key] {
 			t.Fatalf("unexpected or duplicate net diff for %s", key)
@@ -443,12 +446,118 @@ func TestSQLiteJournalReplacementUsesUniqueIndexCollation(t *testing.T) {
 	}
 	defer cleanupSQLiteJournal(ctx, source, spec)
 	counts := map[DiffKind]int{}
-	err = reduceJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error { return readSQLiteJournal(ctx, source, spec, emit) }, func(diff JournalDiff) error { counts[diff.Kind]++; return nil })
+	err = streamKeyedJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error { return readSQLiteJournal(ctx, source, spec, emit) }, func(diff JournalDiff) error { counts[diff.Kind]++; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if counts[DiffInserted] != 1 || counts[DiffDeleted] != 1 || counts[DiffUpdated] != 0 {
 		t.Fatalf("missed collation-based replacement: %#v", counts)
+	}
+}
+
+func TestSQLiteJournalTracksReplacementsByCollatedKeyAndRowID(t *testing.T) {
+	ctx := context.Background()
+	source := openTestDatabase(t)
+	execTestSQL(t, source,
+		`PRAGMA recursive_triggers=OFF`,
+		`CREATE TABLE items(code TEXT COLLATE NOCASE NOT NULL, payload TEXT)`,
+		`CREATE UNIQUE INDEX exact_code ON items(code COLLATE BINARY)`,
+		`INSERT INTO items(rowid,code,payload) VALUES(100,'lower','old lower'),(200,'LOWER','old upper'),(300,'rowid','old rowid')`,
+	)
+	plan, err := inspectSQLiteTable(ctx, source, config.SQLite, "items")
+	if err != nil || plan.KeyKind != KeyUnique {
+		t.Fatalf("expected the explicit UNIQUE key: %+v, %v", plan, err)
+	}
+	spec, err := installSQLiteJournal(ctx, source, "indexed-replacement", []TablePlan{plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execTestSQL(t, source,
+		`UPDATE OR REPLACE items SET code='LOWER', payload='new upper' WHERE rowid=100`,
+		`INSERT OR REPLACE INTO items(rowid,code,payload) VALUES(300,'new','new rowid')`,
+	)
+	spec, err = freezeSQLiteJournal(ctx, source, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupSQLiteJournal(ctx, source, spec)
+	want := map[string][2]string{
+		"lower": {"old lower", ""}, "LOWER": {"old upper", "new upper"},
+		"rowid": {"old rowid", ""}, "new": {"", "new rowid"},
+	}
+	if err := readSQLiteJournal(ctx, source, spec, func(event JournalEvent) error {
+		before, err := decodeRow(event.Before)
+		if err != nil {
+			return err
+		}
+		after, err := decodeRow(event.After)
+		if err != nil {
+			return err
+		}
+		code := before["code"].Text
+		if code == "" {
+			code = after["code"].Text
+		}
+		if expected, ok := want[code]; !ok || expected != [2]string{before["payload"].Text, after["payload"].Text} {
+			t.Errorf("unexpected images for %q: %q -> %q", code, before["payload"].Text, after["payload"].Text)
+		}
+		delete(want, code)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing replacements: %+v", want)
+	}
+}
+
+func TestSQLiteJournalResolvesReplacementIntroducedByApplicationTrigger(t *testing.T) {
+	ctx := context.Background()
+	source := openTestDatabase(t)
+	execTestSQL(t, source,
+		`PRAGMA recursive_triggers=OFF`,
+		`CREATE TABLE items(id INTEGER PRIMARY KEY, code TEXT UNIQUE)`,
+		`INSERT INTO items VALUES(1,'initial')`,
+		`CREATE TRIGGER create_conflict BEFORE INSERT ON items WHEN NEW.id=2
+			BEGIN UPDATE items SET code=NEW.code WHERE id=1; END`,
+	)
+	plan, err := inspectSQLiteTable(ctx, source, config.SQLite, "items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := installSQLiteJournal(ctx, source, "nested-replacement", []TablePlan{plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execTestSQL(t, source, `INSERT OR REPLACE INTO items VALUES(2,'conflict')`)
+	spec, err = freezeSQLiteJournal(ctx, source, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanupSQLiteJournal(ctx, source, spec)
+	var deleted, inserted int
+	err = streamKeyedJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error {
+		return readSQLiteJournal(ctx, source, spec, emit)
+	}, func(diff JournalDiff) error {
+		switch diff.Kind {
+		case DiffDeleted:
+			deleted++
+			row, err := decodeRow(diff.Before)
+			if err != nil {
+				return err
+			}
+			if row["id"].Text != "1" || row["code"].Text != "initial" {
+				t.Fatalf("wrong original row: %+v", row)
+			}
+		case DiffInserted:
+			inserted++
+		default:
+			t.Fatalf("unexpected change %s", diff.Kind)
+		}
+		return nil
+	})
+	if err != nil || deleted != 1 || inserted != 1 {
+		t.Fatalf("expected one removal and insertion, got %d and %d: %v", deleted, inserted, err)
 	}
 }
 
@@ -665,7 +774,7 @@ func TestSQLiteJournalStartWorkDependsOnWrites(t *testing.T) {
 			}
 			stopElapsed := time.Since(stopped)
 			events, diffs := 0, 0
-			err = reduceJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error {
+			err = streamKeyedJournal(ctx, []TablePlan{plan}, func(emit func(JournalEvent) error) error {
 				return readSQLiteJournal(ctx, source, spec, func(event JournalEvent) error {
 					events++
 					if event.Probe || len(event.Before) == 0 || len(event.After) == 0 {

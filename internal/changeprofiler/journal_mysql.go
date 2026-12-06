@@ -36,6 +36,7 @@ type mysqlJournalState struct {
 	Definer      string                `json:"definer"`
 	EventsHash   string                `json:"events_hash,omitempty"`
 	GateHash     string                `json:"gate_hash,omitempty"`
+	keyed        bool
 }
 
 type mysqlJournalGuard struct {
@@ -63,6 +64,7 @@ func mysqlJournalDecode(spec JournalSpec) (mysqlJournalState, error) {
 	if state.Schema == "" || state.Events == "" || state.Gate == "" || state.Lock == "" {
 		return state, fmt.Errorf("MySQL checkpoint journal metadata is incomplete")
 	}
+	state.keyed = spec.Version == keyedJournalVersion
 	if err := mysqlJournalValidateNames(spec, state); err != nil {
 		return state, err
 	}
@@ -83,11 +85,11 @@ func installMySQLJournal(ctx context.Context, source *sql.DB, id string, plans [
 	}
 	// Object names derive from a hash rather than the caller-controlled name.
 	token := hex.EncodeToString(sha256Bytes([]byte(id)))[:24]
-	state := mysqlJournalState{Events: "_dbterm_cp_" + token + "_events", Gate: "_dbterm_cp_" + token + "_gate", Lock: "dbterm_checkpoint_" + token, Owner: mysqlJournalOwner(id)}
+	state := mysqlJournalState{Events: "_dbterm_cp_" + token + "_events", Gate: "_dbterm_cp_" + token + "_gate", Lock: "dbterm_checkpoint_" + token, Owner: mysqlJournalOwner(id), keyed: true}
 	if err := source.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&state.Schema); err != nil {
 		return spec, fmt.Errorf("identify MySQL checkpoint database: %w", err)
 	}
-	spec = JournalSpec{Version: 1, ID: id, Engine: config.MySQL, Plans: plans}
+	spec = JournalSpec{Version: keyedJournalVersion, ID: id, Engine: config.MySQL, Plans: plans}
 	defer func() {
 		spec = mysqlJournalSave(spec, state)
 		if resultErr != nil && (state.EventsMade || state.GateMade) {
@@ -131,7 +133,14 @@ func installMySQLJournal(ctx context.Context, source *sql.DB, id string, plans [
 	}
 	events := mysqlJournalObject(state.Schema, state.Events)
 	gate := mysqlJournalObject(state.Schema, state.Gate)
-	if _, err := source.ExecContext(ctx, "CREATE TABLE "+events+" (seq BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, table_name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, before_data LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL, after_data LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT='"+state.Owner+" events'"); err != nil {
+	if _, err := source.ExecContext(ctx, "CREATE TABLE "+events+` (
+		seq BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		table_name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+		before_data LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+		after_data LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+		key_hash BINARY(32) NOT NULL, key_data LONGBLOB NOT NULL, inconsistent BOOLEAN NOT NULL,
+		UNIQUE KEY checkpoint_key (table_name,key_hash)
+	) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT='`+state.Owner+" events'"); err != nil {
 		return spec, fmt.Errorf("create MySQL checkpoint change journal (CREATE permission required): %w", err)
 	}
 	var err error
@@ -354,26 +363,33 @@ func readMySQLJournal(ctx context.Context, source *sql.DB, spec JournalSpec, emi
 	if err := mysqlJournalVerifyOwnership(ctx, source, state); err != nil {
 		return err
 	}
-	rows, err := source.QueryContext(ctx, "SELECT seq,table_name,before_data,after_data FROM "+mysqlJournalObject(state.Schema, state.Events)+" ORDER BY seq")
+	inconsistent := "FALSE"
+	filter := ""
+	var plans map[string]TablePlan
+	if state.keyed {
+		inconsistent = "inconsistent"
+		filter = " WHERE NOT (CAST(before_data AS BINARY) <=> CAST(after_data AS BINARY)) OR inconsistent"
+		plans, err = journalPlansByTable(spec.Plans)
+		if err != nil {
+			return err
+		}
+	}
+	rows, err := source.QueryContext(ctx, "SELECT seq,table_name,before_data,after_data,"+inconsistent+" FROM "+mysqlJournalObject(state.Schema, state.Events)+filter+" ORDER BY seq")
 	if err != nil {
 		return fmt.Errorf("read MySQL checkpoint journal: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var event JournalEvent
-		if err := rows.Scan(&event.Sequence, &event.Table, &event.Before, &event.After); err != nil {
+		var invalid bool
+		if err := rows.Scan(&event.Sequence, &event.Table, &event.Before, &event.After, &invalid); err != nil {
 			return err
 		}
-		for _, image := range []*[]byte{&event.Before, &event.After} {
-			if len(*image) == 0 {
-				continue
-			}
-			var row encodedRow
-			if err := json.Unmarshal(*image, &row); err != nil {
-				return fmt.Errorf("decode MySQL checkpoint row %d: %w", event.Sequence, err)
-			}
-			*image, _, err = encodeRow(row)
-			if err != nil {
+		if invalid {
+			return fmt.Errorf("MySQL checkpoint journal continuity lost for %s at entry %d", event.Table, event.Sequence)
+		}
+		if plans != nil {
+			if err := event.expandJSONImages(plans, func(columnType string) bool { return mysqlJournalBinaryType(mysqlJournalBaseType(columnType)) }); err != nil {
 				return err
 			}
 		}
@@ -441,35 +457,59 @@ func mysqlJournalText(value string) string {
 	return "CONVERT(X'" + hex.EncodeToString([]byte(value)) + "' USING utf8mb4)"
 }
 
-// mysqlJournalRowExpr encodes the source row directly into the same lossless
-// cell envelope used by the local report. Numbers are kept as text rather than
-// passing through a JSON/Go float64, and binary data is explicitly base64.
-func mysqlJournalRowExpr(plan TablePlan, image string) string {
+func mysqlJournalBaseType(columnType string) string {
+	baseType := strings.ToLower(strings.TrimSpace(columnType))
+	if index := strings.IndexAny(baseType, "( "); index >= 0 {
+		baseType = baseType[:index]
+	}
+	return baseType
+}
+
+func mysqlJournalBinaryType(baseType string) bool {
+	switch baseType {
+	case "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob", "bit", "geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon", "geometrycollection", "vector":
+		return true
+	default:
+		return false
+	}
+}
+
+// Keyed journals store just the exact values. The original envelope is
+// retained here to verify trigger ownership when recovering older journals.
+func mysqlJournalRowExpr(plan TablePlan, image string, compact bool) string {
 	cells := make([]string, 0, len(plan.Columns))
 	for _, column := range plan.Columns {
 		value := image + "." + quoteIdentifier(config.MySQL, column.Name)
-		baseType := strings.ToLower(strings.TrimSpace(column.Type))
-		if index := strings.IndexAny(baseType, "( "); index >= 0 {
-			baseType = baseType[:index]
-		}
+		baseType := mysqlJournalBaseType(column.Type)
 		kind := "text"
 		data := "CAST(" + value + " AS CHAR CHARACTER SET utf8mb4)"
-		switch baseType {
-		case "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob", "bit", "geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon", "geometrycollection", "vector":
+		switch {
+		case mysqlJournalBinaryType(baseType):
 			kind = "bytes"
 			data = "REPLACE(TO_BASE64(CAST(" + value + " AS BINARY)), CHAR(10), '')"
-		case "float", "double", "real":
+		case baseType == "float" || baseType == "double" || baseType == "real":
 			// MySQL's JSON numeric serializer preserves the floating point value;
 			// an ordinary CAST to CHAR can round a FLOAT to fewer significant digits.
 			data = "CAST(JSON_EXTRACT(JSON_ARRAY(" + value + "), '$[0]') AS CHAR CHARACTER SET utf8mb4)"
-		case "timestamp":
+			if compact {
+				data = "IF(" + value + " IS NULL, NULL, " + data + ")"
+			}
+		case baseType == "timestamp":
 			// The same TIMESTAMP can be written by clients in different time zones.
 			// Epoch arithmetic produces a canonical UTC image without time zone
 			// tables, and keeps zero dates distinct from the Unix epoch.
 			data = "CASE WHEN UNIX_TIMESTAMP(" + value + ") = 0 THEN CAST(" + value + " AS CHAR CHARACTER SET utf8mb4) ELSE DATE_FORMAT(TIMESTAMPADD(MICROSECOND, ROUND(UNIX_TIMESTAMP(" + value + ") * 1000000), CAST('1970-01-01 00:00:00' AS DATETIME(6))), '%Y-%m-%dT%H:%i:%s.%fZ') END"
 		}
+		if compact {
+			cells = append(cells, data)
+			continue
+		}
 		cells = append(cells, fmt.Sprintf("JSON_OBJECT('n', %s, 'k', IF(%s IS NULL, 'null', '%s'), 't', %s, 'v', IFNULL(%s, ''))",
 			mysqlJournalText(column.Name), value, kind, mysqlJournalText(column.Type), data))
 	}
-	return "JSON_OBJECT('c', JSON_ARRAY(" + strings.Join(cells, ", ") + "))"
+	array := "JSON_ARRAY(" + strings.Join(cells, ", ") + ")"
+	if compact {
+		return array
+	}
+	return "JSON_OBJECT('c', " + array + ")"
 }

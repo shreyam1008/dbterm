@@ -31,7 +31,7 @@ func (s *Store) loadJournal(ctx context.Context, id string) (JournalSpec, bool, 
 	if err := json.Unmarshal(payload, &spec); err != nil {
 		return spec, pending, fmt.Errorf("read saved source-journal metadata: %w", err)
 	}
-	if spec.ID != id || spec.Version != 1 {
+	if spec.ID != id || (spec.Version != eventJournalVersion && spec.Version != keyedJournalVersion) {
 		return spec, pending, fmt.Errorf("checkpoint journal identity or version does not match")
 	}
 	return spec, pending, nil
@@ -92,7 +92,7 @@ func (s *Store) startJournal(ctx context.Context, source *sql.DB, request StartR
 	if err := s.insertAnchor(ctx, anchor, plans); err != nil {
 		return Anchor{}, err
 	}
-	spec := JournalSpec{Version: 1, ID: id, Engine: request.Engine, Plans: plans}
+	spec := JournalSpec{Version: keyedJournalVersion, ID: id, Engine: request.Engine, Plans: plans}
 	if err := s.saveJournal(ctx, id, spec, true, "installation has not completed"); err != nil {
 		_, _ = s.db.ExecContext(context.Background(), `UPDATE profiler_anchors SET status='failed',error=? WHERE id=?`, err.Error(), id)
 		return Anchor{}, err
@@ -229,16 +229,22 @@ func (s *Store) materializeJournalReport(ctx context.Context, source *sql.DB, an
 	}
 	defer statement.Close()
 	var inserted, updated, deleted, events int64
+	phase := "reducing committed changes"
+	reduce := reduceJournal
+	if spec.Version == keyedJournalVersion {
+		phase = "saving net row changes"
+		reduce = streamKeyedJournal
+	}
 	read := func(emit func(JournalEvent) error) error {
 		return readJournal(ctx, source, spec, func(event JournalEvent) error {
 			events++
 			if progress != nil && (events == 1 || events%500 == 0) {
-				progress(Progress{Phase: "reducing committed changes", Table: event.Table, Rows: events})
+				progress(Progress{Phase: phase, Table: event.Table, Rows: events})
 			}
 			return emit(event)
 		})
 	}
-	err = reduceJournal(ctx, spec.Plans, read, func(diff JournalDiff) error {
+	err = reduce(ctx, spec.Plans, read, func(diff JournalDiff) error {
 		var before, after []byte
 		var err error
 		if len(diff.Before) > 0 {

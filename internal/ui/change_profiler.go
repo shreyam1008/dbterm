@@ -283,10 +283,10 @@ func (a *App) showProfilerNameForm(anchorID string) {
 }
 
 func profilerJournalConsentText(engine config.DBType) string {
-	message := "Start incremental checkpoint?\n\nCreates private journal tables/triggers. Records committed row writes without copying existing rows. F stops and shows the net diff; D discards the journal. Journal data uses database disk until removed.\n\n"
+	message := "Start incremental checkpoint?\n\nCreates private tables/triggers to keep the first and latest row images per touched key. Start does not copy existing rows. F stops and saves the net diff; D discards the journal. Recording adds work to writes and uses database disk.\n\n"
 	switch engine {
 	case config.PostgreSQL:
-		return message + "Keep this connection open. Schema locks block DDL, TRUNCATE and autovacuum/ANALYZE on tracked tables. Repeatable-read/serializable writers may need retries at Start/Stop. Losing the connection guard prevents a complete report."
+		return message + "Keep this connection open. Schema locks block DDL, TRUNCATE and autovacuum/ANALYZE on tracked tables. Requires an immediately enforced unique identity. Repeatable-read/serializable writers may need retries at Start/Stop. Losing the connection guard prevents a complete report."
 	case config.MySQL:
 		return message + "Keep this connection open. Metadata locks block DDL/TRUNCATE. Requires InnoDB; cascading foreign-key writes are unsupported. Losing the connection guard prevents a complete report."
 	default:

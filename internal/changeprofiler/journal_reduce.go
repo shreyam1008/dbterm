@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -42,15 +43,9 @@ func reduceJournal(ctx context.Context, plans []TablePlan, read func(func(Journa
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	byTable := make(map[string]TablePlan, len(plans))
-	for _, plan := range plans {
-		if _, duplicate := byTable[plan.Name]; duplicate {
-			return fmt.Errorf("duplicate table %q in checkpoint journal plans", plan.Name)
-		}
-		if plan.KeyKind == KeyFullRow || len(plan.KeyColumns) == 0 {
-			return fmt.Errorf("checkpoint journal requires a stable identity on %s; use snapshot comparison for this table", plan.Name)
-		}
-		byTable[plan.Name] = plan
+	byTable, err := journalPlansByTable(plans)
+	if err != nil {
+		return err
 	}
 	states := make(map[journalIdentity]*journalRowState)
 	var last JournalEvent
@@ -90,7 +85,7 @@ func reduceJournal(ctx context.Context, plans []TablePlan, read func(func(Journa
 		return nil
 	}
 
-	err := read(func(event JournalEvent) error {
+	err = read(func(event JournalEvent) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -189,24 +184,162 @@ func reduceJournal(ctx context.Context, plans []TablePlan, read func(func(Journa
 			return err
 		}
 		state := states[identity]
-		diff := JournalDiff{Table: identity.table, Key: state.key, Before: state.before, After: state.after, ChangedColumns: []string{}}
-		switch {
-		case state.before == nil:
-			diff.Kind = DiffInserted
-		case state.after == nil:
-			diff.Kind = DiffDeleted
-		default:
-			diff.Kind = DiffUpdated
-			diff.ChangedColumns, err = changedColumns(state.before, state.after)
-			if err != nil {
-				return err
-			}
-		}
-		if err := emit(diff); err != nil {
+		if err := emitJournalDiff(identity.table, state.key, state.before, state.after, emit); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func journalPlansByTable(plans []TablePlan) (map[string]TablePlan, error) {
+	byTable := make(map[string]TablePlan, len(plans))
+	for _, plan := range plans {
+		if _, duplicate := byTable[plan.Name]; duplicate {
+			return nil, fmt.Errorf("duplicate table %q in checkpoint journal plans", plan.Name)
+		}
+		if plan.KeyKind == KeyFullRow || len(plan.KeyColumns) == 0 {
+			return nil, fmt.Errorf("checkpoint journal requires a stable identity on %s; use snapshot comparison for this table", plan.Name)
+		}
+		byTable[plan.Name] = plan
+	}
+	return byTable, nil
+}
+
+// PostgreSQL and MySQL keyed journals omit repeated column names and types
+// from their images. Reconstruct the lossless local envelope on the reader.
+func (event *JournalEvent) expandJSONImages(plans map[string]TablePlan, binaryType func(string) bool) error {
+	plan, found := plans[event.Table]
+	if !found {
+		return fmt.Errorf("unexpected table %q in checkpoint journal", event.Table)
+	}
+	for _, image := range []struct {
+		payload *[]byte
+		cells   *[]encodedCell
+	}{{&event.Before, &event.beforeCells}, {&event.After, &event.afterCells}} {
+		if len(*image.payload) == 0 {
+			continue
+		}
+		var values []*string
+		if err := json.Unmarshal(*image.payload, &values); err != nil {
+			return fmt.Errorf("decode %s journal image at entry %d: %w", event.Table, event.Sequence, err)
+		}
+		if len(values) != len(plan.Columns) {
+			return fmt.Errorf("%s journal image at entry %d has %d columns; expected %d", event.Table, event.Sequence, len(values), len(plan.Columns))
+		}
+		row := encodedRow{Cells: make([]encodedCell, len(values))}
+		for index, column := range plan.Columns {
+			cell := encodedCell{Name: column.Name, Type: column.Type, Kind: "null"}
+			if value := values[index]; value != nil {
+				cell.Data, cell.Kind = *value, "text"
+				if binaryType(column.Type) {
+					cell.Kind = "bytes"
+				}
+			}
+			row.Cells[index] = cell
+		}
+		payload, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		*image.payload = payload
+		*image.cells = row.Cells
+	}
+	return nil
+}
+
+// Keyed journals retain one pair of boundary images per touched key at the
+// source. Stream them into the report without an in-memory table of identities.
+func streamKeyedJournal(ctx context.Context, plans []TablePlan, read func(func(JournalEvent) error) error, emit func(JournalDiff) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	byTable, err := journalPlansByTable(plans)
+	if err != nil {
+		return err
+	}
+	var previous int64
+	err = read(func(event JournalEvent) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		plan, found := byTable[event.Table]
+		if !found || event.Probe || event.Sequence <= previous {
+			return fmt.Errorf("unexpected keyed checkpoint journal entry for %s at %d", event.Table, event.Sequence)
+		}
+		previous = event.Sequence
+		if bytes.Equal(event.Before, event.After) {
+			return nil
+		}
+		diff, err := keyedJournalDiff(plan, event)
+		if err != nil {
+			return fmt.Errorf("decode %s journal entry %d: %w", event.Table, event.Sequence, err)
+		}
+		return emit(diff)
+	})
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func keyedJournalDiff(plan TablePlan, event JournalEvent) (JournalDiff, error) {
+	diff := JournalDiff{Table: event.Table, Before: event.Before, After: event.After, ChangedColumns: []string{}}
+	identity := event.beforeCells
+	switch {
+	case event.Before == nil:
+		diff.Kind = DiffInserted
+		identity = event.afterCells
+	case event.After == nil:
+		diff.Kind = DiffDeleted
+	default:
+		diff.Kind = DiffUpdated
+		if len(event.beforeCells) != len(event.afterCells) {
+			return diff, fmt.Errorf("before and after images have different column counts")
+		}
+		for index, column := range event.beforeCells {
+			if column == event.afterCells[index] {
+				continue
+			}
+			if slices.Contains(plan.KeyColumns, column.Name) {
+				return diff, fmt.Errorf("identity column %q changed within a keyed entry", column.Name)
+			}
+			diff.ChangedColumns = append(diff.ChangedColumns, column.Name)
+		}
+	}
+	keys := 0
+	for _, column := range identity {
+		if !slices.Contains(plan.KeyColumns, column.Name) {
+			continue
+		}
+		if column.Kind == "null" {
+			return diff, fmt.Errorf("identity column %q is NULL", column.Name)
+		}
+		keys++
+	}
+	if keys != len(plan.KeyColumns) {
+		return diff, fmt.Errorf("missing identity columns")
+	}
+	key, _, err := encodeRowKey(encodedRow{Cells: identity}, plan.KeyColumns, plan.KeyKind, 0)
+	diff.Key = key
+	return diff, err
+}
+
+func emitJournalDiff(table string, key, before, after []byte, emit func(JournalDiff) error) error {
+	diff := JournalDiff{Table: table, Key: key, Before: before, After: after, ChangedColumns: []string{}}
+	switch {
+	case before == nil:
+		diff.Kind = DiffInserted
+	case after == nil:
+		diff.Kind = DiffDeleted
+	default:
+		diff.Kind = DiffUpdated
+		var err error
+		diff.ChangedColumns, err = changedColumns(before, after)
+		if err != nil {
+			return err
+		}
+	}
+	return emit(diff)
 }
 
 // canonicalJournalRow removes JSON object/cell ordering differences between

@@ -15,14 +15,44 @@ func mysqlJournalOwner(id string) string {
 }
 
 func mysqlJournalTriggerAction(state mysqlJournalState, plan TablePlan, event string) string {
+	if state.keyed {
+		return mysqlKeyedJournalTriggerAction(state, plan, event)
+	}
 	before, after := "NULL", "NULL"
 	if event != "INSERT" {
-		before = mysqlJournalRowExpr(plan, "OLD")
+		before = mysqlJournalRowExpr(plan, "OLD", false)
 	}
 	if event != "DELETE" {
-		after = mysqlJournalRowExpr(plan, "NEW")
+		after = mysqlJournalRowExpr(plan, "NEW", false)
 	}
 	return "BEGIN DECLARE checkpoint_active BOOLEAN; SELECT active INTO checkpoint_active FROM " + mysqlJournalObject(state.Schema, state.Gate) + " WHERE id=1 LOCK IN SHARE MODE; IF checkpoint_active THEN INSERT INTO " + mysqlJournalObject(state.Schema, state.Events) + " (table_name,before_data,after_data) VALUES (" + mysqlJournalText(plan.Name) + "," + before + "," + after + "); END IF; END"
+}
+
+func mysqlKeyedJournalTriggerAction(state mysqlJournalState, plan TablePlan, event string) string {
+	key := journalKeyPlan(plan)
+	gate := "BEGIN DECLARE checkpoint_active BOOLEAN; DECLARE old_key LONGBLOB; DECLARE new_key LONGBLOB; " +
+		"DECLARE before_image LONGBLOB; DECLARE after_image LONGBLOB; SELECT active INTO checkpoint_active FROM " +
+		mysqlJournalObject(state.Schema, state.Gate) + " WHERE id=1 LOCK IN SHARE MODE; IF checkpoint_active THEN "
+	record := func(keyVariable, before, after string) string {
+		return "INSERT INTO " + mysqlJournalObject(state.Schema, state.Events) +
+			" (table_name,key_hash,key_data,before_data,after_data,inconsistent) VALUES (" +
+			mysqlJournalText(plan.Name) + ",UNHEX(SHA2(" + keyVariable + ",256))," + keyVariable + "," + before + "," + after + ",FALSE) " +
+			"ON DUPLICATE KEY UPDATE inconsistent = inconsistent OR NOT (key_data <=> " + keyVariable + ") OR " +
+			"(NOT (CAST(after_data AS BINARY) <=> " + before + ") AND NOT (CAST(after_data AS BINARY) <=> " + after + ")), after_data = " + after + "; "
+	}
+	remove := record("old_key", "before_image", "NULL")
+	insert := record("new_key", "NULL", "after_image")
+	setOld := "SET old_key = " + mysqlJournalRowExpr(key, "OLD", true) + "; SET before_image = " + mysqlJournalRowExpr(plan, "OLD", true) + "; "
+	setNew := "SET new_key = " + mysqlJournalRowExpr(key, "NEW", true) + "; SET after_image = " + mysqlJournalRowExpr(plan, "NEW", true) + "; "
+	switch event {
+	case "INSERT":
+		return gate + setNew + insert + "END IF; END"
+	case "DELETE":
+		return gate + setOld + remove + "END IF; END"
+	default:
+		return gate + setOld + setNew + "IF old_key = new_key THEN " + record("new_key", "before_image", "after_image") +
+			"ELSE " + remove + insert + "END IF; END IF; END"
+	}
 }
 
 // A saved name alone is never deletion authority. Re-derive the entire private
@@ -89,8 +119,14 @@ func mysqlJournalVerifyTable(ctx context.Context, source *sql.DB, state mysqlJou
 		return foreign("owner marker or table properties differ")
 	}
 	var expected []mysqlJournalExpectedColumn
+	var expectedKeyColumns int
 	if role == "events" {
 		expected = []mysqlJournalExpectedColumn{{"seq", "bigint unsigned", "NO", "auto_increment"}, {"table_name", "varchar(255)", "NO", ""}, {"before_data", "longtext", "YES", ""}, {"after_data", "longtext", "YES", ""}}
+		if state.keyed {
+			expected = append(expected, mysqlJournalExpectedColumn{"key_hash", "binary(32)", "NO", ""},
+				mysqlJournalExpectedColumn{"key_data", "longblob", "NO", ""}, mysqlJournalExpectedColumn{"inconsistent", "tinyint", "NO", ""})
+			expectedKeyColumns = 2
+		}
 	} else {
 		expected = []mysqlJournalExpectedColumn{{"id", "tinyint", "NO", ""}, {"active", "tinyint", "NO", ""}, {"phase", "varchar(16)", "NO", ""}}
 	}
@@ -129,11 +165,15 @@ func mysqlJournalVerifyTable(ctx context.Context, source *sql.DB, state mysqlJou
 	if !columnsMatch || index != len(expected) {
 		return foreign("column definitions differ")
 	}
-	var indexes, primaryColumns, attachedTriggers int
-	if err := source.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(index_name='PRIMARY' AND non_unique=0 AND seq_in_index=1 AND column_name=? AND sub_part IS NULL),0) FROM information_schema.statistics WHERE table_schema=? AND table_name=?`, expected[0].name, state.Schema, name).Scan(&indexes, &primaryColumns); err != nil {
+	var indexes, primaryColumns, keyColumns, attachedTriggers int
+	if err := source.QueryRowContext(ctx, `SELECT COUNT(*),
+		COALESCE(SUM(index_name='PRIMARY' AND non_unique=0 AND seq_in_index=1 AND column_name=? AND sub_part IS NULL),0),
+		COALESCE(SUM(index_name='checkpoint_key' AND non_unique=0 AND sub_part IS NULL
+			AND ((seq_in_index=1 AND column_name='table_name') OR (seq_in_index=2 AND column_name='key_hash'))),0)
+		FROM information_schema.statistics WHERE table_schema=? AND table_name=?`, expected[0].name, state.Schema, name).Scan(&indexes, &primaryColumns, &keyColumns); err != nil {
 		return false, err
 	}
-	if indexes != 1 || primaryColumns != 1 {
+	if indexes != 1+expectedKeyColumns || primaryColumns != 1 || keyColumns != expectedKeyColumns {
 		return foreign("index definitions differ")
 	}
 	if err := source.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.triggers WHERE event_object_schema=? AND event_object_table=?`, state.Schema, name).Scan(&attachedTriggers); err != nil {

@@ -10,6 +10,7 @@
 # 5) If that tag already exists, the workflow skips release creation safely.
 #
 # Newest entry first:
+0.13.0|Tamor|Compare large PostgreSQL, MySQL, and SQLite databases with Change Profiler. Incremental checkpoints keep the first and latest row images per touched key, then stream exact net changes into a saved report without scanning untouched rows. Improves SQLite REPLACE coverage and keeps existing checkpoints recoverable.
 0.12.0|Koshi|Browse tables, views and columns with a context-aware command palette and SQLite Quick Start. Inspect full values, fit columns, page and export large results faster, and browse D1 binary values. Change Profiler adds transactional Start/Stop journals with recovery guards.
 0.11.2|Ganga|Improve Backup Center with focused creation forms and desktop folder browsing, combined searchable activity, following agent logs, configurable transient generation retries, visible recovery details, and reliable Windows backup-agent task registration.
 0.11.1|Ganga|Protect Microsoft Store installations from self-update, self-uninstall and version-bound backup service registration; add verified MSIX packaging and release automation.

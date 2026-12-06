@@ -59,12 +59,21 @@ func installMySQLFixture(t *testing.T, db *sql.DB, plan TablePlan) JournalSpec {
 
 func TestMySQLJournalExactImagesAndTransactions(t *testing.T) {
 	db, plan := mysqlJournalFixture(t, "id BIGINT UNSIGNED PRIMARY KEY, amount DECIMAL(30,12), payload LONGBLOB, note LONGTEXT, happened TIMESTAMP(6) NULL, ratio DOUBLE, nothing VARCHAR(10)")
-	spec := installMySQLFixture(t, db, plan)
-	blob := []byte{0, 255, 128, '\n', '\r', 1}
-	note := strings.Repeat("नमस्ते 👩🏽‍💻\n", 300)
-	if _, err := db.Exec("INSERT INTO `"+plan.Name+"` VALUES (18446744073709551615, 123456789012345678.123456789012, ?, ?, '2024-01-02 03:04:05.123456', 0.12345678901234567, NULL)", blob, note); err != nil {
+	ctx := context.Background()
+	writer, err := db.Conn(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer writer.Close()
+	if _, err := writer.ExecContext(ctx, "SET SESSION time_zone='+00:00'"); err != nil {
+		t.Fatal(err)
+	}
+	blob := []byte{0, 255, 128, '\n', '\r', 1}
+	note := strings.Repeat("नमस्ते 👩🏽‍💻\n", 300)
+	if _, err := writer.ExecContext(ctx, "INSERT INTO `"+plan.Name+"` VALUES (18446744073709551615, 123456789012345678.123456789012, ?, ?, '2024-01-02 03:04:05.123456', 0.12345678901234567, NULL)", blob, note); err != nil {
+		t.Fatal(err)
+	}
+	spec := installMySQLFixture(t, db, plan)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -75,18 +84,16 @@ func TestMySQLJournalExactImagesAndTransactions(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := db.Conn(context.Background())
-	if err != nil {
+	if _, err := writer.ExecContext(ctx, "SET SESSION time_zone='+05:30'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writer.ExecContext(context.Background(), "SET SESSION time_zone='+05:30'"); err != nil {
+	if _, err := writer.ExecContext(ctx, "UPDATE `"+plan.Name+"` SET id=1, amount=-0.000000000001, note='', payload=?", []byte{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writer.ExecContext(context.Background(), "UPDATE `"+plan.Name+"` SET id=1, amount=-0.000000000001, note='', payload=?", []byte{}); err != nil {
+	if _, err := db.Exec("INSERT INTO `" + plan.Name + "` (id,note) VALUES(2,'temporary')"); err != nil {
 		t.Fatal(err)
 	}
-	_ = writer.Close()
-	if _, err := db.Exec("DELETE FROM `" + plan.Name + "` WHERE id=1"); err != nil {
+	if _, err := db.Exec("DELETE FROM `" + plan.Name + "` WHERE id=2"); err != nil {
 		t.Fatal(err)
 	}
 	spec, err = freezeMySQLJournal(context.Background(), db, spec)
@@ -97,11 +104,11 @@ func TestMySQLJournalExactImagesAndTransactions(t *testing.T) {
 	if err := readMySQLJournal(context.Background(), db, spec, func(event JournalEvent) error { events = append(events, event); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 {
-		t.Fatalf("got %d events, want insert/update/delete with rollback excluded", len(events))
+	if len(events) != 2 || events[0].After != nil || events[1].Before != nil {
+		t.Fatalf("got %#v, want a deletion and insertion with rollback and transient row excluded", events)
 	}
 	var first encodedRow
-	if err := json.Unmarshal(events[0].After, &first); err != nil {
+	if err := json.Unmarshal(events[0].Before, &first); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"id": "18446744073709551615", "amount": "123456789012345678.123456789012", "payload": base64.StdEncoding.EncodeToString(blob), "note": note, "happened": "2024-01-02T03:04:05.123456Z", "ratio": "0.12345678901234566", "nothing": ""}
@@ -116,8 +123,21 @@ func TestMySQLJournalExactImagesAndTransactions(t *testing.T) {
 			t.Errorf("BLOB cell kind = %q", cell.Kind)
 		}
 	}
-	if string(events[0].After) != string(events[1].Before) || string(events[1].After) != string(events[2].Before) {
-		t.Fatal("before and after images do not form an exact change chain")
+	var last encodedRow
+	if err := json.Unmarshal(events[1].After, &last); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []encodedCell{
+		{Name: "id", Kind: "text", Data: "1"},
+		{Name: "amount", Kind: "text", Data: "-0.000000000001"},
+		{Name: "happened", Kind: "text", Data: "2024-01-02T03:04:05.123456Z"},
+		{Name: "payload", Kind: "bytes"},
+		{Name: "note", Kind: "text"},
+	} {
+		got := sqliteJournalTestCell(last, want.Name)
+		if got.Data != want.Data || got.Kind != want.Kind {
+			t.Errorf("final %s = %q (%s), want %q (%s)", want.Name, got.Data, got.Kind, want.Data, want.Kind)
+		}
 	}
 	// A locally unacknowledged Stop can recover the durable source boundary.
 	spec.Frozen = false
@@ -253,7 +273,6 @@ func TestMySQLJournalMillionRowStartRecordsOnlyChanges(t *testing.T) {
 
 func TestMySQLJournalUnusualTypesAndReplace(t *testing.T) {
 	db, plan := mysqlJournalFixture(t, "id INT PRIMARY KEY, fixed BINARY(4), flags BIT(9), choice ENUM('α','β'), tags SET('red','blue'), document JSON, place POINT, plain_date DATE, duration TIME(6), exact_time DATETIME(6), small FLOAT")
-	spec := installMySQLFixture(t, db, plan)
 	writer, err := db.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -267,6 +286,7 @@ func TestMySQLJournalUnusualTypesAndReplace(t *testing.T) {
 	if _, err := writer.ExecContext(context.Background(), "INSERT INTO `"+plan.Name+"` VALUES(1, X'00FF', b'111111111', 'α', 'blue,red', JSON_OBJECT('big',18446744073709551615,'nothing',NULL,'str','🙂'), ST_GeomFromText('POINT(12.25 -3.5)',4326), '0000-00-00', '-237:45:12.123456', '2024-01-02 03:04:05.654321', 1.2345678)"); err != nil {
 		t.Fatal(err)
 	}
+	spec := installMySQLFixture(t, db, plan)
 	if _, err := db.Exec("REPLACE INTO `" + plan.Name + "` (id, document) VALUES(1, JSON_OBJECT('replacement',true))"); err != nil {
 		t.Fatal(err)
 	}
@@ -278,15 +298,19 @@ func TestMySQLJournalUnusualTypesAndReplace(t *testing.T) {
 	if err := readMySQLJournal(context.Background(), db, spec, func(event JournalEvent) error { events = append(events, event); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 || len(events[1].After) != 0 || len(events[2].Before) != 0 {
-		t.Fatalf("REPLACE must expose committed delete and insert images: %#v", events)
-	}
-	if string(events[0].After) != string(events[1].Before) {
-		t.Fatal("unusual type images changed during REPLACE deletion")
+	if len(events) != 1 || events[0].Before == nil || events[0].After == nil {
+		t.Fatalf("REPLACE of an existing key must yield one boundary pair, got %d entries", len(events))
 	}
 	var original encodedRow
-	if err := json.Unmarshal(events[0].After, &original); err != nil {
+	if err := json.Unmarshal(events[0].Before, &original); err != nil {
 		t.Fatal(err)
+	}
+	var replacement encodedRow
+	if err := json.Unmarshal(events[0].After, &replacement); err != nil {
+		t.Fatal(err)
+	}
+	if got := sqliteJournalTestCell(replacement, "document").Data; got != `{"replacement": true}` {
+		t.Errorf("replacement document = %q", got)
 	}
 	for _, cell := range original.Cells {
 		switch cell.Name {

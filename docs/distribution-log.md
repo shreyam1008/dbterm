@@ -13,7 +13,17 @@ stale submission. AUR RPC returned no published `dbterm-bin` package.
 Google Search Console's October 404 notice identified only the Cloudflare
 email-obfuscation path `/cdn-cgi/l/email-protection`. The other crawled but
 unindexed URLs were machine-readable documents or APT metadata, outside the
-HTML sitemap. The crawler policy excludes `/cdn-cgi/`.
+HTML sitemap. The crawler policy excludes `/cdn-cgi/`. Search Console reported
+the sitemap successful with eight discovered pages. The homepage and `/guide/`
+were indexed, and Google accepted recrawl requests for both.
+
+The [WinGet v0.12.0 submission](https://github.com/microsoft/winget-pkgs/pull/498284)
+uses schema 1.28.0 and verified Windows asset hashes. The
+[v0.12.0.0 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/47611756111)
+is a validated x64 build candidate; installed-package acceptance and an account
+with access to the product in Partner Center are required to submit. The public
+US Store remains at v0.11.1.0. Signed APT and GitHub cover Linux distribution;
+Snap Store publication is deferred, and the classic build remains a GitHub release artifact.
 
 ## Personal Ubuntu publication checkpoint — 12 September 2026
 

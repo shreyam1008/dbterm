@@ -1,7 +1,6 @@
 package changeprofiler
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -116,14 +115,14 @@ func TestPostgresJournalCommittedWritesAndTypes(t *testing.T) {
 	if err := readPostgresJournal(ctx, db, spec, func(event JournalEvent) error { events = append(events, event); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 {
-		t.Fatalf("got %d committed events, want 3", len(events))
+	if len(events) != 2 || events[0].After != nil || events[1].Before != nil {
+		t.Fatalf("got %#v, want only the deletion and insertion for the moved key", events)
 	}
 	before, err := decodeRow(events[0].Before)
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := decodeRow(events[0].After)
+	after, err := decodeRow(events[1].After)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +152,29 @@ func TestPostgresJournalCommittedWritesAndTypes(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT count(*) FROM " + quoteIdentifier(config.PostgreSQL, plan.Name)).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("cleanup changed application rows: count=%d err=%v", count, err)
+	}
+}
+
+func TestPostgresJournalRejectsADeferredIdentity(t *testing.T) {
+	db, id, fixture := postgresJournalFixture(t)
+	schema, _ := splitQualified(fixture.Name, "public")
+	name := schema + ".deferred_key"
+	if _, err := db.Exec("CREATE TABLE " + quoteIdentifier(config.PostgreSQL, name) + " (id INT PRIMARY KEY DEFERRABLE INITIALLY DEFERRED)"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	plan, err := inspectPostgresTable(ctx, db, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Included = true
+	spec, err := installPostgresJournal(ctx, db, id, []TablePlan{plan})
+	if err == nil {
+		defer cleanupPostgresJournal(ctx, db, spec)
+		t.Fatal("a deferred key allowed overlapping journal identities")
+	}
+	if !strings.Contains(err.Error(), "immediately enforced unique identity") {
+		t.Fatal(err)
 	}
 }
 
@@ -722,6 +744,11 @@ func TestPostgresJournalMoneyAndByteaOutputIgnoreWriterFormatting(t *testing.T) 
 	if err := db.QueryRow(`SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='capture_0' AND 'lc_monetary=C'=ANY(p.proconfig) AND 'bytea_output=hex'=ANY(p.proconfig)`, postgresJournalSchema(id)).Scan(&fixed); err != nil || fixed != 1 {
 		t.Fatalf("capture function does not fix formatting GUCs: count=%d err=%v", fixed, err)
 	}
+	var beforeImage []byte
+	var equal bool
+	if err := db.QueryRow("SELECT before_row,before_row=after_row AND NOT inconsistent FROM "+postgresJournalObject(id, "events")).Scan(&beforeImage, &equal); err != nil || !equal {
+		t.Fatalf("writer formatting changed stored row images: equal=%v err=%v", equal, err)
+	}
 	spec, err = freezePostgresJournal(ctx, db, spec)
 	if err != nil {
 		t.Fatal(err)
@@ -730,15 +757,14 @@ func TestPostgresJournalMoneyAndByteaOutputIgnoreWriterFormatting(t *testing.T) 
 	if err := readPostgresJournal(ctx, db, spec, func(event JournalEvent) error { events = append(events, event); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 {
-		t.Fatalf("expected two no-op writes, got %d", len(events))
+	if len(events) != 0 {
+		t.Fatalf("expected no net change from two no-op writes, got %d entries", len(events))
 	}
-	for _, event := range events {
-		if !bytes.Equal(events[0].Before, event.Before) || !bytes.Equal(events[0].Before, event.After) {
-			t.Fatal("writer formatting changed unchanged row images; journal continuity would fail")
-		}
+	event := JournalEvent{Table: plan.Name, Before: beforeImage}
+	if err := event.expandJSONImages(map[string]TablePlan{plan.Name: plan}, func(columnType string) bool { return columnType == "bytea" }); err != nil {
+		t.Fatal(err)
 	}
-	before, err := decodeRow(events[0].Before)
+	before, err := decodeRow(event.Before)
 	if err != nil {
 		t.Fatal(err)
 	}
