@@ -1,7 +1,1 @@
-{
-  "service": "dbterm public documentation",
-  "status": "operational",
-  "version": "0.11.1",
-  "updated": "2026-09-12",
-  "scope": "static discovery resources; database access remains local to the user's dbterm process"
-}
+{"service":"dbterm public documentation","status":"operational","updated":"2026-12-06","scope":"static discovery resources; database access remains local to the user's dbterm process","version":"0.12.0"}

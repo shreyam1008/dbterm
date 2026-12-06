@@ -34,43 +34,45 @@
       "channel": "Product website",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/",
-      "version": "0.11.2",
-      "verifiedAt": "2026-09-14"
+      "version": "0.12.0"
     },
     {
       "channel": "GitHub Releases",
       "status": "live",
-      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.11.2",
-      "version": "0.11.2",
-      "verifiedAt": "2026-09-14"
+      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.12.0",
+      "version": "0.12.0"
     },
     {
       "channel": "APT repository",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/apt/dists/stable/Release",
-      "version": "0.11.2",
-      "verifiedAt": "2026-09-14"
+      "version": "0.12.0"
     },
     {
       "channel": "Homebrew tap",
       "status": "live",
       "url": "https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb",
-      "version": "0.8.0",
-      "verifiedAt": "2026-08-17"
+      "verifiedAt": "2026-12-06"
     },
     {
       "channel": "Scoop bucket",
       "status": "live",
       "url": "https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json",
-      "version": "0.8.0",
-      "verifiedAt": "2026-08-17"
+      "verifiedAt": "2026-12-06"
     },
     {
       "channel": "WinGet",
-      "status": "submitted",
-      "url": "https://github.com/microsoft/winget-pkgs/pull/418259",
-      "version": "0.6.4",
-      "verifiedAt": "2026-08-17"
+      "status": "live",
+      "url": "https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm",
+      "version": "0.11.2",
+      "verifiedAt": "2026-12-06"
+    },
+    {
+      "channel": "Microsoft Store listing",
+      "status": "live",
+      "url": "https://apps.microsoft.com/detail/9P0RG2ZJ47M8",
+      "version": "0.11.1.0",
+      "verifiedAt": "2026-12-06"
     }
   ]
 }
