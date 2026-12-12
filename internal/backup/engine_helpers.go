@@ -39,7 +39,7 @@ func verifyNativeBackup(ctx context.Context, cfg *config.ConnectionConfig, path 
 	case config.DuckDB:
 		db, err := database.ConnectContext(ctx, &config.ConnectionConfig{Type: config.DuckDB, FilePath: path, ReadOnly: true})
 		if err != nil {
-			return fmt.Errorf("DuckDB backup validation failed: %w", err)
+			return fmt.Errorf("DuckDB backup validation failed opening the staged file in the output directory: %w", err)
 		}
 		return db.Close()
 	case config.PostgreSQL:

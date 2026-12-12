@@ -7,6 +7,39 @@ import (
 	"strings"
 )
 
+// DuckDBNestedSQL returns a text expression for nested values, or "" for
+// scalars. Filters must use the same representation as the copied value:
+// implicit casts from VARCHAR to MAP, JSON[] and UNION cannot round-trip it.
+func DuckDBNestedSQL(column, typ string) string {
+	if strings.HasPrefix(typ, "STRUCT(") || strings.HasPrefix(typ, "MAP(") ||
+		strings.HasPrefix(typ, "UNION(") || strings.HasSuffix(typ, "]") {
+		// Nested JSON must stay raw text: to_json alone reparses numbers as
+		// doubles and conflates JSON null with a missing SQL value. Keep
+		// collection boundaries and UNION tags in the outer serialization.
+		name := `"` + strings.ReplaceAll(column, `"`, `""`) + `"`
+		return "CAST(to_json(replace_type(" + name + ", NULL::JSON, NULL::VARCHAR)) AS VARCHAR)"
+	}
+	return ""
+}
+
+// DuckDBColumnSQL projects one catalog column for browsing, export and
+// checkpoint capture. Only the quoted identifier enters SQL; a type label
+// from the database selects a fixed expression, never a fragment of SQL.
+func DuckDBColumnSQL(column, typ string) string {
+	name := `"` + strings.ReplaceAll(column, `"`, `""`) + `"`
+	if expr := DuckDBNestedSQL(column, typ); expr != "" {
+		return expr + " AS " + name
+	}
+	switch typ {
+	case "BLOB", "DOUBLE", "FLOAT", "VARCHAR", "BOOLEAN":
+		return name
+	default:
+		// This also preserves UUIDs, nanoseconds and high-precision DECIMALs
+		// before the driver materializes them into Go-specific values.
+		return "CAST(" + name + " AS VARCHAR) AS " + name
+	}
+}
+
 // LockDuckDBFile returns the exact descriptor protected by the reader lock.
 // Backups must copy from this descriptor, never reopen a replaceable path.
 func LockDuckDBFile(path string) (*os.File, os.FileInfo, error) {

@@ -84,9 +84,15 @@ func (d rowCopyData) format(name string) (string, error) {
 		}
 		b.WriteByte('\n')
 	}
-	var keys []string
+	var keys [][]byte
 	if name == "JSON" {
-		keys = database.UniqueColumnNames(d.headers)
+		for _, key := range database.UniqueColumnNames(d.headers) {
+			encoded, err := json.Marshal(key)
+			if err != nil {
+				return "", err
+			}
+			keys = append(keys, encoded)
+		}
 		b.WriteString("[\n")
 	} else {
 		write(d.headers)
@@ -99,16 +105,25 @@ func (d rowCopyData) format(name string) (string, error) {
 			if i != 0 {
 				b.WriteString(",\n")
 			}
-			record := make(map[string]*string, len(row))
+			// Emit fields in grid order, including disambiguated aliases.
+			b.WriteString("  {\n")
 			for j, key := range keys {
-				record[key] = row[j]
+				if j > 0 {
+					b.WriteString(",\n")
+				}
+				b.WriteString("    ")
+				b.Write(key)
+				b.WriteString(": ")
+				encoded, err := json.Marshal(row[j])
+				if err != nil {
+					return "", err
+				}
+				b.Write(encoded)
+				if b.Len() > rowCopyMax {
+					return "", errRowCopySize
+				}
 			}
-			encoded, err := json.MarshalIndent(record, "  ", "  ")
-			if err != nil {
-				return "", err
-			}
-			b.WriteString("  ")
-			b.Write(encoded)
+			b.WriteString("\n  }")
 		} else {
 			values := make([]string, len(row))
 			for j, v := range row {

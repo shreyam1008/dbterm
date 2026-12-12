@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc) (Anchor, error) {
@@ -67,7 +69,7 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 	now := time.Now().UTC()
 	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ExactKey: request.ExactKey,
 		ConnectionLabel: request.ConnectionLabel, Engine: request.Engine, TargetLabel: request.TargetLabel,
-		Status: StatusCapturing, Consistency: consistency, StartedAt: now}
+		Status: StatusCapturing, Consistency: consistency, StartedAt: now, sqliteStorageClasses: request.Engine == config.SQLite}
 	queryer, closeSnapshot, err := beginSnapshot(ctx, source, request.Engine)
 	if err != nil {
 		return Anchor{}, err
@@ -160,6 +162,11 @@ func (s *Store) insertAnchor(ctx context.Context, anchor Anchor, plans []TablePl
 			return fmt.Errorf("bind checkpoint to login: %w", err)
 		}
 	}
+	if anchor.sqliteStorageClasses {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_sqlite_storage_snapshots(anchor_id) VALUES(?)`, anchor.ID); err != nil {
+			return fmt.Errorf("record SQLite snapshot encoding: %w", err)
+		}
+	}
 	for _, plan := range plans {
 		columns, _ := json.Marshal(plan.Columns)
 		keys, _ := json.Marshal(plan.KeyColumns)
@@ -200,7 +207,7 @@ func beginSnapshot(ctx context.Context, db *sql.DB, engine config.DBType) (Query
 }
 
 func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan, progress ProgressFunc) (int64, error) {
-	rows, names, types, err := queryTableRows(ctx, source, anchor.Engine, plan)
+	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
 		return 0, err
 	}
@@ -228,7 +235,7 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if err := rows.Scan(pointers...); err != nil {
+		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses); err != nil {
 			return 0, err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
@@ -258,7 +265,33 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 	return count, nil
 }
 
-func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, plan TablePlan) (*sql.Rows, []string, []string, error) {
+func scanSnapshotValues(rows *sql.Rows, pointers, values []any, sqliteStorageClasses bool) error {
+	if err := rows.Scan(pointers...); err != nil {
+		return err
+	}
+	if sqliteStorageClasses {
+		preserveSQLiteStorage(values)
+	}
+	return nil
+}
+
+func preserveSQLiteStorage(values []any) {
+	for i, value := range values {
+		switch v := value.(type) {
+		case []byte:
+			// A BLOB in a TEXT column must not share a key with a string.
+			// The codec encodes RawBytes as binary regardless of affinity.
+			values[i] = sql.RawBytes(v)
+		case string:
+			if !utf8.ValidString(v) {
+				values[i] = invalidSQLiteText(v)
+			}
+		}
+	}
+}
+
+func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan) (*sql.Rows, []string, []string, error) {
+	engine := anchor.Engine
 	selectColumns := make([]string, 0, len(plan.Columns)+1)
 	if plan.KeyKind == KeyRowID {
 		selectColumns = append(selectColumns, sqliteRowIDAlias(plan.Columns)+` AS "__dbterm_rowid"`)
@@ -266,16 +299,12 @@ func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, p
 	for _, column := range plan.Columns {
 		name := quoteName(engine, column.Name)
 		expr := name
-		if engine == config.DuckDB {
-			// Keep exact decimals, UUIDs and timestamp precision, and avoid
-			// lossy formatting of driver-specific nested values (e.g. [a b]).
-			switch {
-			case strings.HasPrefix(column.Type, "STRUCT("), strings.HasPrefix(column.Type, "MAP("),
-				strings.HasPrefix(column.Type, "UNION("), strings.HasSuffix(column.Type, "]"):
-				expr = "CAST(to_json(" + name + ") AS VARCHAR) AS " + name
-			case column.Type != "BLOB" && column.Type != "DOUBLE" && column.Type != "FLOAT":
-				expr = "CAST(" + name + " AS VARCHAR) AS " + name
-			}
+		if anchor.sqliteStorageClasses {
+			// SQLite unary + is a no-op on the stored value but removes the
+			// declared type that makes the driver parse DATE/TIMESTAMP text.
+			expr = "+" + name + " AS " + name
+		} else if engine == config.DuckDB {
+			expr = database.DuckDBColumnSQL(column.Name, column.Type)
 		}
 		selectColumns = append(selectColumns, expr)
 	}
@@ -300,8 +329,24 @@ func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, p
 		_ = rows.Close()
 		return nil, nil, nil, err
 	}
-	columnTypes, _ := rows.ColumnTypes()
 	types := make([]string, len(names))
+	if anchor.sqliteStorageClasses || engine == config.DuckDB {
+		if len(names) != len(selectColumns) {
+			_ = rows.Close()
+			return nil, nil, nil, fmt.Errorf("expected %d columns for %s, received %d", len(selectColumns), plan.Name, len(names))
+		}
+		// Projections can change driver metadata. Keep the source type in
+		// reports and key hashes, accounting for a synthetic rowid prefix.
+		offset := len(names) - len(plan.Columns)
+		if offset == 1 {
+			types[0] = "INTEGER"
+		}
+		for i, column := range plan.Columns {
+			types[offset+i] = column.Type
+		}
+		return rows, names, types, nil
+	}
+	columnTypes, _ := rows.ColumnTypes()
 	for index := range columnTypes {
 		if index < len(types) && columnTypes[index] != nil {
 			types[index] = columnTypes[index].DatabaseTypeName()

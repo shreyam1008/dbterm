@@ -8,10 +8,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 	"github.com/shreyam1008/dbterm/internal/history"
 )
 
@@ -33,6 +36,9 @@ func TestCopyRowsPreservesDuplicateAliasesNullAndUnclippedData(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(encoded), &rows) != nil || len(rows) != 1 || len(rows[0]) != len(headers) ||
 		rows[0]["id"] != "9007199254740993" || rows[0]["id_2"] != "" || rows[0]["id_3"] != nil || rows[0]["data"] != "0xff00" || rows[0]["note"] != note {
 		t.Fatalf("bad JSON: %s, %v", encoded, err)
+	}
+	if strings.Index(encoded, `"id_3"`) > strings.Index(encoded, `"id_2"`) || strings.Index(encoded, `"id"`) > strings.Index(encoded, `"data"`) {
+		t.Fatalf("lost column order: %s", encoded)
 	}
 	tabular, err := data.format("CSV")
 	parsed, parseErr := csv.NewReader(strings.NewReader(tabular)).ReadAll()
@@ -217,6 +223,168 @@ func TestLoadedCellSearchAndRowComparisonUseOriginalValues(t *testing.T) {
 	backupRoundKey(a, tcell.KeyEscape, 0)
 	if a.app.GetFocus() != grid || a.selectedResultRowCount() != 1 {
 		t.Fatal("closing comparison lost grid state")
+	}
+}
+
+func TestLoadedSearchCancellationAndGenerationOwnership(t *testing.T) {
+	a, _ := simulatedWorkspace(t)
+	a.statusBar = nil
+	g := a.results
+	g.SetCell(0, 0, tview.NewTableCell("note").SetReference("note"))
+	for i, s := range []string{"start", strings.Repeat("a", 1<<20) + "stale", "current"} {
+		g.SetCell(i+1, 0, tview.NewTableCell("…").SetReference(newResultCellReference(s, "TEXT")))
+	}
+	a.setFocusWithColor(g)
+	g.Select(1, 0)
+	a.resultFind = "stale"
+	a.findLoadedCell(false)
+	if !a.pages.HasPage("loading") {
+		t.Fatal("large search ran on the event loop")
+	}
+	// Invalidate after dispatch, before the event loop can publish a match.
+	a.advanceResultGeneration()
+	stage := 0
+	var staleRow, canceledRow, finalRow int
+	a.app.SetAfterDrawFunc(func(tcell.Screen) {
+		if page, _ := a.pages.GetFrontPage(); page != "main" {
+			return
+		}
+		switch stage {
+		case 0:
+			staleRow, _ = g.GetSelection()
+			stage++
+			a.queueUpdateDraw(func() {
+				a.findLoadedCell(false)
+				backupRoundKey(a, tcell.KeyEscape, 0)
+				canceledRow, _ = g.GetSelection()
+				a.resultFind = "current"
+				a.findLoadedCell(false)
+				stage++
+			})
+		case 2:
+			finalRow, _ = g.GetSelection()
+			stage++
+			go a.app.Stop()
+		}
+	})
+	timer := time.AfterFunc(5*time.Second, a.app.Stop)
+	defer timer.Stop()
+	if err := a.app.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if stage != 3 || staleRow != 1 || canceledRow != 1 || finalRow != 3 || a.app.GetFocus() != g {
+		t.Fatalf("stage=%d stale=%d canceled=%d final=%d focus=%T", stage, staleRow, canceledRow, finalRow, a.app.GetFocus())
+	}
+}
+
+func TestSQLiteTimestampKeySpellingSurvivesGridAndExport(t *testing.T) {
+	db := openRelationshipSQLite(t, `CREATE TABLE events("when" TIMESTAMP PRIMARY KEY NOT NULL, amount REAL);
+		INSERT INTO events VALUES('2026-12-13T12:34:56.000Z',1),('2026-12-13 12:34:56',2);`)
+	const key = "2026-12-13T12:34:56.000Z"
+	a := &App{db: db, dbType: config.SQLite, selectedTable: "events", results: newResultTable(), sortColumn: -1,
+		resultFilter: newResultValueFilter("events", []resultFilterPredicate{{column: "when", operator: resultFilterEqual, value: key}})}
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	ref := a.results.GetCell(1, 0).GetReference().(resultCellReference)
+	if a.currentResultRowCount() != 1 || ref.rawValue != key || ref.databaseType != "TIMESTAMP" {
+		t.Fatalf("timestamp was parsed or normalized: %+v", ref)
+	}
+	for _, scope := range []resultExportScope{resultExportCurrentPage, resultExportAllMatching} {
+		plan, err := a.prepareResultExportPlan(resultExportScopeOption{scope: scope}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf strings.Builder
+		writer := csv.NewWriter(&buf)
+		n, err := plan.csvProducer()(t.Context(), writer, nil)
+		writer.Flush()
+		if err != nil || n != 1 || !strings.Contains(buf.String(), "\n"+key+",1\n") {
+			t.Fatalf("scope %d: %q %v", scope, buf.String(), err)
+		}
+	}
+}
+
+func TestSQLiteMixedKeysAndBinaryRowComparison(t *testing.T) {
+	a, _ := simulatedWorkspace(t)
+	path := t.TempDir() + "/source.db"
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec(`CREATE TABLE cells(key PRIMARY KEY NOT NULL, value TEXT);
+		INSERT INTO cells VALUES (1,'one'), ('1','another'), (x'61','a'), ('0x61','b')`); err != nil {
+		t.Fatal(err)
+	}
+	a.db, err = database.Connect(&config.ConnectionConfig{Type: config.SQLite, FilePath: path, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.db.Close()
+	a.dbType, a.selectedTable = config.SQLite, "cells"
+	ctx := t.Context()
+	store, err := profiler.OpenStore(t.TempDir() + "/report.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	plans, err := profiler.Preflight(ctx, a.db, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := store.Start(ctx, a.db, profiler.StartRequest{Engine: config.SQLite, Name: "types", ConnectionKey: "types", Tables: plans}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(`UPDATE cells SET value=zeroblob(129) WHERE key=1 OR key=x'61'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Scan(ctx, a.db, anchor.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := store.TableSummaries(ctx, anchor.ID)
+	if err != nil || len(summaries) != 1 || summaries[0].Updated != 2 {
+		t.Fatalf("wrong changes: %+v %v", summaries, err)
+	}
+	a.profilerStore, a.profilerAnchorID = store, anchor.ID
+	a.profilerTableChanges = map[string]profiler.TableSummary{"cells": summaries[0]}
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	var number, literal int
+	for r := 1; r <= 4; r++ {
+		key := a.results.GetCell(r, 0).GetReference().(resultCellReference)
+		value := a.results.GetCell(r, 1).GetReference().(resultCellReference)
+		_, isText := key.rawValue.(string)
+		if value.profilerCell == isText {
+			t.Fatalf("shared highlight between typed lookalikes: key=%+v value=%+v", key, value)
+		}
+		if key.value == "1" {
+			if isText {
+				literal = r
+			} else {
+				number = r
+			}
+		}
+	}
+	a.setFocusWithColor(a.results)
+	a.setResultRowSelected(number, true)
+	a.results.Select(literal, 0)
+	a.compareLoadedRows()
+	table := a.app.GetFocus().(*tview.Table)
+	if !strings.Contains(table.GetTitle(), "2/2 different") || table.GetCell(1, 1).Text == table.GetCell(1, 2).Text || !strings.HasPrefix(table.GetCell(2, 1).Text, "0x0000") {
+		t.Fatalf("missing type or binary distinction: %s %s %s", table.GetTitle(), table.GetCell(1, 1).Text, table.GetCell(2, 1).Text)
+	}
+	table.Select(2, 1)
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	view := a.app.GetFocus().(*tview.TextView)
+	if view.GetText(false) != "0x"+strings.Repeat("00", 128) {
+		t.Fatal("binary page was not bounded or hex encoded")
+	}
+	backupRoundKey(a, tcell.KeyRune, ']')
+	if view.GetText(false) != "0x00" {
+		t.Fatal("last binary byte missing")
 	}
 }
 

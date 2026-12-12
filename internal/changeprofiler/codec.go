@@ -42,6 +42,9 @@ type encodedRow struct {
 	Cells []encodedCell `json:"c"`
 }
 
+// JSON would otherwise silently replace every malformed sequence with U+FFFD.
+type invalidSQLiteText string
+
 func encodeScannedRow(columnNames, databaseTypes []string, values []any) ([]byte, []byte, error) {
 	row := normalizedRow(columnNames, databaseTypes, values)
 	return encodeRow(row)
@@ -186,6 +189,8 @@ func normalizeCell(name, databaseType string, value any) encodedCell {
 		}
 	case string:
 		cell.Kind, cell.Data = "text", typed
+	case invalidSQLiteText:
+		cell.Kind, cell.Data = "text-bytes", base64.StdEncoding.EncodeToString([]byte(typed))
 	case bool:
 		cell.Kind, cell.Data = "bool", strconv.FormatBool(typed)
 	case int64:
@@ -229,7 +234,7 @@ func decodeRow(payload []byte) (map[string]Value, error) {
 	result := make(map[string]Value, len(row.Cells))
 	for _, cell := range row.Cells {
 		value := Value{Kind: cell.Kind, Type: cell.Type, Text: cell.Data, Null: cell.Kind == "null"}
-		if cell.Kind == "bytes" {
+		if cell.Kind == "bytes" || cell.Kind == "text-bytes" {
 			if raw, err := base64.StdEncoding.DecodeString(cell.Data); err == nil {
 				value.Text = fmt.Sprintf("0x%s", hex.EncodeToString(raw))
 			}

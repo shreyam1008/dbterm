@@ -11,6 +11,7 @@ import (
 
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 const (
@@ -50,15 +51,19 @@ type resultSelectionState struct {
 	selectedRowText []resultCellSignature
 }
 
-type tableResultRequest struct {
+// tableQuerySpec is captured on the UI thread. Browsing, End and full CSV
+// export resolve the same predicates and native sort on their worker.
+type tableQuerySpec struct {
 	db             *sql.DB
 	dbType         config.DBType
 	selectedTable  string
 	sortColumnName string
 	sortAsc        bool
-	baseQuery      string
-	countQuery     string
-	queryArgs      []any
+	filter         *resultValueFilter
+}
+
+type tableResultRequest struct {
+	tableQuerySpec
 	requestedLimit int
 	pageLimit      int
 	hasColumnHint  bool
@@ -124,8 +129,6 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 	}
 
 	selectedTable := a.selectedTable
-	dbType := a.dbType
-	quotedTable := quoteRelationIdentifier(dbType, selectedTable)
 	requestedLimit := a.effectiveResultLimit()
 	columnCount := 0
 	if selectedTable == a.activeTable && a.tableResultsActive {
@@ -135,29 +138,6 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 	}
 	pageLimit := resolvedResultLimit(requestedLimit, columnCount)
 
-	query := fmt.Sprintf("SELECT * FROM %s", quotedTable)
-	countExpression := "COUNT(*)"
-	if dbType == config.CloudflareD1 {
-		// The D1 client decodes JSON numbers as float64. Reading the count as
-		// text keeps it exact and avoids a scan failure on values like 1e+06.
-		countExpression = "CAST(COUNT(*) AS TEXT)"
-	}
-	countQuery := fmt.Sprintf("SELECT %s FROM %s", countExpression, quotedTable)
-	queryArgs := []any(nil)
-	if filter := a.activeResultFilter(selectedTable); filter != nil {
-		clause, filterArgs := resultFilterSQL(dbType, filter)
-		query += clause
-		countQuery += clause
-		queryArgs = append(queryArgs, filterArgs...)
-	}
-	sortColumn := a.serverSortColumnName()
-	if sortColumn != "" {
-		direction := "ASC"
-		if !a.sortAsc {
-			direction = "DESC"
-		}
-		query = fmt.Sprintf("%s ORDER BY %s %s", query, quoteIdentifier(dbType, sortColumn), direction)
-	}
 	selection := defaultResultSelectionState()
 	// The visible grid still belongs to activeTable while a different table is
 	// being fetched. Restore that destination table's own cursor/scroll state
@@ -169,14 +149,7 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 	}
 
 	return &tableResultRequest{
-		db:             a.db,
-		dbType:         dbType,
-		selectedTable:  selectedTable,
-		sortColumnName: sortColumn,
-		sortAsc:        a.sortAsc,
-		baseQuery:      query,
-		countQuery:     countQuery,
-		queryArgs:      queryArgs,
+		tableQuerySpec: a.currentTableQuery(),
 		requestedLimit: requestedLimit,
 		pageLimit:      pageLimit,
 		hasColumnHint:  columnCount > 0,
@@ -187,6 +160,34 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 		selection:  selection,
 		startedAt:  time.Now(),
 	}, nil
+}
+
+func (a *App) currentTableQuery() tableQuerySpec {
+	return tableQuerySpec{
+		db: a.db, dbType: a.dbType, selectedTable: a.selectedTable,
+		sortColumnName: a.serverSortColumnName(), sortAsc: a.sortAsc,
+		filter: a.activeResultFilter(a.selectedTable),
+	}
+}
+
+func (s tableQuerySpec) sql(columnTypes map[string]string) (query, countQuery string, args []any) {
+	clause, args := resultFilterSQL(s.dbType, s.filter, columnTypes)
+	from := " FROM " + quoteRelationIdentifier(s.dbType, s.selectedTable) + clause
+	countExpression := "COUNT(*)"
+	if s.dbType == config.CloudflareD1 {
+		// The D1 client decodes JSON numbers as float64. Reading the count as
+		// text keeps it exact and avoids a scan failure on values like 1e+06.
+		countExpression = "CAST(COUNT(*) AS TEXT)"
+	}
+	query = "SELECT *" + from
+	if s.sortColumnName != "" {
+		direction := " ASC"
+		if !s.sortAsc {
+			direction = " DESC"
+		}
+		query += " ORDER BY " + quoteIdentifier(s.dbType, s.sortColumnName) + direction
+	}
+	return query, "SELECT " + countExpression + from, args
 }
 
 func defaultResultSelectionState() resultSelectionState {
@@ -244,11 +245,19 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 	}
 	offset := request.pageOffset
 	limit := request.pageLimit
+	projection, err := request.projection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	query, countQuery, args := request.sql(projection.filterTypes)
+	if projection.types != nil {
+		limit = resolvedResultLimit(request.requestedLimit, len(projection.types))
+	}
 	// Before the catalog is ready, an expanded preview can otherwise send
 	// hundreds of rows of a wide table to a buffering driver. Read the shape
 	// without data first; the ordinary 100-row preview needs no extra trip.
-	if !request.hasColumnHint && limit > defaultTablePreviewLimit {
-		rows, columns, err := queryTableResultPage(ctx, request, 0, 0)
+	if !request.hasColumnHint && projection.types == nil && limit > defaultTablePreviewLimit {
+		rows, columns, err := projection.page(ctx, request.db, query, args, 0, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -259,14 +268,14 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 	}
 	total := -1
 	if request.lastPage {
-		if err := request.db.QueryRowContext(ctx, request.countQuery, request.queryArgs...).Scan(&total); err != nil {
+		if err := request.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 			return nil, fmt.Errorf("could not count matching rows: %w", err)
 		}
 		offset = lastResultPageOffset(total, limit)
 	}
 
 	// One extra row detects the end even when the final page is exactly full.
-	rows, columns, err := queryTableResultPage(ctx, request, limit+1, offset)
+	rows, columns, err := projection.page(ctx, request.db, query, args, limit+1, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +292,7 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 		if err := rows.Close(); err != nil {
 			return nil, err
 		}
-		rows, columns, err = queryTableResultPage(ctx, request, pageLimit+1, pageOffset)
+		rows, columns, err = projection.page(ctx, request.db, query, args, pageLimit+1, pageOffset)
 		if err != nil {
 			return nil, err
 		}
@@ -294,7 +303,7 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 	}
 
 	results := newResultTable()
-	rowCount, hasMore, err := populateTableWithLimit(results, rows, pageLimit)
+	rowCount, hasMore, err := populateTableWithLimit(results, rows, pageLimit, request.dbType, projection.types)
 	if err != nil {
 		return nil, err
 	}
@@ -310,9 +319,95 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 	}, nil
 }
 
-func queryTableResultPage(ctx context.Context, request *tableResultRequest, limit, offset int) (*sql.Rows, []string, error) {
-	query := fmt.Sprintf("%s LIMIT %d OFFSET %d", request.baseQuery, limit, offset)
-	rows, err := request.db.QueryContext(ctx, query, request.queryArgs...)
+// Project outside the generated page so native sorting, scalar filters and
+// limits precede conversion. Never describe or wrap arbitrary editor SQL.
+type tableProjection struct {
+	columns     string
+	types       []string
+	filterTypes map[string]string
+}
+
+func (s tableQuerySpec) projection(ctx context.Context) (tableProjection, error) {
+	switch s.dbType {
+	case config.SQLite:
+		return describeSQLiteTable(ctx, s.db, s.selectedTable)
+	case config.DuckDB:
+		return describeDuckTable(ctx, s.db, s.selectedTable)
+	default:
+		return tableProjection{}, nil
+	}
+}
+
+func describeSQLiteTable(ctx context.Context, db *sql.DB, table string) (tableProjection, error) {
+	// modernc parses DATE/TIMESTAMP text as time.Time even without _texttotime.
+	// Suppress that conversion only where needed, keeping original spelling
+	// for copying, foreign keys and lookup against storage-class snapshots.
+	rows, err := db.QueryContext(ctx, "SELECT * FROM "+quoteIdentifier(config.SQLite, table)+" LIMIT 0")
+	if err != nil {
+		return tableProjection{}, err
+	}
+	defer rows.Close()
+	fields, err := rows.ColumnTypes()
+	if err != nil {
+		return tableProjection{}, err
+	}
+	types := make([]string, len(fields))
+	var temporal bool
+	for i, field := range fields {
+		types[i] = field.DatabaseTypeName()
+		switch types[i] {
+		case "DATE", "DATETIME", "TIMESTAMP":
+			temporal = true
+		}
+	}
+	if !temporal {
+		return tableProjection{types: types}, nil
+	}
+	columns := make([]string, len(fields))
+	for i, field := range fields {
+		name := quoteIdentifier(config.SQLite, field.Name())
+		columns[i] = "+dbterm_page." + name + " AS " + name
+	}
+	return tableProjection{columns: strings.Join(columns, ", "), types: types}, nil
+}
+
+func describeDuckTable(ctx context.Context, db *sql.DB, table string) (tableProjection, error) {
+	rows, err := db.QueryContext(ctx, "DESCRIBE SELECT * FROM "+quoteRelationIdentifier(config.DuckDB, table))
+	if err != nil {
+		return tableProjection{}, err
+	}
+	defer rows.Close()
+	var columns, types []string
+	filterTypes := make(map[string]string)
+	for rows.Next() {
+		var name, typ string
+		var nullable, key, def, extra any
+		if err := rows.Scan(&name, &typ, &nullable, &key, &def, &extra); err != nil {
+			return tableProjection{}, err
+		}
+		columns = append(columns, database.DuckDBColumnSQL(name, typ))
+		filterTypes[name] = typ
+		types = append(types, typ)
+	}
+	if err := rows.Err(); err != nil {
+		return tableProjection{}, err
+	}
+	if len(columns) == 0 {
+		return tableProjection{}, fmt.Errorf("no visible DuckDB columns in %s", table)
+	}
+	return tableProjection{columns: strings.Join(columns, ", "), types: types, filterTypes: filterTypes}, nil
+}
+
+func (p tableProjection) apply(query string) string {
+	if p.columns == "" {
+		return query
+	}
+	return "SELECT " + p.columns + " FROM (" + query + ") AS dbterm_page"
+}
+
+func (p tableProjection) page(ctx context.Context, db *sql.DB, base string, args []any, limit, offset int) (*sql.Rows, []string, error) {
+	query := fmt.Sprintf("%s LIMIT %d OFFSET %d", base, limit, offset)
+	rows, err := db.QueryContext(ctx, p.apply(query), args...)
 	if err != nil {
 		return nil, nil, err
 	}

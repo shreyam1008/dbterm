@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -1004,7 +1005,7 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 			_, background, _ = profilerDiffStyle(row.Kind)
 		}
 		values := []string{name, profilerDetailValue(before, row.Before, name), profilerDetailValue(after, row.After, name)}
-		if !before.Null && !after.Null && before.Text == after.Text && before.Kind != after.Kind && before.Kind != "" && after.Kind != "" {
+		if !before.Null && !after.Null && values[1] == values[2] && before.Kind != after.Kind && before.Kind != "" && after.Kind != "" {
 			values[1] += " (" + before.Kind + ")"
 			values[2] += " (" + after.Kind + ")"
 		}
@@ -1021,6 +1022,9 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 				reference = nil
 				if exists && !original.Null {
 					reference = original.Text
+					if original.Kind == loadedBlobKind {
+						reference = loadedBlob(original.Text)
+					}
 				}
 			}
 			cell := tview.NewTableCell(tview.Escape(resultValuePreview(value, maxCellPreviewRunes))).
@@ -1049,8 +1053,11 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 		if event.Key() == tcell.KeyEnter {
 			selectedRow, selectedColumn := table.GetSelection()
 			if cell := table.GetCell(selectedRow, selectedColumn); selectedRow > 0 && cell != nil {
-				if value, ok := cell.GetReference().(string); ok {
-					a.showProfilerCellDetail(value, table)
+				switch value := cell.GetReference().(type) {
+				case string:
+					a.showProfilerCellDetail(value, false, table)
+				case loadedBlob:
+					a.showProfilerCellDetail(string(value), true, table)
 				}
 			}
 			return nil
@@ -1060,7 +1067,11 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 	a.app.SetFocus(table)
 }
 
-func (a *App) showProfilerCellDetail(value string, returnFocus tview.Primitive) {
+// A live comparison borrows the grid's immutable bytes. Format only the
+// visible window instead of expanding both entire BLOBs into hex strings.
+type loadedBlob string
+
+func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tview.Primitive) {
 	view := tview.NewTextView().SetDynamicColors(false).SetWrap(true).SetWordWrap(false)
 	view.SetBorder(true).
 		SetTitleColor(mauve).SetBorderColor(surface1).SetBackgroundColor(mantle)
@@ -1068,7 +1079,13 @@ func (a *App) showProfilerCellDetail(value string, returnFocus tview.Primitive) 
 	loadPage := func() {
 		start := starts[page]
 		var content string
-		content, end = valueTextPage(value, start)
+		if binary {
+			end = min(start+128, len(value))
+			content = "0x" + hex.EncodeToString([]byte(value[start:end]))
+		} else {
+			content, end = valueTextPage(value, start)
+			content = visibleResultText(content, true)
+		}
 		first := start + 1
 		if len(value) == 0 {
 			first = 0
@@ -1117,6 +1134,9 @@ func profilerDetailValue(value profiler.Value, values map[string]profiler.Value,
 	}
 	if value.Null {
 		return "NULL (SQL)"
+	}
+	if value.Kind == loadedBlobKind {
+		return fmt.Sprintf("0x%s · %d B", hex.EncodeToString([]byte(value.Text[:min(len(value.Text), maxBinaryPreviewLen)])), len(value.Text))
 	}
 	if value.Text == "" {
 		return "\"\" (empty)"

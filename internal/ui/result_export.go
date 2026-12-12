@@ -53,9 +53,7 @@ type resultExportPlan struct {
 	outputPath   string
 	expectedRows int
 	snapshot     resultExportSnapshot
-	db           *sql.DB
-	query        string
-	queryArgs    []any
+	source       tableQuerySpec
 }
 
 type resultExportCSVProducer func(context.Context, *csv.Writer, func(int)) (int, error)
@@ -250,13 +248,10 @@ func (a *App) prepareResultExportPlan(option resultExportScopeOption, outputPath
 		plan.snapshot = snapshot
 		plan.expectedRows = len(snapshot.rows)
 	case resultExportAllMatching:
-		query, args, err := a.allMatchingResultExportQuery()
-		if err != nil {
-			return resultExportPlan{}, err
+		if a == nil || a.db == nil || !a.isTableResultActive() || a.selectedTable == "" {
+			return resultExportPlan{}, fmt.Errorf("all-matching export requires an active table")
 		}
-		plan.db = a.db
-		plan.query = query
-		plan.queryArgs = args
+		plan.source = a.currentTableQuery()
 		plan.expectedRows = a.totalRowCount
 	default:
 		return resultExportPlan{}, fmt.Errorf("unknown export scope")
@@ -333,28 +328,6 @@ func resultExportReferenceText(reference resultCellReference) string {
 		return fullCellValueForDatabaseType(reference.rawValue, reference.databaseType)
 	}
 	return reference.value
-}
-
-func (a *App) allMatchingResultExportQuery() (string, []any, error) {
-	if a == nil || a.db == nil || !a.isTableResultActive() || a.selectedTable == "" {
-		return "", nil, fmt.Errorf("all-matching export requires an active table")
-	}
-
-	query := fmt.Sprintf("SELECT * FROM %s", quoteRelationIdentifier(a.dbType, a.selectedTable))
-	var args []any
-	if filter := a.activeResultFilter(a.selectedTable); filter != nil {
-		clause, filterArgs := resultFilterSQL(a.dbType, filter)
-		query += clause
-		args = append(args, filterArgs...)
-	}
-	if sortColumn := a.serverSortColumnName(); sortColumn != "" {
-		direction := "ASC"
-		if !a.sortAsc {
-			direction = "DESC"
-		}
-		query = fmt.Sprintf("%s ORDER BY %s %s", query, quoteIdentifier(a.dbType, sortColumn), direction)
-	}
-	return query, args, nil
 }
 
 func (a *App) runResultExport(plan resultExportPlan, returnFocus tview.Primitive) {
@@ -503,7 +476,12 @@ func (a *App) restoreResultExportFocus(target tview.Primitive) {
 func (plan resultExportPlan) csvProducer() resultExportCSVProducer {
 	if plan.scope == resultExportAllMatching {
 		return func(ctx context.Context, writer *csv.Writer, progress func(int)) (int, error) {
-			return streamAllMatchingResultCSV(ctx, writer, plan.db, plan.query, plan.queryArgs, progress)
+			projection, err := plan.source.projection(ctx)
+			if err != nil {
+				return 0, err
+			}
+			query, _, args := plan.source.sql(projection.filterTypes)
+			return streamAllMatchingResultCSV(ctx, writer, plan.source.db, projection.apply(query), args, progress)
 		}
 	}
 	return func(ctx context.Context, writer *csv.Writer, progress func(int)) (int, error) {

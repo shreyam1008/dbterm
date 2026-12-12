@@ -20,6 +20,7 @@ import (
 // another connection can replace the workspace.
 type queryTarget struct {
 	name, historyKey, profilerLabel string
+	engine                          config.DBType
 	tab                             int
 	checkpoint                      profiler.Target
 	readOnly                        bool
@@ -55,8 +56,9 @@ func (a *App) executeEditorQuery(query string, selection bool) {
 	startedAt := a.queryStartedAt
 	historyKey, _ := a.activeConnectionKey()
 	target := queryTarget{
-		tab:  a.notebook.activeID(),
-		name: a.dbName, historyKey: historyKey, profilerLabel: a.profilerConnectionLabel(),
+		engine: a.dbType,
+		tab:    a.notebook.activeID(),
+		name:   a.dbName, historyKey: historyKey, profilerLabel: a.profilerConnectionLabel(),
 		checkpoint: a.checkpointTarget(), readOnly: a.activeConn != nil && a.activeConn.ReadOnly,
 	}
 	if selection {
@@ -176,7 +178,7 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 
 		previewLimit := resolvedResultLimit(requestedLimit, len(columnNames))
 		newResults := newResultTable()
-		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit)
+		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit, target.engine, nil)
 		if err != nil {
 			failure(err, func() {
 				a.ShowAlert(fmt.Sprintf("%s Error reading results:\n\n%s", iconWarn, tview.Escape(err.Error())), "main")

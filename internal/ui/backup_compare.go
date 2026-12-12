@@ -41,6 +41,10 @@ func (a *App) showBackupComparison() {
 			a.ShowAlert("Enter both backup paths.", pageBackupComparison)
 			return
 		}
+		// Preserve literal filenames, including leading and trailing spaces.
+		if strings.TrimSpace(key) == "" {
+			key = ""
+		}
 		const title = "Comparing backups"
 		const hint = "Esc cancels comparison. Both backups stay unchanged."
 		ctx, cancel := context.WithCancel(context.Background())

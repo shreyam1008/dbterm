@@ -16,7 +16,7 @@ import (
 
 	"github.com/shreyam1008/dbterm/internal/appdirs"
 	"github.com/shreyam1008/dbterm/internal/config"
-	_ "modernc.org/sqlite"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 type Store struct {
@@ -49,7 +49,11 @@ func OpenStore(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create change profiler state directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	location, err := database.SQLiteFileURL(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", location.String())
 	if err != nil {
 		return nil, fmt.Errorf("open change profiler store: %w", err)
 	}
@@ -112,6 +116,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS profiler_targets (
 			anchor_id TEXT PRIMARY KEY REFERENCES profiler_anchors(id) ON DELETE CASCADE,
 			exact_key TEXT NOT NULL
+		) WITHOUT ROWID`,
+		// Older SQLite snapshots hashed the driver's converted values. Mixing
+		// formats at Stop would report unchanged dates and keys as changes.
+		`CREATE TABLE IF NOT EXISTS profiler_sqlite_storage_snapshots (
+			anchor_id TEXT PRIMARY KEY REFERENCES profiler_anchors(id) ON DELETE CASCADE
 		) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS profiler_tables (
 			anchor_id TEXT NOT NULL, table_name TEXT NOT NULL, columns_json BLOB NOT NULL,
@@ -220,7 +229,8 @@ const selectAnchor = `SELECT id, name, connection_key, connection_label, engine,
 		inserted_count, updated_count, deleted_count, schema_count, error,
 		CASE WHEN EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id) THEN 'journal' ELSE 'snapshot' END,
 		COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id),0),
-		COALESCE((SELECT exact_key FROM profiler_targets t WHERE t.anchor_id=profiler_anchors.id),'')
+		COALESCE((SELECT exact_key FROM profiler_targets t WHERE t.anchor_id=profiler_anchors.id),''),
+		EXISTS(SELECT 1 FROM profiler_sqlite_storage_snapshots s WHERE s.anchor_id=profiler_anchors.id)
 		FROM profiler_anchors`
 
 func (s *Store) ListAnchors(ctx context.Context) ([]Anchor, error) {
@@ -253,7 +263,7 @@ func scanAnchor(row rowScanner) (Anchor, error) {
 	if err := row.Scan(&anchor.ID, &anchor.Name, &anchor.ConnectionKey, &anchor.ConnectionLabel, &anchor.Engine,
 		&anchor.TargetLabel, &anchor.Status, &anchor.Consistency, &started, &scanned, &finished,
 		&anchor.Inserted, &anchor.Updated, &anchor.Deleted, &anchor.SchemaChanges, &anchor.Error,
-		&anchor.CaptureMode, &anchor.CleanupPending, &anchor.ExactKey); err != nil {
+		&anchor.CaptureMode, &anchor.CleanupPending, &anchor.ExactKey, &anchor.sqliteStorageClasses); err != nil {
 		return Anchor{}, err
 	}
 	anchor.StartedAt = parseTime(started)
@@ -470,11 +480,16 @@ func scanDiffRow(scanner rowScanner, table string) (DiffRow, error) {
 	return row, nil
 }
 
-// ListDiffRowsForValues finds saved changes for the currently displayed source
-// rows. It reads only their stable keys, so highlighting a late result page does
-// not load or truncate a potentially much larger report. Values and database
-// types must be the unformatted driver values, in columnNames order.
-func (s *Store) ListDiffRowsForValues(ctx context.Context, anchorID, table string, columnNames, databaseTypes []string, values [][]any) ([]DiffRow, error) {
+type RowHighlight struct {
+	Index          int // zero-based index in the supplied rows
+	Kind           DiffKind
+	ChangedColumns []string
+}
+
+// HighlightsForValues matches the typed keys of displayed rows directly.
+// Do not decode potentially large before/after images or try to identify a
+// row a second time by display text (e.g. SQLite 1 and '1' are distinct).
+func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string, columnNames, databaseTypes []string, values [][]any) ([]RowHighlight, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
@@ -484,10 +499,11 @@ func (s *Store) ListDiffRowsForValues(ctx context.Context, anchorID, table strin
 	var columnsJSON, keysJSON []byte
 	var kind KeyKind
 	var engine config.DBType
-	var journal bool
+	var journal, sqliteStorageClasses bool
 	if err := s.db.QueryRowContext(ctx, `SELECT t.columns_json,t.key_columns_json,t.key_kind,a.engine,
-		EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=a.id)
-		FROM profiler_tables t JOIN profiler_anchors a ON a.id=t.anchor_id WHERE t.anchor_id=? AND t.table_name=?`, anchorID, table).Scan(&columnsJSON, &keysJSON, &kind, &engine, &journal); err != nil {
+		EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=a.id),
+		EXISTS(SELECT 1 FROM profiler_sqlite_storage_snapshots s WHERE s.anchor_id=a.id)
+		FROM profiler_tables t JOIN profiler_anchors a ON a.id=t.anchor_id WHERE t.anchor_id=? AND t.table_name=?`, anchorID, table).Scan(&columnsJSON, &keysJSON, &kind, &engine, &journal, &sqliteStorageClasses); err != nil {
 		return nil, err
 	}
 	// Journal adapters preserve native scalar text and precision; driver-derived
@@ -533,7 +549,9 @@ func (s *Store) ListDiffRowsForValues(ctx context.Context, anchorID, table strin
 		if index < len(databaseTypes) {
 			databaseType = databaseTypes[index]
 		}
-		if databaseType == "" && engine == config.SQLite {
+		if sqliteStorageClasses || engine == config.DuckDB {
+			databaseType = column.Type
+		} else if databaseType == "" && engine == config.SQLite {
 			// Legacy result references did not retain driver type metadata.
 			// SQLite exposes declared names; other engines use driver-specific
 			// type names, so guessing for those would not pair keys safely.
@@ -541,35 +559,38 @@ func (s *Store) ListDiffRowsForValues(ctx context.Context, anchorID, table strin
 		}
 		keyTypes = append(keyTypes, databaseType)
 	}
-	lookup, err := s.db.PrepareContext(ctx, `SELECT kind,key_blob,before_blob,after_blob,changed_columns_json
+	lookup, err := s.db.PrepareContext(ctx, `SELECT kind,changed_columns_json
 		FROM profiler_diff_rows WHERE anchor_id=? AND table_name=? AND key_hash=? AND key_blob=? AND kind IN ('inserted','updated')`)
 	if err != nil {
 		return nil, err
 	}
 	defer lookup.Close()
 	keyValues := make([]any, len(keyIndexes))
-	seen := make(map[string]bool, len(values))
-	var result []DiffRow
-	for _, rowValues := range values {
+	var result []RowHighlight
+	for i, rowValues := range values {
 		if len(rowValues) != len(columnNames) {
 			return nil, fmt.Errorf("displayed row has %d values for %d columns", len(rowValues), len(columnNames))
 		}
 		for index, inputIndex := range keyIndexes {
 			keyValues[index] = rowValues[inputIndex]
 		}
+		if sqliteStorageClasses {
+			preserveSQLiteStorage(keyValues)
+		}
 		keyBlob, keyHash, err := encodeRowKey(normalizedRow(keyNames, keyTypes, keyValues), keys, kind, 0)
 		if err != nil {
 			return nil, err
 		}
-		if seen[string(keyBlob)] {
-			continue
-		}
-		seen[string(keyBlob)] = true
-		row, err := scanDiffRow(lookup.QueryRowContext(ctx, anchorID, table, keyHash, keyBlob), table)
+		row := RowHighlight{Index: i}
+		var changed []byte
+		err = lookup.QueryRowContext(ctx, anchorID, table, keyHash, keyBlob).Scan(&row.Kind, &changed)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(changed, &row.ChangedColumns); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

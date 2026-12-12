@@ -92,6 +92,7 @@ func stageComparisonImage(ctx context.Context, path string, opts InspectOptions)
 		if err == nil {
 			return db, inspection, cleanup, nil
 		}
+		err = fmt.Errorf("open staged DuckDB image in the temporary directory: %w", err)
 	}
 	if err == nil {
 		err = validateSQLiteDatabaseFile(ctx, payload.path)

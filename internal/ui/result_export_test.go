@@ -308,10 +308,11 @@ func TestAllMatchingResultExportQueryHasNoPageLimit(t *testing.T) {
 	}
 	app.results.SetCell(0, 0, tview.NewTableCell("ID ▼").SetReference("id"))
 
-	query, args, err := app.allMatchingResultExportQuery()
+	plan, err := app.prepareResultExportPlan(resultExportScopeOption{scope: resultExportAllMatching}, "")
 	if err != nil {
 		t.Fatalf("build all-matching query: %v", err)
 	}
+	query, _, args := plan.source.sql(nil)
 	if strings.Contains(strings.ToUpper(query), "LIMIT") || strings.Contains(strings.ToUpper(query), "OFFSET") {
 		t.Fatalf("all-matching query was paginated: %s", query)
 	}

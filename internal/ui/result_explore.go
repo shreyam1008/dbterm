@@ -11,7 +11,10 @@ import (
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 )
 
-const pageResultFind = "resultFind"
+const (
+	pageResultFind = "resultFind"
+	loadedBlobKind = "BLOB"
+)
 
 func (a *App) showResultFind() {
 	if !a.hasResultDataRows() {
@@ -101,6 +104,9 @@ func (a *App) findLoadedCell(reverse bool) {
 						match = (pos + step*j + total) % total
 						break
 					}
+				}
+				if ctx.Err() != nil {
+					return // Esc already closed the loader and restored focus.
 				}
 				a.queueUpdateDraw(func() {
 					if a.finishLoadingModal(token) && a.currentResultGeneration() == generation && a.resultFind == needle {
@@ -203,7 +209,11 @@ func (a *App) compareLoadedRows() {
 			cell := a.results.GetCell(rows[side], col)
 			value := resultCellIdentity(cell)
 			ref, _ := cell.GetReference().(resultCellReference)
-			values[label] = profiler.Value{Text: value.value, Null: value.kind == signatureNull, Kind: fmt.Sprintf("%T", ref.rawValue)}
+			kind := fmt.Sprintf("%T", ref.rawValue)
+			if _, bytes := ref.rawValue.([]byte); bytes && !databaseByteValueIsText(ref.databaseType) {
+				kind = loadedBlobKind
+			}
+			values[label] = profiler.Value{Text: value.value, Null: value.kind == signatureNull, Kind: kind}
 		}
 		if diff.Before[label] != diff.After[label] {
 			diff.ChangedColumns = append(diff.ChangedColumns, label)

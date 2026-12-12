@@ -137,12 +137,12 @@ func TestDiffPagesReachEverySavedChangeOnce(t *testing.T) {
 	if err := source.QueryRow(`SELECT id FROM items WHERE CAST(id AS TEXT)=?`, lastPage[0].After["id"].Text).Scan(&lastID); err != nil {
 		t.Fatal(err)
 	}
-	visible, err := store.ListDiffRowsForValues(ctx, anchor.ID, "items", []string{"id"}, []string{"INTEGER"}, [][]any{{lastID}})
-	if err != nil || len(visible) != 1 || visible[0].Key != lastPage[0].Key {
+	visible, err := store.HighlightsForValues(ctx, anchor.ID, "items", []string{"id"}, []string{"INTEGER"}, [][]any{{int64(-1)}, {lastID}})
+	if err != nil || len(visible) != 1 || visible[0].Index != 1 || visible[0].Kind != DiffInserted {
 		t.Fatalf("late visible change = %#v, err = %v", visible, err)
 	}
-	legacy, err := store.ListDiffRowsForValues(ctx, anchor.ID, "items", []string{"id"}, nil, [][]any{{lastID}})
-	if err != nil || len(legacy) != 1 || legacy[0].Key != lastPage[0].Key {
+	legacy, err := store.HighlightsForValues(ctx, anchor.ID, "items", []string{"id"}, nil, [][]any{{lastID}})
+	if err != nil || len(legacy) != 1 || legacy[0].Index != 0 || legacy[0].Kind != DiffInserted {
 		t.Fatalf("legacy result without driver types = %#v, err = %v", legacy, err)
 	}
 	// Ensure SQLite can serve a report page without sorting every saved diff.
@@ -184,11 +184,15 @@ func TestVisibleCompositeKeysUseBaselineOrderAndExactValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Display order, primary-key order, and physical column order all differ.
-	rows, err := store.ListDiffRowsForValues(ctx, anchor.ID, "items", []string{"value", "second", "first"}, []string{"TEXT", "TEXT", "BLOB"}, [][]any{{"after", "தமிழ்", []byte{0, 255}}})
-	if err != nil || len(rows) != 1 || rows[0].Kind != DiffUpdated || rows[0].Before["value"].Text != "before" {
+	rows, err := store.HighlightsForValues(ctx, anchor.ID, "items", []string{"value", "second", "first"}, []string{"TEXT", "TEXT", "BLOB"}, [][]any{{"after", "தமிழ்", []byte{0, 255}}})
+	if err != nil || len(rows) != 1 || rows[0].Kind != DiffUpdated || len(rows[0].ChangedColumns) != 1 || rows[0].ChangedColumns[0] != "value" {
 		t.Fatalf("composite visible change = %#v, err = %v", rows, err)
 	}
-	rows, err = store.ListDiffRowsForValues(ctx, anchor.ID, "items", []string{"value"}, []string{"TEXT"}, [][]any{{"after"}})
+	report, err := store.ListDiffRowsPage(ctx, anchor.ID, "items", 0, 1)
+	if err != nil || len(report) != 1 || report[0].Before["value"].Text != "before" {
+		t.Fatalf("composite before-image = %#v, err = %v", report, err)
+	}
+	rows, err = store.HighlightsForValues(ctx, anchor.ID, "items", []string{"value"}, []string{"TEXT"}, [][]any{{"after"}})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("projection without a stable key was paired: %#v, err = %v", rows, err)
 	}
@@ -306,6 +310,98 @@ func TestExistingProfilerStoreMigratesBaselineMetadata(t *testing.T) {
 	anchor, err = store.Scan(ctx, source, anchor.ID, false, nil)
 	if err != nil || anchor.SchemaChanges != 1 || anchor.Inserted != 1 {
 		t.Fatalf("migrated anchor lost its original baseline: %#v, err = %v", anchor, err)
+	}
+}
+
+func TestInterruptedBackupPairCannotBecomeLiveAfterReopen(t *testing.T) {
+	ctx := t.Context()
+	source := openTestDatabase(t)
+	execTestSQL(t, source, `CREATE TABLE t(id INTEGER PRIMARY KEY)`, `INSERT INTO t VALUES(1)`)
+	plans, err := Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "report.db")
+	store, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate exit after the baseline commit and before scanning the second
+	// image. A resumable live snapshot in the same store must stay active.
+	var ids []string
+	for _, key := range []string{backupPairPrefix + "interrupted", "live"} {
+		a, err := store.Start(ctx, source, StartRequest{Engine: config.SQLite, Name: key, ConnectionKey: key, Tables: plans}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, a.ID)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	failed, err := reopened.GetAnchor(ctx, ids[0])
+	if err != nil || failed.Status != StatusFailed || failed.Error == "" {
+		t.Fatalf("interrupted pair: %+v %v", failed, err)
+	}
+	if _, err := reopened.Scan(ctx, source, failed.ID, true, nil); err == nil || !strings.Contains(err.Error(), "live connection") {
+		t.Fatalf("pair was eligible for live scan: %v", err)
+	}
+	if err := reopened.DeleteAnchor(ctx, failed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := reopened.Scan(ctx, source, ids[1], true, nil); err != nil || live.Status != StatusComplete {
+		t.Fatalf("unrelated resumable snapshot was lost: %+v %v", live, err)
+	}
+}
+
+func TestSQLiteSnapshotReadsItsOriginalEncodingAfterReopen(t *testing.T) {
+	ctx := context.Background()
+	source := openTestDatabase(t)
+	execTestSQL(t, source, `CREATE TABLE events(id INTEGER PRIMARY KEY, stamp TIMESTAMP, payload TEXT)`,
+		`INSERT INTO events VALUES(1,'2026-12-13 01:02:03', x'61')`)
+	plans, err := Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	store, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := Anchor{ID: "legacy", Name: "legacy", ConnectionKey: "legacy", Engine: config.SQLite, Status: StatusActive, Consistency: ConsistencySnapshot, StartedAt: time.Now()}
+	if err := store.insertAnchor(ctx, legacy, plans); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.captureBaselineTable(ctx, source, legacy, plans[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := store.Start(ctx, source, StartRequest{Engine: config.SQLite, Name: "fresh", ConnectionKey: "fresh", Tables: plans}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for _, id := range []string{legacy.ID, fresh.ID} {
+		a, err := reopened.Scan(ctx, source, id, false, nil)
+		if err != nil || a.Inserted+a.Updated+a.Deleted+a.SchemaChanges != 0 {
+			t.Fatalf("%s: unchanged snapshot reported changes: %+v %v", id, a, err)
+		}
+	}
+	execTestSQL(t, source, `UPDATE events SET stamp='2026-12-13T01:02:03', payload='a'`)
+	a, err := reopened.Scan(ctx, source, fresh.ID, true, nil)
+	if err != nil || a.Updated != 1 {
+		t.Fatalf("storage changes lost after reopen: %+v %v", a, err)
 	}
 }
 

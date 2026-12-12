@@ -285,7 +285,7 @@ func (s *Store) excludedTables(ctx context.Context, anchorID string) ([]string, 
 }
 
 func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, pairBaseline bool, progress ProgressFunc) error {
-	rows, names, types, err := queryTableRows(ctx, source, anchor.Engine, plan)
+	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := rows.Scan(pointers...); err != nil {
+		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses); err != nil {
 			return err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)

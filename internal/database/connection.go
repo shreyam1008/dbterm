@@ -100,6 +100,20 @@ func ConnectExisting(cfg *config.ConnectionConfig) (*sql.DB, error) {
 	return Connect(&copy)
 }
 
+// SQLiteFileURL treats the complete filesystem path literally. In particular,
+// a '?' in a temporary directory must never turn the suffix into DSN options.
+func SQLiteFileURL(path string) (*url.URL, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve SQLite file path: %w", err)
+	}
+	slashed := filepath.ToSlash(absolute)
+	if filepath.VolumeName(absolute) != "" && !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return &url.URL{Scheme: "file", Path: slashed}, nil
+}
+
 func sqliteExistingDSN(path, mode string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("SQLite file path is required")
@@ -121,16 +135,11 @@ func sqliteExistingDSN(path, mode string) (string, error) {
 			mode = "ro"
 		}
 	} else {
-		absolute, err := filepath.Abs(path)
+		var err error
+		uri, err = SQLiteFileURL(path)
 		if err != nil {
-			return "", fmt.Errorf("resolve SQLite file path: %w", err)
+			return "", err
 		}
-		// A Windows drive letter needs a leading slash in a file URL.
-		slashed := filepath.ToSlash(absolute)
-		if filepath.VolumeName(absolute) != "" && !strings.HasPrefix(slashed, "/") {
-			slashed = "/" + slashed
-		}
-		uri = &url.URL{Scheme: "file", Path: slashed}
 	}
 	query := uri.Query()
 	query.Set("mode", mode)

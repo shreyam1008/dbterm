@@ -461,7 +461,9 @@ func backupCompareCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// A consumer such as `head` can close stdout while we still own a
+	// private report. Receive SIGPIPE so writes return EPIPE and defers run.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "dbterm-compare-*")
 	if err != nil {
@@ -483,6 +485,9 @@ func backupCompareCommand(args []string) error {
 		return err
 	}
 	if *jsonOutput || *rows {
+		if tables == nil {
+			tables = []profiler.TableSummary{}
+		}
 		enc := json.NewEncoder(os.Stdout)
 		if err := enc.Encode(map[string]any{"engine": report.Engine, "before_after": report.Name, "evidence": report.ConnectionLabel,
 			"inserted": report.Inserted, "updated": report.Updated, "deleted": report.Deleted,
@@ -500,10 +505,14 @@ func backupCompareCommand(args []string) error {
 		}
 		return nil
 	}
-	fmt.Printf("%s\n%s\n%d inserted · %d updated · %d deleted · %d schema changes\n",
-		report.Name, report.ConnectionLabel, report.Inserted, report.Updated, report.Deleted, report.SchemaChanges)
+	if _, err := fmt.Printf("%s\n%s\n%d inserted · %d updated · %d deleted · %d schema changes\n",
+		report.Name, report.ConnectionLabel, report.Inserted, report.Updated, report.Deleted, report.SchemaChanges); err != nil {
+		return err
+	}
 	for _, table := range tables {
-		fmt.Printf("  %q  +%d  ~%d  -%d  schema=%t  key=%s\n", table.Name, table.Inserted, table.Updated, table.Deleted, table.SchemaChanged, table.KeyKind)
+		if _, err := fmt.Printf("  %q  +%d  ~%d  -%d  schema=%t  key=%s\n", table.Name, table.Inserted, table.Updated, table.Deleted, table.SchemaChanged, table.KeyKind); err != nil {
+			return err
+		}
 	}
 	return nil
 }

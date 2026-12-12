@@ -39,7 +39,7 @@ func TestResultFilterSQLComposesOrderedParameterizedPredicates(t *testing.T) {
 		{column: "region", operator: resultFilterNotEqual, value: "test"},
 	})
 
-	clause, args := resultFilterSQL(config.PostgreSQL, filter)
+	clause, args := resultFilterSQL(config.PostgreSQL, filter, nil)
 	wantClause := ` WHERE "status" = $1 AND "total" >= $2 AND "deleted_at" IS NULL AND "region" <> $3`
 	if clause != wantClause {
 		t.Fatalf("resultFilterSQL() clause = %q, want %q", clause, wantClause)
@@ -57,7 +57,7 @@ func TestResultFilterSQLUsesQuestionPlaceholdersOutsidePostgres(t *testing.T) {
 		{column: "email", operator: resultFilterIsNotNull},
 	})
 
-	clause, args := resultFilterSQL(config.MySQL, filter)
+	clause, args := resultFilterSQL(config.MySQL, filter, nil)
 	if want := " WHERE `age` > ? AND `age` <= ? AND `email` IS NOT NULL"; clause != want {
 		t.Fatalf("resultFilterSQL() clause = %q, want %q", clause, want)
 	}
@@ -72,7 +72,7 @@ func TestResultFilterSQLContainsAndStartsWithEscapeWildcards(t *testing.T) {
 		{column: "code", operator: resultFilterStartsWith, value: "A_B"},
 	})
 
-	clause, args := resultFilterSQL(config.SQLite, filter)
+	clause, args := resultFilterSQL(config.SQLite, filter, nil)
 	if want := ` WHERE CAST("name" AS TEXT) LIKE ? ESCAPE '=' AND CAST("code" AS TEXT) LIKE ? ESCAPE '='`; clause != want {
 		t.Fatalf("resultFilterSQL() clause = %q, want %q", clause, want)
 	}
@@ -87,11 +87,11 @@ func TestResultFilterSQLTextOperatorsWorkOnNonTextColumns(t *testing.T) {
 		{column: "numeric_id", operator: resultFilterContains, value: "42"},
 	})
 
-	postgresClause, _ := resultFilterSQL(config.PostgreSQL, filter)
+	postgresClause, _ := resultFilterSQL(config.PostgreSQL, filter, nil)
 	if postgresClause != ` WHERE CAST("numeric_id" AS TEXT) LIKE $1 ESCAPE '='` {
 		t.Fatalf("PostgreSQL text clause = %q", postgresClause)
 	}
-	mysqlClause, _ := resultFilterSQL(config.MySQL, filter)
+	mysqlClause, _ := resultFilterSQL(config.MySQL, filter, nil)
 	if mysqlClause != " WHERE CAST(`numeric_id` AS CHAR) LIKE ? ESCAPE '='" {
 		t.Fatalf("MySQL text clause = %q", mysqlClause)
 	}
@@ -110,7 +110,7 @@ func TestLatestResultFilterPredicateForColumnKeepsOperator(t *testing.T) {
 
 func TestLegacyResultValueFilterDefaultsToEquality(t *testing.T) {
 	filter := &resultValueFilter{table: "items", column: "code", value: "beta"}
-	clause, args := resultFilterSQL(config.PostgreSQL, filter)
+	clause, args := resultFilterSQL(config.PostgreSQL, filter, nil)
 	if clause != ` WHERE "code" = $1` || !reflect.DeepEqual(args, []any{"beta"}) {
 		t.Fatalf("legacy filter rendered as (%q, %#v)", clause, args)
 	}
@@ -196,7 +196,7 @@ func TestCopiedSQLNullBecomesIsNullWhileTextNullDoesNot(t *testing.T) {
 	if !ok || predicate.operator != resultFilterIsNull || predicate.value != nil {
 		t.Fatalf("copied SQL NULL predicate = (%#v, %v)", predicate, ok)
 	}
-	clause, args := resultFilterSQL(config.SQLite, newResultValueFilter("users", []resultFilterPredicate{predicate}))
+	clause, args := resultFilterSQL(config.SQLite, newResultValueFilter("users", []resultFilterPredicate{predicate}), nil)
 	if clause != ` WHERE "deleted_at" IS NULL` || len(args) != 0 {
 		t.Fatalf("copied SQL NULL rendered as (%q, %#v)", clause, args)
 	}
