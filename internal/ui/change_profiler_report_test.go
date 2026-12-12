@@ -114,6 +114,50 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	}
 }
 
+func TestProfilerRecordsActivityBeforeOpeningCheckpointsAfterRestart(t *testing.T) {
+	t.Setenv("DBTERM_STATE_DIR", t.TempDir())
+	ctx := t.Context()
+	source, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "source.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if _, err := source.Exec(`CREATE TABLE records (id INTEGER PRIMARY KEY, note TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := profiler.Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := profiler.OpenDefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, startErr := catalog.Start(ctx, source, profiler.StartRequest{
+		Name: "before restart", ConnectionKey: "fixture", Engine: config.SQLite,
+		Mode: profiler.CaptureJournal, Tables: plans, AllowSourceObjects: true,
+	}, nil)
+	closeErr := catalog.Close()
+	if startErr != nil || closeErr != nil {
+		t.Fatalf("prepare recording checkpoint: start %v, close %v", startErr, closeErr)
+	}
+
+	app := &App{}
+	const write = "INSERT INTO records VALUES (1, 'after restart')"
+	if _, err := source.Exec(write); err != nil {
+		t.Fatal(err)
+	}
+	app.recordProfilerActivity("fixture", "SQLite fixture", write, 1)
+	if app.profilerStore == nil {
+		t.Fatal("query activity did not open the existing checkpoint catalog")
+	}
+	defer app.profilerStore.Close()
+	got, err := app.profilerStore.ListActivity(ctx, anchor.ID, 5)
+	if err != nil || len(got) != 1 || got[0].SQL != write || got[0].RowsAffected != 1 {
+		t.Fatalf("recorded activity = %#v, %v", got, err)
+	}
+}
+
 func TestProfilerDiffDetailKeepsLiteralValuesAndRestoresFocus(t *testing.T) {
 	a := backupRoundTestApp(t)
 	origin := a.app.GetFocus()

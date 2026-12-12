@@ -146,7 +146,7 @@ func TestStoreUpdatePreservesConnectionID(t *testing.T) {
 	}
 
 	updated := ConnectionConfig{ID: "caller-supplied-replacement", Name: "after", Type: MySQL}
-	if err := store.Update(0, updated); err != nil {
+	if _, err := store.Update(store.Connections[0], updated); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 	if got := store.Connections[0].ID; got != originalID {
@@ -162,6 +162,99 @@ func TestStoreUpdatePreservesConnectionID(t *testing.T) {
 	}
 	if got := reloaded.Connections[0].ID; got != originalID {
 		t.Fatalf("persisted ID = %q, want %q", got, originalID)
+	}
+}
+
+func TestConcurrentStoresUpdateByIDWithoutLosingProfiles(t *testing.T) {
+	useTestConfigDir(t)
+	load := func() *Store {
+		t.Helper()
+		store, err := LoadStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	first := load()
+	for _, name := range []string{"removed", "edited", "retained"} {
+		if err := first.Add(ConnectionConfig{ID: name, Name: name, Type: SQLite}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second, third := load(), load()
+	stale := second.Connections[1]
+	if err := first.Delete("removed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Add(ConnectionConfig{ID: "new", Name: "new", Type: SQLite}); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.MarkUsed("edited"); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := third.Update(third.Connections[1], ConnectionConfig{Name: "renamed", Type: SQLite}); err != nil || selected != 0 {
+		t.Fatalf("updated index = %d, error = %v; want index 0 after preceding deletion", selected, err)
+	}
+	saved := load().Connections
+	if len(saved) != 3 || saved[0].ID != "edited" || saved[0].Name != "renamed" || !saved[0].Active ||
+		saved[1].ID != "retained" || saved[2].ID != "new" {
+		t.Fatalf("concurrent edit lost profiles, changed identity, or erased usage: %+v", saved)
+	}
+	if _, err := second.Update(stale, ConnectionConfig{Name: "stale edit", Type: SQLite}); err == nil {
+		t.Fatal("a stale editor overwrote the newer edit to the same profile")
+	}
+}
+
+func TestCompleteStoreCanLoadWithoutWritableLock(t *testing.T) {
+	dir := useTestConfigDir(t)
+	path := filepath.Join(dir, "connections.json")
+	if err := os.WriteFile(path, []byte(`[{"id":"stable","name":"fixture","type":"sqlite"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the lock path makes it impossible to open for writing
+	// on every supported platform, even when tests run with elevated rights.
+	if err := os.Mkdir(path+".lock", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := LoadStore()
+	if err != nil || len(store.Connections) != 1 || store.Connections[0].ID != "stable" {
+		t.Fatalf("load complete read-only snapshot = %#v, %v", store, err)
+	}
+	if err := store.MarkUsed("stable"); err == nil {
+		t.Fatal("profile mutation succeeded without an advisory lock")
+	}
+	if _, err := os.Stat(path + connectionsBackupSuffix); !os.IsNotExist(err) {
+		t.Fatalf("read-only load wrote a recovery copy: %v", err)
+	}
+}
+
+func TestConcurrentProfileAddsPreserveEveryEntry(t *testing.T) {
+	useTestConfigDir(t)
+	const workers = 8
+	results := make(chan error, workers)
+	start := make(chan struct{})
+	for range workers {
+		store, err := LoadStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			results <- store.Add(ConnectionConfig{Name: "parallel", Type: SQLite})
+		}()
+	}
+	close(start)
+	for range workers {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	saved, err := LoadStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Connections) != workers {
+		t.Fatalf("saved %d out of %d concurrently added profiles", len(saved.Connections), workers)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	mysql "github.com/go-sql-driver/mysql"
@@ -54,6 +55,7 @@ type Store struct {
 	configPath    string
 	recoveryPath  string
 	recoveredFrom string
+	mu            sync.Mutex
 }
 
 const (
@@ -85,16 +87,29 @@ func profileRecoveryFilePath(name string) (string, error) {
 
 // LoadStore reads saved connections from disk, or returns an empty store
 func LoadStore() (*Store, error) {
-	path, err := configFilePath()
-	if err != nil {
+	s := &Store{}
+	if err := s.resolvePaths(); err != nil {
 		return nil, err
 	}
-
-	recoveryPath, err := connectionsRecoveryFilePath()
+	unlock, err := lockConnections(s.configPath)
 	if err != nil {
-		return nil, fmt.Errorf("resolve connection recovery vault: %w", err)
+		// A mounted or read-only config can still serve a complete snapshot.
+		// Only the locked path may repair files or assign persistent IDs.
+		data, readErr := os.ReadFile(s.configPath)
+		if readErr == nil && json.Unmarshal(data, &s.Connections) == nil {
+			if changed, idErr := s.ensureConnectionIDs(); idErr == nil && !changed {
+				return s, nil
+			}
+		}
+		return nil, err
 	}
+	defer unlock()
+	return loadConnections(s.configPath, s.recoveryPath)
+}
 
+// loadConnections may repair older profiles and recovery files, so its caller
+// must hold the same lock as a profile writer.
+func loadConnections(path, recoveryPath string) (*Store, error) {
 	s := &Store{configPath: path, recoveryPath: recoveryPath}
 
 	data, readErr := os.ReadFile(path)
@@ -120,7 +135,7 @@ func LoadStore() (*Store, error) {
 		return s, fmt.Errorf("validate saved connection identities: %w", err)
 	}
 	if changed {
-		if err := s.Save(); err != nil {
+		if err := s.saveConnections(); err != nil {
 			return s, fmt.Errorf("persist generated connection identities: %w", err)
 		}
 	} else {
@@ -138,7 +153,7 @@ func LoadStore() (*Store, error) {
 		if initializeRecovery {
 			// Existing installations gain both mirrors on their first v0.9.1+
 			// load, without waiting for a connection edit.
-			if err := s.Save(); err != nil {
+			if err := s.saveConnections(); err != nil {
 				return s, fmt.Errorf("initialize connection recovery copies: %w", err)
 			}
 		}
@@ -147,11 +162,26 @@ func LoadStore() (*Store, error) {
 	return s, nil
 }
 
-// Save writes the current store to disk
+// Save replaces the entire saved collection. Normal edits use the individual
+// mutators so they keep changes saved by another process.
 func (s *Store) Save() error {
 	if s == nil {
 		return fmt.Errorf("connection store is required")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.resolvePaths(); err != nil {
+		return err
+	}
+	unlock, err := lockConnections(s.configPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.saveConnections()
+}
+
+func (s *Store) resolvePaths() error {
 	if strings.TrimSpace(s.configPath) == "" {
 		path, err := configFilePath()
 		if err != nil {
@@ -166,6 +196,10 @@ func (s *Store) Save() error {
 		}
 		s.recoveryPath = path
 	}
+	return nil
+}
+
+func (s *Store) saveConnections() error {
 	if _, err := s.ensureConnectionIDs(); err != nil {
 		return fmt.Errorf("validate connection identities: %w", err)
 	}
@@ -173,6 +207,41 @@ func (s *Store) Save() error {
 		return fmt.Errorf("save connections: %w", err)
 	}
 	return nil
+}
+
+func lockConnections(configPath string) (func(), error) {
+	path := configPath + ".lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("prepare connection profile directory: %w", err)
+	}
+	// Keep the file in place so concurrent processes always lock the same inode.
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open connection profile lock: %w", err)
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, fmt.Errorf("connection profile lock must be a regular file")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		locked, err := persist.TryLockFile(file)
+		if err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("lock saved connections: %w", err)
+		}
+		if locked {
+			return func() {
+				_ = persist.UnlockFile(file)
+				_ = file.Close()
+			}, nil
+		}
+		if time.Now().After(deadline) {
+			_ = file.Close()
+			return nil, fmt.Errorf("another process is updating saved connections; retry when it finishes")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // RecoveryNotice reports when LoadStore restored the primary connection file
@@ -273,94 +342,110 @@ func (s *Store) recoverConnections(corruptPrimary []byte, preserveCorrupt bool) 
 	return os.ErrNotExist
 }
 
-// Add appends a new connection and saves
+// Add appends a new connection to the latest saved collection.
 func (s *Store) Add(c ConnectionConfig) error {
-	if s == nil {
-		return fmt.Errorf("connection store is required")
-	}
-	original := append([]ConnectionConfig(nil), s.Connections...)
-	if strings.TrimSpace(c.ID) == "" {
-		id, err := s.nextConnectionID()
-		if err != nil {
-			return err
+	_, err := s.mutateConnections(func(latest *Store) (int, error) {
+		if strings.TrimSpace(c.ID) == "" {
+			id, err := latest.nextConnectionID()
+			if err != nil {
+				return -1, err
+			}
+			c.ID = id
+		} else if latest.hasConnectionID(c.ID, -1) {
+			return -1, fmt.Errorf("connection ID %q already exists", c.ID)
 		}
-		c.ID = id
-	} else if s.hasConnectionID(c.ID, -1) {
-		return fmt.Errorf("connection ID %q already exists", c.ID)
-	}
-	c.LastUsed = time.Now().Format(time.RFC3339)
-	s.Connections = append(s.Connections, c)
-	if err := s.Save(); err != nil {
-		s.Connections = original
-		return err
-	}
-	return nil
+		c.LastUsed = time.Now().Format(time.RFC3339)
+		latest.Connections = append(latest.Connections, c)
+		return len(latest.Connections) - 1, nil
+	})
+	return err
 }
 
-// Update replaces a connection at the given index and saves
-func (s *Store) Update(index int, c ConnectionConfig) error {
-	if s == nil {
-		return fmt.Errorf("connection store is required")
-	}
-	if index < 0 || index >= len(s.Connections) {
-		return fmt.Errorf("index out of range")
-	}
-	original := append([]ConnectionConfig(nil), s.Connections...)
-	storedID := original[index].ID
-	if strings.TrimSpace(storedID) == "" {
-		id, err := s.nextConnectionID()
-		if err != nil {
-			return err
+// Update compares the profile as it was when editing began, then returns its
+// index in the refreshed collection.
+func (s *Store) Update(original, c ConnectionConfig) (int, error) {
+	return s.mutateConnection(original.ID, func(latest *Store, selected int) error {
+		current := latest.Connections[selected]
+		c.ID, c.Active, c.LastUsed = current.ID, current.Active, current.LastUsed
+		original.Active, original.LastUsed = current.Active, current.LastUsed
+		if original != current {
+			return fmt.Errorf("connection %q was edited by another process; return to Dashboard and press R to reload it before editing again", current.Name)
 		}
-		storedID = id
-	}
-	// Identity belongs to the stored record, not to editable form data.
-	c.ID = storedID
-	s.Connections[index] = c
-	if err := s.Save(); err != nil {
-		s.Connections = original
-		return err
-	}
-	return nil
+		latest.Connections[selected] = c
+		return nil
+	})
 }
 
-// Delete removes a connection at the given index and saves
-func (s *Store) Delete(index int) error {
-	if s == nil {
-		return fmt.Errorf("connection store is required")
-	}
-	if index < 0 || index >= len(s.Connections) {
-		return fmt.Errorf("index out of range")
-	}
-	original := append([]ConnectionConfig(nil), s.Connections...)
-	s.Connections = append(s.Connections[:index], s.Connections[index+1:]...)
-	if err := s.Save(); err != nil {
-		s.Connections = original
-		return err
-	}
-	return nil
+// Delete removes the selected profile by ID.
+func (s *Store) Delete(id string) error {
+	_, err := s.mutateConnection(id, func(latest *Store, selected int) error {
+		latest.Connections = append(latest.Connections[:selected], latest.Connections[selected+1:]...)
+		return nil
+	})
+	return err
 }
 
 // MarkUsed updates the LastUsed timestamp and Active flag for a connection
-func (s *Store) MarkUsed(index int) error {
+func (s *Store) MarkUsed(id string) error {
+	_, err := s.mutateConnection(id, func(latest *Store, selected int) error {
+		for i := range latest.Connections {
+			latest.Connections[i].Active = i == selected
+		}
+		latest.Connections[selected].LastUsed = time.Now().Format(time.RFC3339)
+		return nil
+	})
+	return err
+}
+
+// ConnectionIndex finds an ID in this store's current snapshot.
+func (s *Store) ConnectionIndex(id string) int {
+	if id != "" {
+		for index, connection := range s.Connections {
+			if connection.ID == id {
+				return index
+			}
+		}
+	}
+	return -1
+}
+
+func (s *Store) mutateConnection(id string, mutate func(*Store, int) error) (int, error) {
+	return s.mutateConnections(func(latest *Store) (int, error) {
+		selected := latest.ConnectionIndex(id)
+		if selected < 0 {
+			return -1, fmt.Errorf("the saved connection no longer exists; press R on Dashboard to reload profiles")
+		}
+		return selected, mutate(latest, selected)
+	})
+}
+
+func (s *Store) mutateConnections(mutate func(*Store) (int, error)) (int, error) {
 	if s == nil {
-		return fmt.Errorf("connection store is required")
+		return -1, fmt.Errorf("connection store is required")
 	}
-	if index < 0 || index >= len(s.Connections) {
-		return fmt.Errorf("index out of range")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.resolvePaths(); err != nil {
+		return -1, err
 	}
-	original := append([]ConnectionConfig(nil), s.Connections...)
-	// Deactivate all
-	for i := range s.Connections {
-		s.Connections[i].Active = false
+	unlock, err := lockConnections(s.configPath)
+	if err != nil {
+		return -1, err
 	}
-	s.Connections[index].Active = true
-	s.Connections[index].LastUsed = time.Now().Format(time.RFC3339)
-	if err := s.Save(); err != nil {
-		s.Connections = original
-		return err
+	defer unlock()
+	latest, err := loadConnections(s.configPath, s.recoveryPath)
+	if err != nil {
+		return -1, err
 	}
-	return nil
+	index, err := mutate(latest)
+	if err != nil {
+		return -1, err
+	}
+	if err := latest.saveConnections(); err != nil {
+		return -1, err
+	}
+	s.Connections = latest.Connections
+	return index, nil
 }
 
 func (s *Store) ensureConnectionIDs() (bool, error) {

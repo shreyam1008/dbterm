@@ -188,16 +188,16 @@ WHERE e.extname = '%s'`, escapeSQLString(objectName))
 	case "mysql":
 		switch objType {
 		case database.ObjFunctions:
-			query = fmt.Sprintf(`SHOW CREATE FUNCTION %s`, quoteIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
+			query = fmt.Sprintf(`SHOW CREATE FUNCTION %s`, quoteRelationIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
 		case database.ObjTriggers:
-			query = fmt.Sprintf(`SHOW CREATE TRIGGER %s`, quoteIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
+			query = fmt.Sprintf(`SHOW CREATE TRIGGER %s`, quoteRelationIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
 		case database.ObjStoredProcedures:
-			query = fmt.Sprintf(`SHOW CREATE PROCEDURE %s`, quoteIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
+			query = fmt.Sprintf(`SHOW CREATE PROCEDURE %s`, quoteRelationIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
 		}
 	}
 
 	if query == "" {
-		a.ShowAlert(fmt.Sprintf("%s %s: %s\n\n[#a6adc8]Type:[-] %s\n[#a6adc8]Read-only object[-]", iconInfo, objType, name, objType), "main")
+		a.ShowAlert(fmt.Sprintf("%s %s: %s\n\n[#a6adc8]Type:[-] %s\n[#a6adc8]Read-only object[-]", iconInfo, objType, tview.Escape(name), objType), "main")
 		return
 	}
 
@@ -333,16 +333,13 @@ func escapeSQLString(s string) string {
 }
 
 func splitQualifiedIdentifier(identifier string) (string, string) {
-	parts := strings.SplitN(strings.TrimSpace(identifier), ".", 2)
-	if len(parts) == 2 {
-		return parts[0], parts[1]
+	if namespace, name, ok := strings.Cut(identifier, "."); ok {
+		return namespace, name
 	}
-	return "", strings.TrimSpace(identifier)
+	return "", identifier
 }
 
 func qualifiedIdentifier(namespace, name string) string {
-	namespace = strings.TrimSpace(namespace)
-	name = strings.TrimSpace(name)
 	if namespace == "" {
 		return name
 	}

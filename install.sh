@@ -91,7 +91,8 @@ run_step_spinner() {
 	local label="$1"
 	shift
 
-	local log_file pid rc i frame_count
+	local log_file pid i frame_count
+	local rc=0
 	local -a frames
 	log_file="$(mktemp "${TMPDIR:-/tmp}/dbterm-step-XXXXXX")"
 	"$@" >"$log_file" 2>&1 &
@@ -119,8 +120,7 @@ run_step_spinner() {
 		sleep 0.1
 	done
 
-	wait "$pid"
-	rc=$?
+	wait "$pid" || rc=$?
 	if [[ "$rc" -eq 0 ]]; then
 		printf "\r  - %s ${GREEN}ok${NC}\n" "$label"
 	else
@@ -267,15 +267,15 @@ verify_checksum() {
 	local asset_name="$3"
 	local expected actual
 
-	expected="$(awk -v f="$asset_name" '$2 == f { print $1 }' "$checksum_file" | head -n1)"
+	expected="$(awk -v f="$asset_name" '$2 == f || $2 == "*" f { print tolower($1); exit }' "$checksum_file")"
 	if [[ -z "$expected" ]]; then
-		warn "No checksum entry found for $asset_name; skipping verification."
-		return
+		err "No checksum entry found for $asset_name."
+		return 1
 	fi
 
 	if ! actual="$(sha256_file "$target_file")"; then
-		warn "No SHA256 tool found; skipping checksum verification."
-		return
+		err "Could not calculate SHA-256 for $asset_name. Install sha256sum or shasum and retry."
+		return 1
 	fi
 
 	if [[ "$expected" != "$actual" ]]; then
@@ -378,12 +378,9 @@ main() {
 	run_step "Downloading ${asset_name}" download_file "${base_url}/${asset_name}" "$tmp_bin"
 
 	print_step 4 "Verifying checksum"
-	if run_step "Downloading checksums.txt" download_file "${base_url}/checksums.txt" "$tmp_checksums"; then
-		run_step "Verifying ${asset_name}" verify_checksum "$tmp_checksums" "$tmp_bin" "$asset_name"
-		echo -e "  - Checksum ${GREEN}verified${NC}"
-	else
-		warn "checksums.txt not found; continuing without checksum verification."
-	fi
+	run_step "Downloading checksums.txt" download_file "${base_url}/checksums.txt" "$tmp_checksums"
+	run_step "Verifying ${asset_name}" verify_checksum "$tmp_checksums" "$tmp_bin" "$asset_name"
+	echo -e "  - Checksum ${GREEN}verified${NC}"
 
 	chmod +x "$tmp_bin"
 

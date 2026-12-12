@@ -125,14 +125,16 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]Ctrl+N[-]          Add a database from inside the plan form
   [#6c7086]Filename tokens[-] {job} {connection} {database} {engine} {date} {time} {timestamp} {run}
 
-[#a6e3a1]CHANGE PROFILER ({{change_profiler}})[-]
+[#a6e3a1]CHANGE PROFILER · CHECKPOINTS ({{change_profiler}})[-]
   [yellow]N[-]               Create a named anchor on the connected database; risky/keyless tables require opt-in
   [yellow]Space / A[-]       Toggle one table / explicitly include or exclude the whole database
-  [yellow]S / F[-]           Scan without stopping / run the final scan and finish the anchor
+  [yellow]Incremental journal[-] Default where supported; requires consent to add private source tables and triggers
+  [yellow]Snapshot comparison[-] Trigger-free full reads; [yellow]S[-] scans without finishing
+  [yellow]F[-]               Stop a journal or finish a snapshot, and build the report
   [yellow]Enter[-]           Inspect changed tables, rows, columns, and complete before/after values
-  [yellow]E / D[-]           Rename / permanently delete the local anchor report
-  [#6c7086]Large databases[-] Loaders show phase, table, rows, bytes, rate, percent, and ETA; baselines are compressed locally
-  [#6c7086]Attribution[-]     Observed connection and dbterm writes are evidence; writer remains Unknown without an audit trail
+  [yellow]Tab[-]             Switch between anchors and scrollable details
+  [yellow]E / D[-]           Rename / delete; discarding an active journal also removes its source objects
+  [#a6adc8]Attribution[-]     Observed connection and dbterm writes are evidence; writer remains Unknown without an audit trail
 
 [#a6e3a1]SERVICES ({{services}}) ` + iconServices + `[-]
   [yellow]1 / 2[-] Toggle MySQL / PostgreSQL    [yellow]C / Enter[-] Connect
@@ -478,12 +480,12 @@ func (a *App) closeHelp() {
 	a.pages.RemovePage("help")
 	if returnState.page != "" && a.pages.HasPage(returnState.page) {
 		a.pages.ShowPage(returnState.page)
-		a.restoreLoadingReturnState(returnState)
+		a.restorePageFocus(returnState.page, returnState.focus)
 		return
 	}
 	if a.db != nil && a.pages.HasPage("main") {
 		a.pages.ShowPage("main")
-		a.restoreLoadingReturnState(loadingReturnState{page: "main", focus: a.focusedPanel})
+		a.restorePageFocus("main", nil)
 		return
 	}
 	a.showDashboard()

@@ -86,7 +86,7 @@ def main():
         print(json.dumps(result), flush=True)
     config_dir = output / "config"
     config_dir.mkdir(mode=0o700)
-    (config_dir / "connections.json").write_text(json.dumps({"connections": connections}, indent=2) + "\n")
+    (config_dir / "connections.json").write_text(json.dumps(connections, indent=2) + "\n")
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Use DBTERM_CONFIG_DIR={config_dir} with a separate DBTERM_STATE_DIR and DBTERM_LOG_DIR.")
 

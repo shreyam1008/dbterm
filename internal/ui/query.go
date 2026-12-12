@@ -39,62 +39,94 @@ func (a *App) ExecuteQuery(query string) {
 	connectionName := a.dbName
 	connectionKey, _ := a.activeConnectionKey()
 
-	go a.executeQueryWorker(ctx, finish, db, resultGeneration, requestedLimit, startedAt, readOnly, connectionName, connectionKey, query)
+	go a.executeQueryWorker(ctx, finish, db, resultGeneration, requestedLimit, startedAt,
+		readOnly, connectionName, connectionKey, a.profilerConnectionLabel(), query)
 }
 
-func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB, resultGeneration uint64, requestedLimit int, startedAt time.Time, readOnly bool, connectionName, connectionKey, query string) {
-	finishOnReturn := true
+func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB, resultGeneration uint64, requestedLimit int, startedAt time.Time, readOnly bool, connectionName, connectionKey, connectionLabel, query string) {
+	firstToken := firstSQLToken(query)
+	isRead := isReadSQLToken(firstToken)
+	var update func()
+	var readSucceeded, writeSucceeded bool
+	var interruptionWarning string
+	var rowsAffected int64
 	defer func() {
-		if finishOnReturn {
+		// Keep the lifecycle running until the event loop can publish the
+		// outcome. Row cleanup has also finished before we queue this update.
+		a.queueUpdateDraw(func() {
+			canceled := errors.Is(ctx.Err(), context.Canceled)
 			finish()
-		}
+			a.updateStatusBar("", a.currentResultRowCount())
+			if writeSucceeded {
+				a.recordProfilerActivity(connectionKey, connectionLabel, query, rowsAffected)
+			}
+			current := a.manualQueryResultIsCurrent(db, resultGeneration)
+			// An interrupted write may have committed even if a newer action
+			// owns Results. Preserve that warning across navigation.
+			if interruptionWarning != "" && (current || !isRead) {
+				a.queryWarnings = append(a.queryWarnings, interruptionWarning)
+			}
+			if !current {
+				return
+			}
+			if canceled && readSucceeded {
+				a.showQueryCanceled()
+			} else if update != nil {
+				update()
+			}
+		})
 	}()
 
 	// QueryContext/ExecContext report connection failures and let
 	// database/sql replace a bad connection. A preflight ping can add a
 	// round trip without guaranteeing the next statement succeeds.
 	if db == nil {
-		a.queueUpdateDraw(func() {
+		update = func() {
 			a.ShowAlert(fmt.Sprintf("%s Not connected to any database.\n\nPress %s to go to Dashboard and connect.", iconWarn, a.escapedActionShortcut(actionDashboard)), "main")
-		})
+		}
 		return
 	}
-
-	firstToken := firstSQLToken(query)
-	isRead := isReadSQLToken(firstToken)
 
 	if readOnly && !isRead {
 		blockedToken := firstToken
 		if blockedToken == "" {
 			blockedToken = "UNKNOWN"
 		}
-		a.queueUpdateDraw(func() {
+		update = func() {
 			a.ShowAlert(readOnlyGuardBlockedMessage(connectionName, blockedToken), "main")
-		})
+		}
 		return
 	}
 
+	queryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	failure := func(err error, report func()) {
+		if ctxErr := queryCtx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			interruptionWarning = fmt.Sprintf("%s Query timed out.\n\nConnection: %s\n\nIf the statement changes data, verify its outcome before retrying.", iconWarn, tview.Escape(connectionName))
+		case errors.Is(err, context.Canceled) && !isRead:
+			interruptionWarning = fmt.Sprintf("%s Stopped waiting for the query.\n\nConnection: %s\n\nVerify its outcome before retrying.", iconWarn, tview.Escape(connectionName))
+		case errors.Is(err, context.Canceled):
+			update = a.showQueryCanceled
+		default:
+			update = report
+		}
+	}
 	if isRead {
-		queryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-
 		rows, err := db.QueryContext(queryCtx, query)
 		if err != nil {
-			if a.handleQueryCancellation(err) {
-				return
-			}
-			a.queueManualQueryUpdate(db, resultGeneration, func() { a.showQueryError(err, query) })
+			failure(err, func() { a.showQueryError(err, query) })
 			return
 		}
 		defer rows.Close()
 
 		columnNames, err := rows.Columns()
 		if err != nil {
-			if a.handleQueryCancellation(err) {
-				return
-			}
-			a.queueManualQueryUpdate(db, resultGeneration, func() {
-				a.ShowAlert(fmt.Sprintf("%s Could not read query columns:\n\n%v", iconWarn, err), "main")
+			failure(err, func() {
+				a.ShowAlert(fmt.Sprintf("%s Could not read query columns:\n\n%s", iconWarn, tview.Escape(err.Error())), "main")
 			})
 			return
 		}
@@ -103,19 +135,16 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 		newResults := newResultTable()
 		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit)
 		if err != nil {
-			if a.handleQueryCancellation(err) {
-				return
-			}
-			a.queueManualQueryUpdate(db, resultGeneration, func() {
-				a.ShowAlert(fmt.Sprintf("%s Error reading results:\n\n%v", iconWarn, err), "main")
+			failure(err, func() {
+				a.ShowAlert(fmt.Sprintf("%s Error reading results:\n\n%s", iconWarn, tview.Escape(err.Error())), "main")
 			})
 			return
 		}
 
 		elapsed := time.Since(startedAt)
 		a.recordQueryHistoryForConnection(connectionKey, query)
-		finishOnReturn = false
-		a.queueManualQueryCompletion(db, resultGeneration, finish, func() {
+		readSucceeded = true
+		update = func() {
 			a.tableResultsActive = false
 			a.activeTable = ""
 			a.resultColumnSearch = ""
@@ -146,64 +175,57 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 			if page, _ := a.pages.GetFrontPage(); page == "main" {
 				a.setFocusWithColor(a.results)
 			}
-		})
+		}
 		return
 	}
 
-	queryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	res, err := db.ExecContext(queryCtx, query)
 	if err != nil {
-		if a.handleQueryCancellation(err) {
-			return
-		}
-		a.queueManualQueryUpdate(db, resultGeneration, func() { a.showQueryError(err, query) })
+		failure(err, func() { a.showQueryError(err, query) })
 		return
 	}
 
-	rowsAffected, _ := res.RowsAffected()
+	rowsAffected, _ = res.RowsAffected()
+	writeSucceeded = true
 	elapsed := time.Since(startedAt)
 	a.recordQueryHistoryForConnection(connectionKey, query)
-	finishOnReturn = false
-	a.queueManualQueryCompletion(db, resultGeneration, finish, func() {
-		a.recordProfilerActivity(query, rowsAffected)
+	update = func() {
 		a.ShowAlert(fmt.Sprintf("%s Query executed successfully\n\nRows affected: %d\nTime: %s", iconSuccess, rowsAffected, formatDuration(elapsed)), "main")
 		a.refreshDataAsync()
+	}
+}
+
+func (a *App) scheduleQueryWarning() {
+	if len(a.queryWarnings) == 0 || a.queryWarningScheduled || !a.queryWarningCanOpen() {
+		return
+	}
+	a.queryWarningScheduled = true
+	// Drawing holds tview's application lock. Open on the event loop after
+	// drawing, once no loader or modal owns focus.
+	a.queueUpdateDraw(func() {
+		a.queryWarningScheduled = false
+		if !a.queryWarningCanOpen() {
+			return
+		}
+		warning := a.queryWarnings[0]
+		a.queryWarnings[0] = ""
+		a.queryWarnings = a.queryWarnings[1:]
+		a.ShowAlert(warning, "")
 	})
+}
+
+func (a *App) queryWarningCanOpen() bool {
+	page, _ := a.pages.GetFrontPage()
+	return page == "main" || page == "dashboard"
 }
 
 func (a *App) manualQueryResultIsCurrent(db *sql.DB, generation uint64) bool {
-	return a != nil && db != nil && a.db == db && a.currentResultGeneration() == generation
-}
-
-func (a *App) queueManualQueryUpdate(db *sql.DB, generation uint64, update func()) {
-	if update == nil {
-		return
-	}
-	a.queueUpdateDraw(func() {
-		if a.manualQueryResultIsCurrent(db, generation) {
-			update()
-		}
-	})
-}
-
-// queueManualQueryCompletion keeps the lifecycle marked running until the
-// event loop applies (or rejects) the completed result. This prevents export
-// and other result actions from observing the old grid during the handoff.
-func (a *App) queueManualQueryCompletion(db *sql.DB, generation uint64, finish func(), update func()) {
-	a.queueUpdateDraw(func() {
-		if finish != nil {
-			finish()
-		}
-		if update != nil && a.manualQueryResultIsCurrent(db, generation) {
-			update()
-		}
-	})
+	return a != nil && a.db == db && a.currentResultGeneration() == generation
 }
 
 func isReadSQLToken(firstToken string) bool {
 	switch firstToken {
-	case "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "PRAGMA", "WITH":
+	case "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "PRAGMA", "WITH", "VALUES", "TABLE":
 		return true
 	default:
 		return false
@@ -214,17 +236,9 @@ func readOnlyGuardBlockedMessage(connectionName, blockedToken string) string {
 	return fmt.Sprintf(
 		"%s Read-Only Guard on \"%s\" blocked a statement beginning with %s.\n\nThis convenience check inspects only the first SQL token. WITH, EXPLAIN, and PRAGMA can still have side effects; it is not database-enforced.\n\nUse database-enforced read-only credentials or grants for protection, or disable the guard to run this statement.",
 		iconWarn,
-		connectionName,
+		tview.Escape(connectionName),
 		blockedToken,
 	)
-}
-
-func (a *App) handleQueryCancellation(err error) bool {
-	if err == nil || (!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)) {
-		return false
-	}
-	a.queueUpdateDraw(func() { a.showQueryCanceled() })
-	return true
 }
 
 // showQueryError formats SQL errors with helpful context
@@ -232,10 +246,7 @@ func (a *App) showQueryError(err error, query string) {
 	errMsg := err.Error()
 
 	// Truncate long query in error display
-	displayQuery := query
-	if len(displayQuery) > 80 {
-		displayQuery = displayQuery[:77] + "..."
-	}
+	displayQuery := truncateForDisplay(query, 80)
 
 	var hint string
 	errLower := strings.ToLower(errMsg)
@@ -267,9 +278,9 @@ func (a *App) showQueryError(err error, query string) {
 		hint = fmt.Sprintf("\n\n💡 Hint: Connection issue. Press %s to check your connection.", a.escapedActionShortcut(actionDashboard))
 	}
 
-	message := fmt.Sprintf("%s Query error:\n\n%s", iconFail, errMsg)
+	message := fmt.Sprintf("%s Query error:\n\n%s", iconFail, tview.Escape(errMsg))
 	if displayQuery != "" {
-		message += fmt.Sprintf("\n\nQuery: %s", displayQuery)
+		message += fmt.Sprintf("\n\nQuery: %s", tview.Escape(displayQuery))
 	}
 	message += hint
 
@@ -332,45 +343,42 @@ func (a *App) startQueryLifecycle() (context.Context, func(), bool) {
 	started := time.Now()
 	a.queryRunning = true
 	a.queryStartedAt = started
-	a.queryStart = started
 	a.queryCancel = cancel
 	a.queryMu.Unlock()
 
-	a.queueUpdateDraw(func() { a.updateStatusBar("", a.currentResultRowCount()) })
 	stopTicker := make(chan struct{})
-	go a.tickQueryStatus(stopTicker)
+	refreshStatus := func() {
+		select {
+		case <-stopTicker:
+			return
+		default:
+			a.updateStatusBar("", a.currentResultRowCount())
+		}
+	}
+	a.queueUpdateDraw(refreshStatus)
+	go a.tickQueryStatus(stopTicker, refreshStatus)
 
 	var finishOnce sync.Once
 	finish := func() {
 		finishOnce.Do(func() {
 			close(stopTicker)
-			canceled := ctx.Err() == context.Canceled
+			cancel()
 			a.queryMu.Lock()
 			a.queryRunning = false
 			a.queryCancel = nil
 			a.queryMu.Unlock()
-			a.queueUpdateDraw(func() {
-				if canceled {
-					a.showQueryCanceled()
-					return
-				}
-				a.updateStatusBar("", a.currentResultRowCount())
-			})
 		})
 	}
 	return ctx, finish, true
 }
 
-func (a *App) tickQueryStatus(stop <-chan struct{}) {
+func (a *App) tickQueryStatus(stop <-chan struct{}, refreshStatus func()) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			if !a.isQueryRunning() {
-				return
-			}
-			a.queueUpdateDraw(func() { a.updateStatusBar("", a.currentResultRowCount()) })
+			a.queueUpdateDraw(refreshStatus)
 		case <-stop:
 			return
 		}
@@ -384,14 +392,6 @@ func (a *App) isQueryRunning() bool {
 }
 
 func (a *App) cancelActiveQuery() bool {
-	if !a.requestActiveQueryCancel() {
-		return false
-	}
-	a.showQueryCanceled()
-	return true
-}
-
-func (a *App) requestActiveQueryCancel() bool {
 	a.queryMu.Lock()
 	cancel := a.queryCancel
 	running := a.queryRunning
@@ -423,7 +423,7 @@ func (a *App) queryRunningStatus(width int, now time.Time) string {
 	if width < 72 {
 		return fmt.Sprintf("[yellow]Running %s — Esc cancels[-]", age)
 	}
-	return fmt.Sprintf("[yellow]Running %s — Esc/Ctrl+C cancel — %s[-]", age, truncateForDisplay(name, 22))
+	return fmt.Sprintf("[yellow]Running %s — Esc/Ctrl+C cancel — %s[-]", age, tview.Escape(truncateForDisplay(name, 22)))
 }
 
 func newResultTable() *tview.Table {

@@ -805,37 +805,9 @@ func (a *App) finishLoadingModal(token uint64) bool {
 	// case remove only the underlying loading page and preserve the newer
 	// primitive's keyboard focus.
 	if loaderWasFront && hasReturnState {
-		a.restoreLoadingReturnState(returnState)
+		a.restorePageFocus(returnState.page, returnState.focus)
 	}
 	return true
-}
-
-func (a *App) restoreLoadingReturnState(state loadingReturnState) {
-	if a == nil || a.app == nil {
-		return
-	}
-	if state.page != "" && a.pages != nil && !a.pages.HasPage(state.page) {
-		state.focus = nil
-	}
-	if state.page == "main" {
-		switch state.focus {
-		case a.tables, a.queryInput, a.results:
-			a.setFocusWithColor(state.focus)
-			return
-		}
-		switch a.focusedPanel {
-		case a.tables, a.queryInput, a.results:
-			a.setFocusWithColor(a.focusedPanel)
-			return
-		}
-		if a.tables != nil {
-			a.setFocusWithColor(a.tables)
-		}
-		return
-	}
-	if state.focus != nil {
-		a.app.SetFocus(state.focus)
-	}
 }
 
 // runCmd runs a command with a 3-second timeout and returns stdout, or empty on error
@@ -1147,26 +1119,24 @@ func (a *App) connectServiceConfig(cfg *config.ConnectionConfig) {
 				return
 			}
 
-			a.cleanup()
-			a.db = db
-			a.dbType = cfg.Type
-			a.dbName = cfg.Name
-			a.activeConn = cloneConnectionConfig(cfg)
+			a.activateConnection(db, cfg)
 			if tableLoadErr != nil {
 				a.applyTableListSnapshot(&tableListSnapshot{
 					items: []tableListSnapshotItem{{label: fmt.Sprintf("[gray]%s Tables could not be loaded[-]", iconWarn)}},
 				})
-				a.ShowAlert(fmt.Sprintf("%s Connected, but could not load tables:\n\n%v\n\nYou can still run queries manually.", iconWarn, tableLoadErr), "main")
 			} else {
 				a.applyTableListSnapshot(snapshot)
 				a.loadDatabaseObjects()
 			}
-			a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
 			a.pages.RemovePage(serviceConnectionPage)
 			a.pages.RemovePage("services")
 			a.pages.ShowPage("main")
 			a.setFocusWithColor(a.tables)
-			a.updateStatusBar(fmt.Sprintf("[green]Connected to %s[-]", cfg.Database), 0)
+			if tableLoadErr != nil {
+				a.ShowAlert(fmt.Sprintf("%s Connected, but could not load tables:\n\n%s\n\nYou can still run queries manually.", iconWarn, tview.Escape(tableLoadErr.Error())), "main")
+			} else {
+				a.updateStatusBar(fmt.Sprintf("[green]Connected to %s[-]", tview.Escape(cfg.Database)), 0)
+			}
 		})
 	}()
 }

@@ -277,12 +277,7 @@ func (a *App) showConnectionDatabasePicker(form *tview.Form, discoveryCfg *confi
 // browseDatabasesForSavedConnection starts from the selected saved database.
 // Server databases can be discovered directly; single-database local/cloud
 // connections instead open a new form with their reusable scope credentials.
-func (a *App) browseDatabasesForSavedConnection(storeIndex int) {
-	if a.store == nil || storeIndex < 0 || storeIndex >= len(a.store.Connections) {
-		a.ShowAlert(fmt.Sprintf("%s Select a saved connection first.", iconInfo), "dashboard")
-		return
-	}
-	base := a.store.Connections[storeIndex]
+func (a *App) browseDatabasesForSavedConnection(base config.ConnectionConfig) {
 	if base.Type != config.PostgreSQL && base.Type != config.MySQL {
 		prefill := newConnectionInSameScope(base)
 		title := fmt.Sprintf(" %s Add Another %s Database ", iconConnect, base.TypeLabel())
@@ -317,7 +312,7 @@ func (a *App) browseDatabasesForSavedConnection(storeIndex int) {
 					iconInfo, base.User, base.Host, base.Port), "dashboard")
 				return
 			}
-			a.showServerDatabasePicker(storeIndex, base, names)
+			a.showServerDatabasePicker(base, names)
 		})
 	}()
 }
@@ -344,7 +339,7 @@ func databasesWithCurrentFirst(names []string, current string) []string {
 	return ordered
 }
 
-func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConfig, names []string) {
+func (a *App) showServerDatabasePicker(base config.ConnectionConfig, names []string) {
 	list := tview.NewList().ShowSecondaryText(true)
 	list.SetBorder(true).
 		SetTitle(fmt.Sprintf(" %s Databases on %s:%s ", iconDatabase, tview.Escape(base.Host), tview.Escape(base.Port))).
@@ -379,7 +374,7 @@ func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConf
 		list.AddItem(fmt.Sprintf("  %s  %s  %s", iconDatabase, tview.Escape(databaseName), status), secondary, 0, func() {
 			a.pages.RemovePage(pageServerDatabasePicker)
 			selected := connectionForDatabase(base, databaseName)
-			a.connectWithConfig(&selected, baseIndex)
+			a.connectWithConfig(&selected)
 		})
 	}
 
@@ -407,7 +402,7 @@ func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConf
 		}
 		updated := base
 		updated.Database = databaseName
-		if err := a.store.Update(baseIndex, updated); err != nil {
+		if _, err := a.store.Update(base, updated); err != nil {
 			a.ShowAlert(fmt.Sprintf("%s Could not set the default database:\n\n%v", iconWarn, err), pageServerDatabasePicker)
 			return
 		}

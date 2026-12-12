@@ -49,7 +49,7 @@ func TestKeyboardHelpUsesEffectiveConfiguredShortcuts(t *testing.T) {
 		"[yellow]Ctrl+G / Alt+T[-]",
 		"[yellow]F8[-]",
 		"[yellow]Alt+P[-] Search documented actions",
-		"CHANGE PROFILER (F8)",
+		"CHANGE PROFILER · CHECKPOINTS (F8)",
 	} {
 		if !strings.Contains(help, expected) {
 			t.Fatalf("configured keyboard help is missing %q", expected)

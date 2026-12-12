@@ -334,9 +334,10 @@ func (a *App) toggleSelectedTablePin() {
 }
 
 func namespaceForTable(dbType config.DBType, tableName string) string {
-	parts := strings.SplitN(tableName, ".", 2)
-	if len(parts) == 2 {
-		return parts[0]
+	if dbType == config.PostgreSQL || dbType == config.MySQL {
+		if namespace, _, qualified := strings.Cut(tableName, "."); qualified {
+			return namespace
+		}
 	}
 	if dbType == config.PostgreSQL {
 		return "public"
@@ -1046,6 +1047,10 @@ func (a *App) updateTableListTitle() {
 	if a.tableSearch != "" {
 		search = fmt.Sprintf(" [#a6adc8]find:[-] [#f9e2af]%s[-]", tview.Escape(a.tableSearch))
 	}
-	legend := fmt.Sprintf(" [yellow]→/←[-] schema  [yellow]Space[-] pin %s  [#6c7086]▶ • /  PK FK NN[-]", iconPin)
-	a.tables.SetTitle(fmt.Sprintf(" %s %s%s%s [yellow](%s)[-] ", iconTables, count, search, legend, a.escapedActionShortcut(actionFocusTables)))
+	full := fmt.Sprintf(" %s %s%s [yellow]→/←[-] schema [yellow]Space[-] pin %s [#a6adc8]▶ • /  PK FK NN[-] [yellow](%s)[-] ",
+		iconTables, count, search, iconPin, a.escapedActionShortcut(actionFocusTables))
+	compact := fmt.Sprintf(" %s %s%s [yellow](%s)[-] ", iconTables, count, search, a.escapedActionShortcut(actionFocusTables))
+	width, _ := a.getScreenSize()
+	a.tables.SetTitle(footerTextThatFits(max(1, a.workspaceTablesWidth(width)-2), full, compact,
+		fmt.Sprintf(" %s%s ", count, search)))
 }

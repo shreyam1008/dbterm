@@ -1,6 +1,6 @@
 //go:build windows
 
-package backup
+package persist
 
 import (
 	"errors"
@@ -9,7 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func tryLockAgentFile(file *os.File) (bool, error) {
+// TryLockFile attempts an exclusive advisory lock without blocking.
+func TryLockFile(file *os.File) (bool, error) {
 	var overlapped windows.Overlapped
 	err := windows.LockFileEx(
 		windows.Handle(file.Fd()),
@@ -28,7 +29,8 @@ func tryLockAgentFile(file *os.File) (bool, error) {
 	return false, err
 }
 
-func unlockAgentFile(file *os.File) error {
+// UnlockFile releases the advisory lock held by file.
+func UnlockFile(file *os.File) error {
 	var overlapped windows.Overlapped
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &overlapped)
 }

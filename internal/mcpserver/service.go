@@ -29,7 +29,7 @@ func newService(options Options) *service {
 		options.StoreLoader = config.LoadStore
 	}
 	if options.Connector == nil {
-		options.Connector = database.Connect
+		options.Connector = database.ConnectContext
 	}
 	maxRows := options.MaxRows
 	if maxRows <= 0 {
@@ -137,7 +137,7 @@ func (s *service) connect(ctx context.Context, cfg config.ConnectionConfig) (*sq
 		connectCfg.FilePath = readOnlyPath
 		connectCfg.ReadOnly = true
 	}
-	db, err := s.options.Connector(&connectCfg)
+	db, err := s.options.Connector(ctx, &connectCfg)
 	if err != nil {
 		cancel()
 		return nil, nil, nil, fmt.Errorf("connect to profile %q: %s", cfg.ID, redactError(err, cfg))

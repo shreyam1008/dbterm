@@ -294,13 +294,13 @@ func formatDatabaseTimezoneOffset(value time.Time) string {
 // preview formats only the visible text and leaves the owned result untouched.
 func (ref resultCellReference) preview() (string, tcell.Color) {
 	if ref.isNull {
-		return "NULL", overlay0
+		return "NULL (SQL)", overlay0
 	}
 
 	switch v := ref.rawValue.(type) {
 	case []byte:
 		if databaseByteValueIsText(ref.databaseType) {
-			return truncateForDisplay(ref.value, maxCellPreviewRunes), text
+			return resultValuePreview(ref.value, maxCellPreviewRunes), text
 		}
 		if len(v) == 0 {
 			return "BLOB 0 B (empty)", teal
@@ -318,7 +318,7 @@ func (ref resultCellReference) preview() (string, tcell.Color) {
 	case int64, float64:
 		return ref.value, teal
 	default:
-		return truncateForDisplay(ref.value, maxCellPreviewRunes), text
+		return resultValuePreview(ref.value, maxCellPreviewRunes), text
 	}
 }
 

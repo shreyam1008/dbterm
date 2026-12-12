@@ -242,10 +242,12 @@ func (a *App) showSettings() {
 		a.pages.AddPage(pageAgentSetup, modal, true, true)
 	})
 
-	form.AddInputField("Dashboard Health Checks", settings.DashboardHealthChecks, 48, nil, nil)
+	healthChecksInput := tview.NewInputField().SetLabel("Dashboard Health Checks").
+		SetText(settings.DashboardHealthChecks).SetFieldWidth(0)
+	form.AddFormItem(healthChecksInput)
 
 	for _, field := range fields {
-		form.AddInputField(field.Label, keymapFieldValue(settings, field.Action), 48, nil, nil)
+		form.AddInputField(field.Label, keymapFieldValue(settings, field.Action), 0, nil, nil)
 	}
 
 	footer := tview.NewTextView().
@@ -267,7 +269,7 @@ func (a *App) showSettings() {
 			updated.Keymap = map[string][]string{}
 		}
 
-		mode := strings.ToLower(strings.TrimSpace(formInputValue(form, "Dashboard Health Checks")))
+		mode := strings.ToLower(strings.TrimSpace(healthChecksInput.GetText()))
 		switch mode {
 		case "", "auto":
 			updated.DashboardHealthChecks = "auto"
@@ -324,7 +326,7 @@ func (a *App) showSettings() {
 				checkbox.SetChecked(defaults.AgentAccess.AllowProfileWrites)
 			}
 		}
-		setFormInputValue(form, "Dashboard Health Checks", defaults.DashboardHealthChecks)
+		healthChecksInput.SetText(defaults.DashboardHealthChecks)
 		for _, field := range fields {
 			setFormInputValueByLabel(form, field.Label, keymapFieldValue(defaults, field.Action))
 		}
@@ -336,7 +338,7 @@ func (a *App) showSettings() {
 	form.AddButton("Back", backToDashboard)
 	form.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
-		case tcell.KeyEscape, tcell.KeyBackspace, tcell.KeyBackspace2:
+		case tcell.KeyEscape:
 			backToDashboard()
 			return nil
 		case tcell.KeyCtrlS:

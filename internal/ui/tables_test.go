@@ -556,7 +556,7 @@ func TestTableNameCopyKeyUsesCopyLetterWithoutStealingLowercaseSearch(t *testing
 
 func TestTableContextHintsPrioritizePinAndSearch(t *testing.T) {
 	tables := tview.NewList()
-	app := &App{tables: tables, focusedPanel: tables}
+	app := &App{tables: tables, focusedPanel: tables, lastScreenW: 100, lastScreenH: 24}
 
 	for _, test := range []struct {
 		width int
@@ -578,6 +578,12 @@ func TestTableContextHintsPrioritizePinAndSearch(t *testing.T) {
 	app.updateTableListTitle()
 	if title := tables.GetTitle(); !strings.Contains(title, "Space") || !strings.Contains(title, iconPin) {
 		t.Fatalf("table title does not expose pin control: %q", title)
+	}
+	app.lastScreenW = 120
+	app.tableSearch = "order"
+	app.updateTableListTitle()
+	if title := tables.GetTitle(); !strings.Contains(title, "order") || tview.TaggedStringWidth(title) > app.workspaceTablesWidth(120)-2 {
+		t.Fatalf("compact table title obscures search: %q", title)
 	}
 }
 
@@ -641,6 +647,8 @@ func TestTableSidebarShowsActiveVisitedAndFilteredStates(t *testing.T) {
 	}
 	app := &App{
 		tables:             list,
+		lastScreenW:        100,
+		lastScreenH:        24,
 		tableIdentifiers:   map[int]string{0: "users", 1: "orders", 2: "logs"},
 		tableCount:         3,
 		selectedTable:      "users",

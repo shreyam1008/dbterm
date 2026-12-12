@@ -1,16 +1,13 @@
 package ui
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,13 +24,10 @@ const (
 
 	importCommandTimeout  = 30 * time.Minute
 	importOutputLineLimit = 220
-	importTailLineLimit   = 80
 
 	importLabelSQLPath     = "SQL File Path"
 	importLabelStopOnError = "Stop on first error"
 )
-
-var errImportCancelled = errors.New("sql import cancelled")
 
 type importClientRequirement struct {
 	binary string
@@ -97,8 +91,9 @@ func (a *App) showImportModalForConnection(cfg *config.ConnectionConfig, returnP
 		SetLabelColor(text).
 		SetFieldTextColor(text)
 
-	form.AddInputField(importLabelSQLPath, defaultPath, 76, nil, nil)
-	form.AddCheckbox(importLabelStopOnError, true, nil)
+	pathInput := tview.NewInputField().SetLabel(importLabelSQLPath).SetText(defaultPath).SetFieldWidth(0)
+	stopOnErrorInput := tview.NewCheckbox().SetLabel(importLabelStopOnError).SetChecked(true)
+	form.AddFormItem(pathInput).AddFormItem(stopOnErrorInput)
 
 	form.AddButton("Import", func() {
 		if a.isImportRunning() {
@@ -106,16 +101,14 @@ func (a *App) showImportModalForConnection(cfg *config.ConnectionConfig, returnP
 			return
 		}
 
-		rawPath := formInputValue(form, importLabelSQLPath)
-		sqlPath, err := resolveImportSQLPath(rawPath)
+		sqlPath, err := resolveImportSQLPath(pathInput.GetText())
 		if err != nil {
 			a.ShowAlert(fmt.Sprintf("%s %v", iconWarn, err), pageImportModal)
 			return
 		}
 
-		stopOnError := formCheckboxChecked(form, importLabelStopOnError)
 		a.pages.RemovePage(pageImportModal)
-		a.runSQLImport(targetCfg, sqlPath, stopOnError, returnPage)
+		a.runSQLImport(targetCfg, sqlPath, stopOnErrorInput.IsChecked(), returnPage)
 	})
 	form.AddButton("Cancel", func() {
 		a.pages.RemovePage(pageImportModal)
@@ -197,45 +190,53 @@ func (a *App) runSQLImport(cfg *config.ConnectionConfig, sqlPath string, stopOnE
 		defer cancel()
 		defer a.finishImportRun()
 
+		var isArchive bool
 		var runErr error
-		switch targetCfg.Type {
-		case config.PostgreSQL:
-			runErr = runPostgresSQLImport(ctx, targetCfg, sqlPath, stopOnError, appendOutput)
-		case config.MySQL:
-			runErr = runMySQLSQLImport(ctx, targetCfg, sqlPath, stopOnError, appendOutput)
-		default:
-			runErr = fmt.Errorf("SQL import is not supported for %s", targetCfg.TypeLabel())
+		if targetCfg.Type == config.PostgreSQL {
+			isArchive, runErr = inspectPostgresImportFile(ctx, sqlPath)
+		}
+		if runErr == nil {
+			runErr = backupcore.ImportSQL(ctx, *targetCfg, sqlPath, isArchive, stopOnError, appendOutput)
 		}
 
 		a.app.QueueUpdateDraw(func() {
 			a.pages.RemovePage(pageImportProgressModal)
 
 			if runErr != nil {
-				if errors.Is(runErr, errImportCancelled) {
-					a.ShowAlert(fmt.Sprintf("%s SQL import cancelled by user.\n\nType: %s\nDatabase: %s", iconWarn,
-						targetCfg.TypeLabel(), nonEmptyOr(targetCfg.Database, "database")), returnPage)
-					return
+				var missing *backupcore.ClientToolNotFound
+				switch {
+				case errors.Is(runErr, context.Canceled):
+					a.ShowAlert(fmt.Sprintf("%s SQL import cancelled. Statements that already committed remain applied.\n\nDatabase: %s", iconWarn, tview.Escape(targetCfg.Database)), returnPage)
+				case errors.Is(runErr, context.DeadlineExceeded):
+					a.ShowAlert(fmt.Sprintf("%s SQL import timed out after %s. Check the target before retrying.", iconWarn, importCommandTimeout.Round(time.Minute)), returnPage)
+				case errors.As(runErr, &missing):
+					a.ShowAlert(fmt.Sprintf("%s %s\n\n%s", iconWarn, tview.Escape(runErr.Error()), tview.Escape(importClientSetupHint(missing.Name))), returnPage)
+				default:
+					a.ShowAlert(fmt.Sprintf("%s SQL import failed:\n\n%s", iconFail, tview.Escape(runErr.Error())), returnPage)
 				}
-				a.ShowAlert(fmt.Sprintf("%s SQL import failed:\n\n%v", iconFail, runErr), returnPage)
 				return
 			}
 
+			finished := buildImportCompletionMessage(targetCfg, sqlPath, stopOnError)
 			if a.shouldRefreshAfterImport(targetCfg) {
 				a.refreshDataAsyncWithCallbacks(refreshDataCallbacks{
 					onSuccess: func() {
-						a.ShowAlert(buildImportSuccessMessage(targetCfg, sqlPath, returnPage, true), returnPage)
+						a.ShowAlert(finished+"\nWorkspace: refreshed", returnPage)
 					},
 					onCancel: func() {
-						a.ShowAlert(fmt.Sprintf("%s SQL import completed. Workspace refresh was canceled.\n\nThe data was imported successfully; press Ctrl+F5 when you are ready to refresh.", iconInfo), returnPage)
+						a.ShowAlert(finished+"\n\nWorkspace refresh canceled. Press Ctrl+F5 to refresh.", returnPage)
 					},
 					onError: func(refreshErr error) {
-						a.ShowAlert(fmt.Sprintf("%s SQL import completed, but refresh failed:\n\n%v", iconWarn, refreshErr), returnPage)
+						a.ShowAlert(finished+"\n\nWorkspace refresh failed:\n"+tview.Escape(refreshErr.Error()), returnPage)
 					},
 				})
 				return
 			}
 
-			a.ShowAlert(buildImportSuccessMessage(targetCfg, sqlPath, returnPage, false), returnPage)
+			if returnPage == "dashboard" {
+				finished += "\nTip: Press Enter on this connection to inspect imported data."
+			}
+			a.ShowAlert(finished, returnPage)
 		})
 	}()
 }
@@ -336,6 +337,9 @@ func validateImportTarget(cfg *config.ConnectionConfig) (*config.ConnectionConfi
 	if target.Type != config.PostgreSQL && target.Type != config.MySQL {
 		return nil, fmt.Errorf("SQL import is supported for PostgreSQL and MySQL only")
 	}
+	if target.ReadOnly {
+		return nil, fmt.Errorf("SQL import is disabled for profiles marked read-only")
+	}
 
 	if target.Database == "" {
 		return nil, fmt.Errorf("this is a server login without a selected database. Press A on it in Dashboard, open a database, then open Import from the workspace")
@@ -373,19 +377,6 @@ func importClientStatusText(dbType config.DBType) string {
 	}
 
 	return fmt.Sprintf(" [red]%s missing[-] ([#a6adc8]%s[-])  │  [yellow]Install once to enable import[-]", req.label, req.binary)
-}
-
-func ensureImportClientAvailable(dbType config.DBType) error {
-	req, err := importClientRequirementForType(dbType)
-	if err != nil {
-		return err
-	}
-
-	if _, lookErr := exec.LookPath(req.binary); lookErr != nil {
-		return fmt.Errorf("%s not found in PATH (required binary: %s).\n\n%s", req.label, req.binary, importClientSetupHint(req.binary))
-	}
-
-	return nil
 }
 
 func importClientSetupHint(binary string) string {
@@ -545,180 +536,17 @@ func normalizeImportPort(cfg *config.ConnectionConfig) string {
 	return ""
 }
 
-func buildImportSuccessMessage(cfg *config.ConnectionConfig, sqlPath, returnPage string, refreshedWorkspace bool) string {
-	msg := fmt.Sprintf("%s SQL import complete.\n\nType: %s\nDatabase: %s\nFile: %s",
-		iconSuccess,
-		cfg.TypeLabel(),
-		nonEmptyOr(cfg.Database, "database"),
-		sqlPath,
-	)
-
-	if refreshedWorkspace {
-		msg += "\nWorkspace: refreshed"
-		return msg
-	}
-
-	if returnPage == "dashboard" {
-		msg += "\nTip: Press Enter on this connection to inspect imported data."
-	}
-	return msg
-}
-
-func mapImportCommandError(ctx context.Context, clientName, tailOutput string, runErr error) error {
-	if runErr == nil {
-		return nil
-	}
-
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return errImportCancelled
-	}
-
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%s import timed out after %s", clientName, importCommandTimeout.Round(time.Minute))
-	}
-
-	detail := strings.TrimSpace(tailOutput)
-	if detail == "" {
-		detail = runErr.Error()
-	}
-	return fmt.Errorf("%s import failed: %s", clientName, detail)
-}
-
-func runPostgresSQLImport(ctx context.Context, cfg *config.ConnectionConfig, sqlPath string, stopOnError bool, emit func(string)) error {
-	isArchive, err := inspectPostgresImportFile(ctx, sqlPath)
-	if err != nil {
-		return err
-	}
-	if isArchive {
-		return runPostgresArchiveImport(ctx, cfg, sqlPath, stopOnError, emit)
-	}
-	if err := ensureImportClientAvailable(config.PostgreSQL); err != nil {
-		return err
-	}
-
-	database := strings.TrimSpace(cfg.Database)
-	if database == "" {
-		return fmt.Errorf("active PostgreSQL connection is missing a database name")
-	}
-
-	args := []string{
-		"--host", nonEmptyOr(cfg.Host, "localhost"),
-		"--port", defaultPortFor(cfg),
-		"--dbname", database,
-	}
-	if user := strings.TrimSpace(cfg.User); user != "" {
-		args = append(args, "--username", user)
-	}
-	if stopOnError {
-		args = append(args, "--set", "ON_ERROR_STOP=1")
-	}
-	if strings.TrimSpace(cfg.Password) == "" {
-		args = append(args, "--no-password")
-	}
-	args = append(args, "--file", sqlPath)
-
-	emitImportCommand(emit, "psql", args, "")
-
-	cmd := exec.CommandContext(ctx, "psql", args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	if cfg.Password != "" {
-		cmd.Env = append(cmd.Env, "PGPASSWORD="+cfg.Password)
-	}
-	if cfg.SSLMode != "" {
-		cmd.Env = append(cmd.Env, "PGSSLMODE="+cfg.SSLMode)
-	}
-
-	tail, err := runStreamingCommand(cmd, emit, importTailLineLimit)
-	return mapImportCommandError(ctx, "psql", tail, err)
-}
-
-func runPostgresArchiveImport(ctx context.Context, cfg *config.ConnectionConfig, dumpPath string, stopOnError bool, emit func(string)) error {
-	if _, err := exec.LookPath("pg_restore"); err != nil {
-		return fmt.Errorf("PostgreSQL restore tool not found in PATH (required binary: pg_restore).\n\n%s", importClientSetupHint("pg_restore"))
-	}
-
-	database := strings.TrimSpace(cfg.Database)
-	if database == "" {
-		return fmt.Errorf("active PostgreSQL connection is missing a database name")
-	}
-
-	args := postgresArchiveImportArgs(cfg, dumpPath, stopOnError)
-
-	emitImportCommand(emit, "pg_restore", args, "")
-
-	cmd := exec.CommandContext(ctx, "pg_restore", args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	if cfg.Password != "" {
-		cmd.Env = append(cmd.Env, "PGPASSWORD="+cfg.Password)
-	}
-	if cfg.SSLMode != "" {
-		cmd.Env = append(cmd.Env, "PGSSLMODE="+cfg.SSLMode)
-	}
-
-	tail, err := runStreamingCommand(cmd, emit, importTailLineLimit)
-	return mapImportCommandError(ctx, "pg_restore", tail, err)
-}
-
-func postgresArchiveImportArgs(cfg *config.ConnectionConfig, dumpPath string, stopOnError bool) []string {
-	args := []string{
-		"--host", nonEmptyOr(cfg.Host, "localhost"),
-		"--port", defaultPortFor(cfg),
-		"--dbname", strings.TrimSpace(cfg.Database),
-		"--no-owner",
-		"--no-privileges",
-	}
-	if user := strings.TrimSpace(cfg.User); user != "" {
-		args = append(args, "--username", user)
-	}
-	if stopOnError {
-		args = append(args, "--exit-on-error")
-	}
-	if strings.TrimSpace(cfg.Password) == "" {
-		args = append(args, "--no-password")
-	}
-	args = append(args, dumpPath)
-	return args
-}
-
-func runMySQLSQLImport(ctx context.Context, cfg *config.ConnectionConfig, sqlPath string, stopOnError bool, emit func(string)) error {
-	if err := ensureImportClientAvailable(config.MySQL); err != nil {
-		return err
-	}
-
-	database := strings.TrimSpace(cfg.Database)
-	if database == "" {
-		return fmt.Errorf("active MySQL connection is missing a database name")
-	}
-
-	inputFile, err := os.Open(sqlPath)
-	if err != nil {
-		return fmt.Errorf("could not open SQL file %q: %w", sqlPath, err)
-	}
-	defer inputFile.Close()
-
-	args := []string{
-		fmt.Sprintf("--host=%s", nonEmptyOr(cfg.Host, "localhost")),
-		fmt.Sprintf("--port=%s", defaultPortFor(cfg)),
-		fmt.Sprintf("--database=%s", database),
-	}
-	if user := strings.TrimSpace(cfg.User); user != "" {
-		args = append(args, fmt.Sprintf("--user=%s", user))
-	}
+func buildImportCompletionMessage(cfg *config.ConnectionConfig, sqlPath string, stopOnError bool) string {
+	title := iconSuccess + " SQL import complete."
 	if !stopOnError {
-		args = append(args, "--force")
+		title = iconInfo + " SQL import finished.\n\nStop on first error was off. Some statements may have failed."
 	}
-
-	emitImportCommand(emit, "mysql", args, sqlPath)
-
-	cmd := exec.CommandContext(ctx, "mysql", args...)
-	cmd.Stdin = inputFile
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	if cfg.Password != "" {
-		cmd.Env = append(cmd.Env, "MYSQL_PWD="+cfg.Password)
-	}
-
-	tail, err := runStreamingCommand(cmd, emit, importTailLineLimit)
-	return mapImportCommandError(ctx, "mysql", tail, err)
+	return fmt.Sprintf("%s\n\nType: %s\nDatabase: %s\nFile: %s",
+		title,
+		cfg.TypeLabel(),
+		tview.Escape(nonEmptyOr(cfg.Database, "database")),
+		tview.Escape(sqlPath),
+	)
 }
 
 func resolveImportSQLPath(rawPath string) (string, error) {
@@ -744,8 +572,8 @@ func resolveImportSQLPath(rawPath string) (string, error) {
 		}
 		return "", fmt.Errorf("could not access SQL file %s: %w", cleaned, err)
 	}
-	if info.IsDir() {
-		return "", fmt.Errorf("SQL file path points to a directory: %s", cleaned)
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("SQL input must be a regular file: %s", cleaned)
 	}
 
 	f, err := os.Open(cleaned)
@@ -778,10 +606,6 @@ func inspectPostgresImportFile(ctx context.Context, path string) (bool, error) {
 	}
 }
 
-func isPostgresArchiveDump(path string) (bool, error) {
-	return inspectPostgresImportFile(context.Background(), path)
-}
-
 func expandHomePath(path string) (string, error) {
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~\\") {
 		home, err := os.UserHomeDir()
@@ -794,98 +618,6 @@ func expandHomePath(path string) (string, error) {
 		return filepath.Join(home, path[2:]), nil
 	}
 	return path, nil
-}
-
-func emitImportCommand(emit func(string), name string, args []string, stdinPath string) {
-	if emit == nil {
-		return
-	}
-	emit("$ " + formatImportCommand(name, args, stdinPath))
-}
-
-func formatImportCommand(name string, args []string, stdinPath string) string {
-	parts := make([]string, 0, len(args)+1)
-	parts = append(parts, name)
-	for _, arg := range args {
-		parts = append(parts, strconv.Quote(arg))
-	}
-
-	cmd := strings.Join(parts, " ")
-	if strings.TrimSpace(stdinPath) != "" {
-		cmd += " < " + strconv.Quote(stdinPath)
-	}
-	return cmd
-}
-
-func runStreamingCommand(cmd *exec.Cmd, emit func(string), tailLimit int) (string, error) {
-	pipeReader, pipeWriter := io.Pipe()
-	cmd.Stdout = pipeWriter
-	cmd.Stderr = pipeWriter
-
-	tail := newCommandOutputTail(tailLimit)
-
-	if err := cmd.Start(); err != nil {
-		_ = pipeWriter.Close()
-		_ = pipeReader.Close()
-		return "", err
-	}
-
-	scanDone := make(chan error, 1)
-	go func() {
-		scanner := bufio.NewScanner(pipeReader)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			line := strings.TrimRight(scanner.Text(), "\r")
-			tail.Add(line)
-			if emit != nil {
-				emit(line)
-			}
-		}
-		scanDone <- scanner.Err()
-	}()
-
-	waitErr := cmd.Wait()
-	_ = pipeWriter.Close()
-	scanErr := <-scanDone
-	_ = pipeReader.Close()
-
-	if scanErr != nil {
-		msg := fmt.Sprintf("output stream error: %v", scanErr)
-		tail.Add(msg)
-		if emit != nil {
-			emit(msg)
-		}
-		if waitErr == nil {
-			waitErr = scanErr
-		}
-	}
-
-	return tail.String(), waitErr
-}
-
-type commandOutputTail struct {
-	lines []string
-	limit int
-}
-
-func newCommandOutputTail(limit int) *commandOutputTail {
-	if limit < 1 {
-		limit = 1
-	}
-	return &commandOutputTail{limit: limit}
-}
-
-func (t *commandOutputTail) Add(line string) {
-	if len(t.lines) >= t.limit {
-		copy(t.lines, t.lines[1:])
-		t.lines[t.limit-1] = line
-		return
-	}
-	t.lines = append(t.lines, line)
-}
-
-func (t *commandOutputTail) String() string {
-	return strings.TrimSpace(strings.Join(t.lines, "\n"))
 }
 
 type rollingImportOutput struct {

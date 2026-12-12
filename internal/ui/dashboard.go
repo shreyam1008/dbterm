@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
@@ -33,7 +34,7 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 		"[#a6adc8]PostgreSQL · MySQL/MariaDB · SQLite · Turso · Cloudflare D1[-]",
 		tview.Escape(a.buildInfo.Version)))
 
-	openNew := func() { a.showConnectionForm(nil, -1) }
+	openNew := func() { a.showConnectionForm(nil) }
 
 	// ── Connection List ──
 	connList := tview.NewList().ShowSecondaryText(true)
@@ -105,8 +106,21 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 		}
 		a.pages.RemovePage("dashboard")
 		a.pages.ShowPage("main")
-		a.app.SetFocus(a.queryInput)
+		a.restorePageFocus("main", nil)
 		return true
+	}
+	selectedProfile := func() (config.ConnectionConfig, bool) {
+		row := connList.GetCurrentItem()
+		if row < 0 || row >= len(connections) {
+			return config.ConnectionConfig{}, false
+		}
+		index := a.store.ConnectionIndex(connections[row].ID)
+		if index < 0 {
+			a.showDashboard()
+			a.ShowAlert("This saved connection was removed. The Dashboard has been refreshed.", "dashboard")
+			return config.ConnectionConfig{}, false
+		}
+		return a.store.Connections[index], true
 	}
 
 	// ── Key Handling ──
@@ -116,12 +130,10 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 				a.ShowAlert(fmt.Sprintf("%s Save a connection first, then press Ctrl+B to schedule it.", iconInfo), "dashboard")
 				return
 			}
-			index := connList.GetCurrentItem()
-			if index < 0 || index >= connCount {
-				a.ShowAlert(fmt.Sprintf("%s Highlight a saved connection first.", iconInfo), "dashboard")
+			connection, ok := selectedProfile()
+			if !ok {
 				return
 			}
-			connection := a.store.Connections[index]
 			a.showBackupCenter()
 			if a.pages.HasPage(pageBackupCenter) {
 				a.showBackupJobFormForConnection(nil, connection.ID)
@@ -134,13 +146,10 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 				return
 			}
 
-			idx := connList.GetCurrentItem()
-			if idx < 0 || idx >= connCount {
-				a.ShowAlert(fmt.Sprintf("%s Select a connection first, then press I to import.", iconInfo), "dashboard")
+			cfg, ok := selectedProfile()
+			if !ok {
 				return
 			}
-
-			cfg := a.store.Connections[idx]
 			a.showImportModalForConnection(&cfg, "dashboard")
 		}
 
@@ -176,28 +185,22 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 					a.ShowAlert(fmt.Sprintf("%s Save a connection first, then press A to add another database from its server.", iconInfo), "dashboard")
 					return nil
 				}
-				idx := connList.GetCurrentItem()
-				if idx >= 0 && idx < connCount {
-					a.browseDatabasesForSavedConnection(idx)
+				if conn, ok := selectedProfile(); ok {
+					a.browseDatabasesForSavedConnection(conn)
 				}
 				return nil
 			case 'e', 'E':
 				if connCount > 0 {
-					idx := connList.GetCurrentItem()
-					if idx >= 0 && idx < connCount {
-						conn := a.store.Connections[idx]
-						a.showConnectionForm(&conn, idx)
+					if conn, ok := selectedProfile(); ok {
+						a.showConnectionForm(&conn)
 					}
 				} else {
 					a.ShowAlert(fmt.Sprintf("%s No connections to edit.\n\nPress N to create one.", iconInfo), "dashboard")
 				}
 				return nil
 			case 'd', 'D':
-				if connCount > 0 {
-					idx := connList.GetCurrentItem()
-					if idx >= 0 && idx < connCount {
-						a.confirmDelete(idx)
-					}
+				if conn, ok := selectedProfile(); ok {
+					a.confirmDelete(conn)
 				}
 				return nil
 			case 'q', 'Q':
@@ -219,7 +222,12 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 				a.showBackupCenter()
 				return nil
 			case 'r', 'R':
-				// Reopen dashboard to refresh live availability checks, bypassing manual mode and cache.
+				store, err := config.LoadStore()
+				if err != nil {
+					a.ShowAlert(fmt.Sprintf("%s Could not reload saved connections:\n\n%s", iconWarn, tview.Escape(err.Error())), "dashboard")
+					return nil
+				}
+				a.store = store
 				a.pages.RemovePage("dashboard")
 				a.showDashboardWithHealthChecks(true)
 				return nil
@@ -236,9 +244,8 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 		}
 
 		if event.Key() == tcell.KeyEnter && connCount > 0 {
-			idx := connList.GetCurrentItem()
-			if idx >= 0 && idx < connCount {
-				a.connectToSaved(idx)
+			if conn, ok := selectedProfile(); ok {
+				a.connectWithConfig(&conn)
 			}
 			return nil
 		}
@@ -256,8 +263,7 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 }
 
 // confirmDelete shows a confirmation modal before deleting
-func (a *App) confirmDelete(index int) {
-	conn := a.store.Connections[index]
+func (a *App) confirmDelete(conn config.ConnectionConfig) {
 	backupWarning := ""
 	if conn.ID != "" {
 		if backupStore, err := a.ensureBackupStore(); err != nil {
@@ -281,7 +287,7 @@ func (a *App) confirmDelete(index int) {
 		AddButtons([]string{"  Delete  ", "  Cancel  "}).
 		SetDoneFunc(func(buttonIndex int, buttonLabel string) {
 			if buttonIndex == 0 {
-				if err := a.store.Delete(index); err != nil {
+				if err := a.store.Delete(conn.ID); err != nil {
 					a.pages.RemovePage("confirmDelete")
 					a.ShowAlert(fmt.Sprintf("Could not delete connection:\n\n%v", err), "dashboard")
 					return
@@ -297,12 +303,6 @@ func (a *App) confirmDelete(index int) {
 		SetTextColor(text)
 
 	a.pages.AddPage("confirmDelete", modal, true, true)
-}
-
-// connectToSaved connects to a saved config by index
-func (a *App) connectToSaved(index int) {
-	conn := a.store.Connections[index]
-	a.connectWithConfig(&conn, index)
 }
 
 // formatTimeAgo returns a human-readable relative time string
@@ -342,19 +342,25 @@ func dashboardConnectionLabel(conn config.ConnectionConfig) string {
 		activity = "[green]ACTIVE[-]"
 	}
 
-	var typeTag string
-	switch conn.Type {
-	case config.PostgreSQL:
-		typeTag = "[#89b4fa]PG[-]"
-	case config.MySQL:
-		typeTag = "[#f9e2af]MY[-]"
-	case config.SQLite:
-		typeTag = "[#a6e3a1]SL[-]"
-	default:
-		typeTag = "[#6c7086]DB[-]"
-	}
-
+	_, typeTag := connectionEngineLabels(conn.Type)
 	return fmt.Sprintf(" %s  %s  %s %s  %s", statusIcon, typeTag, iconConnect, tview.Escape(conn.Name), activity)
+}
+
+func connectionEngineLabels(engine config.DBType) (label, tag string) {
+	switch engine {
+	case config.PostgreSQL:
+		return "[#89b4fa]⬢ PostgreSQL[-]", "[#89b4fa]PG[-]"
+	case config.MySQL:
+		return "[#f9e2af]⬡ MySQL[-]", "[#f9e2af]MY[-]"
+	case config.SQLite:
+		return "[#a6e3a1]◆ SQLite[-]", "[#a6e3a1]SL[-]"
+	case config.Turso:
+		return "[#94e2d5]Turso[-]", "[#94e2d5]TU[-]"
+	case config.CloudflareD1:
+		return "[#fab387]Cloudflare D1[-]", "[#fab387]D1[-]"
+	default:
+		return "[#a6adc8]Database[-]", "[#a6adc8]DB[-]"
+	}
 }
 
 func dashboardConnectionDetail(conn config.ConnectionConfig) string {
@@ -392,13 +398,13 @@ type dashboardHealthCacheEntry struct {
 
 var dashboardHealthCache = struct {
 	sync.Mutex
-	items map[string]dashboardHealthCacheEntry
-}{items: map[string]dashboardHealthCacheEntry{}}
+	items map[[sha256.Size]byte]dashboardHealthCacheEntry
+}{items: map[[sha256.Size]byte]dashboardHealthCacheEntry{}}
 
 const dashboardHealthCacheTTL = 45 * time.Second
 
-func dashboardHealthCacheKey(conn config.ConnectionConfig) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s", conn.Name, conn.Type, conn.Host, conn.Port, conn.Database, conn.User, conn.FilePath)
+func dashboardHealthCacheKey(conn config.ConnectionConfig) [sha256.Size]byte {
+	return sha256.Sum256([]byte(string(conn.Type) + "\x00" + conn.BuildConnString()))
 }
 
 func dashboardConnectionReachableCached(conn config.ConnectionConfig, timeout time.Duration, force bool) bool {

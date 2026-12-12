@@ -67,7 +67,7 @@ func loadForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBT
 	case config.MySQL:
 		return loadMySQLForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		return loadSQLiteForeignKeyReferences(ctx, db, dbType, tableOnly)
+		return loadSQLiteForeignKeyReferences(ctx, db, dbType, tableName)
 	default:
 		return nil, fmt.Errorf("foreign-key navigation is not supported for %s", dbType)
 	}
@@ -158,7 +158,7 @@ ORDER BY constraint_name, ordinal_position`, schemaName, tableName)
 }
 
 func loadSQLiteForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, tableName string) ([]foreignKeyReference, error) {
-	if strings.TrimSpace(tableName) == "" {
+	if tableName == "" {
 		return nil, fmt.Errorf("table name is required")
 	}
 	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA foreign_key_list(%s)", quoteIdentifier(dbType, tableName)))
@@ -201,11 +201,10 @@ func sortedForeignKeyReferences(refs []foreignKeyReference) []foreignKeyReferenc
 }
 
 func foreignKeysForColumn(refs []foreignKeyReference, column string) []foreignKeyReference {
-	column = strings.TrimSpace(column)
 	exactMatches := make([]foreignKeyReference, 0, 1)
 	for _, ref := range refs {
 		for _, component := range ref.columns {
-			if strings.TrimSpace(component.localColumn) == column {
+			if component.localColumn == column {
 				exactMatches = append(exactMatches, ref)
 				break
 			}
@@ -222,7 +221,7 @@ func foreignKeysForColumn(refs []foreignKeyReference, column string) []foreignKe
 	spellings := make(map[string]struct{})
 	for _, ref := range refs {
 		for _, component := range ref.columns {
-			localColumn := strings.TrimSpace(component.localColumn)
+			localColumn := component.localColumn
 			if strings.EqualFold(localColumn, column) {
 				spellings[localColumn] = struct{}{}
 				foldedMatches = append(foldedMatches, ref)
@@ -242,7 +241,7 @@ func (a *App) captureForeignKeyRowValues(row int) map[string]foreignKeyRowValue 
 		return values
 	}
 	for column := 0; column < a.results.GetColumnCount(); column++ {
-		name := strings.TrimSpace(a.resultColumnName(column))
+		name := a.resultColumnName(column)
 		if name == "" {
 			continue
 		}
@@ -253,14 +252,13 @@ func (a *App) captureForeignKeyRowValues(row int) map[string]foreignKeyRowValue 
 }
 
 func foreignKeyRowValueForColumn(values map[string]foreignKeyRowValue, column string) (foreignKeyRowValue, bool) {
-	column = strings.TrimSpace(column)
 	if value, ok := values[column]; ok {
 		return value, true
 	}
 	var match foreignKeyRowValue
 	found := false
 	for name, value := range values {
-		if !strings.EqualFold(strings.TrimSpace(name), column) {
+		if !strings.EqualFold(name, column) {
 			continue
 		}
 		if found {
@@ -289,13 +287,13 @@ func resultReferenceQueryValue(cell *tview.TableCell) (any, bool) {
 }
 
 func foreignKeyTargetPredicates(ref foreignKeyReference, rowValues map[string]foreignKeyRowValue) ([]resultFilterPredicate, error) {
-	if strings.TrimSpace(ref.targetTable) == "" || len(ref.columns) == 0 {
+	if ref.targetTable == "" || len(ref.columns) == 0 {
 		return nil, fmt.Errorf("foreign key target is incomplete")
 	}
 	predicates := make([]resultFilterPredicate, 0, len(ref.columns))
 	for _, component := range ref.columns {
-		localColumn := strings.TrimSpace(component.localColumn)
-		targetColumn := strings.TrimSpace(component.targetColumn)
+		localColumn := component.localColumn
+		targetColumn := component.targetColumn
 		if localColumn == "" || targetColumn == "" {
 			return nil, fmt.Errorf("foreign key column mapping is incomplete")
 		}

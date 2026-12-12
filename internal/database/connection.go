@@ -15,6 +15,12 @@ import (
 
 // Connect opens a database connection, verifies it, and configures a small pool.
 func Connect(cfg *config.ConnectionConfig) (*sql.DB, error) {
+	return ConnectContext(context.Background(), cfg)
+}
+
+// ConnectContext bounds the connection check by both the caller's context and
+// the normal connection timeout.
+func ConnectContext(ctx context.Context, cfg *config.ConnectionConfig) (*sql.DB, error) {
 	driver := cfg.DriverName()
 	connStr := cfg.BuildConnString()
 
@@ -32,10 +38,13 @@ func Connect(cfg *config.ConnectionConfig) (*sql.DB, error) {
 	db.SetConnMaxIdleTime(90 * time.Second)
 	db.SetConnMaxLifetime(5 * time.Minute)
 
-	pingCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	if err := db.PingContext(pingCtx); err != nil {
 		db.Close()
+		if cfg.Host == "" {
+			return nil, fmt.Errorf("could not reach %s: %w", cfg.TypeLabel(), err)
+		}
 		return nil, fmt.Errorf("could not reach %s at %s: %w", cfg.TypeLabel(), cfg.Host, err)
 	}
 

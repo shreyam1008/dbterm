@@ -48,15 +48,11 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 	index := -1
 	var existing config.ConnectionConfig
 	if !created {
-		for i, connection := range store.Connections {
-			if connection.ID == input.ID {
-				index, existing = i, connection
-				break
-			}
-		}
+		index = store.ConnectionIndex(input.ID)
 		if index < 0 {
 			return saveProfileOutput{}, fmt.Errorf("connection profile %q not found [%s]", input.ID, auditID)
 		}
+		existing = store.Connections[index]
 		if _, err := s.resolveConnection(input.ID); err != nil {
 			return saveProfileOutput{}, fmt.Errorf("profile %q is outside the configured MCP scope [%s]", input.ID, auditID)
 		}
@@ -92,7 +88,7 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 
 	// Refuse to persist credentials that do not connect. Connector errors are
 	// scrubbed before returning and the raw input is never logged.
-	db, err := s.options.Connector(&candidate)
+	db, err := s.options.Connector(ctx, &candidate)
 	if err != nil {
 		s.logAudit(auditID, "save_connection_profile", input.ID, "error", "connection validation failed", started)
 		return saveProfileOutput{}, fmt.Errorf("connection validation failed [%s]: %s", auditID, redactError(err, candidate))
@@ -101,7 +97,7 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 	if created {
 		err = store.Add(candidate)
 	} else {
-		err = store.Update(index, candidate)
+		index, err = store.Update(existing, candidate)
 	}
 	if err != nil {
 		s.logAudit(auditID, "save_connection_profile", input.ID, "error", "persistence failed", started)

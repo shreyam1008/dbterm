@@ -162,7 +162,7 @@ The Dashboard owns saved logins, health checks, update access, and entry points 
 | `A` | Browse every database visible through the highlighted PostgreSQL/MySQL server login |
 | `N` / `E` / `D` | New, edit, or delete a connection |
 | `O` | Connect a SQLite file using the preselected form |
-| `R` | Run fresh connection health checks |
+| `R` | Reload saved profiles and run fresh connection health checks |
 | `Ctrl+B` | Create a scheduled backup plan with the highlighted connection preselected |
 | `B` | Open Backup Center |
 | `I` | Import SQL into the highlighted PostgreSQL/MySQL connection |
@@ -277,7 +277,7 @@ The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cell
 
 ## Import SQL and export CSV
 
-`Alt+I` imports a PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
+`Alt+I` imports a trusted PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Profiles marked read-only cannot import. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
 
 `Alt+E` exports one of three scopes:
 

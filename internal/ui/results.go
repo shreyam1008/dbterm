@@ -123,7 +123,7 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 
 	selectedTable := a.selectedTable
 	dbType := a.dbType
-	quotedTable := quoteIdentifier(dbType, selectedTable)
+	quotedTable := quoteRelationIdentifier(dbType, selectedTable)
 	requestedLimit := a.effectiveResultLimit()
 	columnCount := 0
 	if selectedTable == a.activeTable && a.tableResultsActive {
@@ -215,9 +215,9 @@ func (a *App) resetCurrentResultPosition() {
 	if a == nil {
 		return
 	}
-	table := strings.TrimSpace(a.activeTable)
+	table := a.activeTable
 	if table == "" {
-		table = strings.TrimSpace(a.selectedTable)
+		table = a.selectedTable
 	}
 	if table != "" && a.resultPositions != nil {
 		delete(a.resultPositions, table)
@@ -352,7 +352,6 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 	}
 	a.visitedTables[request.selectedTable] = true
 	a.refreshTableSidebarState()
-	a.queryStart = request.startedAt
 	if a.sortColumn >= len(snapshot.columnNames) {
 		a.resetSort()
 	} else if a.sortColumn != -1 {
@@ -454,7 +453,7 @@ func (a *App) runTableResultRequestAsync(request *tableResultRequest, loadingTex
 func (a *App) paginatedResultTitle(rowCount int, elapsed time.Duration) string {
 	limit := a.currentPageLimit()
 	base := fmt.Sprintf(" %s [yellow]%s[-]%s — [green]%d rows[-] in [teal]%s[-]",
-		iconResults, a.selectedTable, a.resultFilterBadge(), rowCount, formatDuration(elapsed))
+		iconResults, tview.Escape(a.selectedTable), a.resultFilterBadge(), rowCount, formatDuration(elapsed))
 
 	if limit > 0 && a.totalRowCount >= 0 {
 		page := (a.pageOffset / limit) + 1
@@ -490,7 +489,7 @@ func (a *App) serverSortColumnName() string {
 	if cell == nil {
 		return ""
 	}
-	if name, ok := cell.GetReference().(string); ok && strings.TrimSpace(name) != "" {
+	if name, ok := cell.GetReference().(string); ok && name != "" {
 		return name
 	}
 	return stripSortIndicator(cell.Text)
@@ -679,24 +678,20 @@ func resolvedResultLimit(requestedLimit, columnCount int) int {
 }
 
 func quoteIdentifier(dbType config.DBType, identifier string) string {
-	parts := strings.Split(identifier, ".")
-	quoted := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		switch dbType {
-		case config.MySQL:
-			quoted = append(quoted, "`"+strings.ReplaceAll(part, "`", "``")+"`")
-		default:
-			quoted = append(quoted, `"`+strings.ReplaceAll(part, `"`, `""`)+`"`)
+	if dbType == config.MySQL {
+		return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
+	}
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+}
+
+func quoteRelationIdentifier(dbType config.DBType, identifier string) string {
+	if dbType == config.PostgreSQL || dbType == config.MySQL {
+		namespace, name := splitQualifiedIdentifier(identifier)
+		if namespace != "" {
+			return quoteIdentifier(dbType, namespace) + "." + quoteIdentifier(dbType, name)
 		}
 	}
-	if len(quoted) == 0 {
-		return identifier
-	}
-	return strings.Join(quoted, ".")
+	return quoteIdentifier(dbType, identifier)
 }
 
 func (a *App) hasResultDataRows() bool {

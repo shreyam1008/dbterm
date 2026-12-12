@@ -67,9 +67,9 @@ func (a *App) showChangeProfiler() {
 			active++
 		}
 	}
-	header.SetText(fmt.Sprintf("\n[::b][#cba6f7]Checkpoints[-][-]\n[#a6adc8]%d saved  │  %d active  │  incremental journals or explicit snapshots[-]", len(anchors), active))
+	header.SetText(fmt.Sprintf("\n[::b][#cba6f7]Change Profiler · Checkpoints[-][-]\n[#a6adc8]%d saved  │  %d active  │  incremental journals or explicit snapshots[-]", len(anchors), active))
 
-	list := tview.NewList().ShowSecondaryText(true)
+	list := tview.NewList().ShowSecondaryText(true).SetSelectedFocusOnly(true)
 	list.SetBorder(true).SetTitle(fmt.Sprintf(" Anchors (%d) ", len(anchors))).SetTitleColor(mauve).SetBorderColor(surface1)
 	list.SetBackgroundColor(bg)
 	list.SetMainTextColor(text).SetSecondaryTextColor(subtext0)
@@ -92,9 +92,18 @@ func (a *App) showChangeProfiler() {
 		}
 	}
 
-	detail := tview.NewTextView().SetDynamicColors(true).SetWrap(true).SetWordWrap(true)
+	detail := tview.NewTextView().SetDynamicColors(true).SetScrollable(true).SetWrap(true).SetWordWrap(true)
 	detail.SetBorder(true).SetTitle(" Selected Anchor ").SetTitleColor(mauve).SetBorderColor(surface1).SetBackgroundColor(mantle)
+	list.SetFocusFunc(func() {
+		list.SetBorderColor(blue)
+		detail.SetBorderColor(surface1)
+	})
+	detail.SetFocusFunc(func() {
+		list.SetBorderColor(surface1)
+		detail.SetBorderColor(blue)
+	})
 	updateDetail := func(index int) {
+		detail.ScrollToBeginning()
 		if index < 0 || index >= len(anchors) {
 			detail.SetText(" [#89b4fa]N[-] starts a named anchor on the current database.\n [#a6adc8]Risky or keyless tables require explicit selection before capture.[-]")
 			return
@@ -172,9 +181,24 @@ func (a *App) showChangeProfiler() {
 			a.showProfilerReport(anchors[index])
 		}
 	})
-	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyEscape {
+	handleNavigation := func(event *tcell.EventKey) *tcell.EventKey {
+		switch event.Key() {
+		case tcell.KeyEscape:
 			closeCenter()
+			return nil
+		case tcell.KeyTab, tcell.KeyBacktab:
+			if list.HasFocus() {
+				a.app.SetFocus(detail)
+			} else {
+				a.app.SetFocus(list)
+			}
+			return nil
+		}
+		return event
+	}
+	detail.SetInputCapture(handleNavigation)
+	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if handleNavigation(event) == nil {
 			return nil
 		}
 		shortcut, ok := plainShortcutRune(event)
@@ -209,9 +233,19 @@ func (a *App) showChangeProfiler() {
 		return event
 	})
 
+	body := tview.NewFlex().AddItem(list, 0, 2, true).AddItem(detail, 0, 3, false)
+	body.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		if width < 100 {
+			body.SetDirection(tview.FlexRow).ResizeItem(list, clamp(height/3, 4, 8), 0).ResizeItem(detail, 0, 1)
+		} else {
+			body.SetDirection(tview.FlexColumn).ResizeItem(list, 0, 2).ResizeItem(detail, 0, 3)
+		}
+		footer.SetText(changeProfilerFooterText(width))
+		return x, y, width, height
+	})
 	container := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(header, 4, 0, false).
-		AddItem(tview.NewFlex().AddItem(list, 0, 2, true).AddItem(detail, 0, 3, false), 0, 1, true).
+		AddItem(body, 0, 1, true).
 		AddItem(footer, 1, 0, false)
 	a.pages.RemovePage(pageChangeProfiler)
 	a.pages.AddPage(pageChangeProfiler, container, true, true)
@@ -610,22 +644,22 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 				a.ShowAlert(fmt.Sprintf("%s Checkpoint operation needs attention:\n\n%v", iconWarn, err), pageChangeProfiler)
 				return
 			}
-			a.activateProfilerReport(updated.ID)
+			summaries, err := a.profilerStore.TableSummaries(context.Background(), updated.ID)
+			if err == nil {
+				a.activateProfilerReport(updated, summaries)
+			}
 			a.profilerSelectedAnchor = updated.ID
 			a.showChangeProfiler()
 		})
 	}()
 }
 
-func (a *App) activateProfilerReport(anchorID string) {
-	if a.profilerStore == nil {
+func (a *App) activateProfilerReport(anchor profiler.Anchor, summaries []profiler.TableSummary) {
+	connectionKey, ok := a.activeConnectionKey()
+	if !ok || a.db == nil || connectionKey != anchor.ConnectionKey {
 		return
 	}
-	summaries, err := a.profilerStore.TableSummaries(context.Background(), anchorID)
-	if err != nil {
-		return
-	}
-	a.profilerAnchorID = anchorID
+	a.profilerAnchorID = anchor.ID
 	a.profilerTableChanges = make(map[string]profiler.TableSummary, len(summaries))
 	for _, summary := range summaries {
 		a.profilerTableChanges[summary.Name] = summary
@@ -637,9 +671,9 @@ func (a *App) activateProfilerReport(anchorID string) {
 }
 
 func (a *App) confirmDeleteProfilerAnchor(anchor profiler.Anchor) {
-	message := fmt.Sprintf("Delete local anchor %q?\n\nIts baseline and saved diff report will be permanently removed. The tracked database is not changed.", anchor.Name)
+	message := fmt.Sprintf("Delete local anchor %q?\n\nIts baseline and saved diff report will be permanently removed. The tracked database is not changed.", tview.Escape(anchor.Name))
 	if anchor.CleanupPending {
-		message = fmt.Sprintf("Remove checkpoint %q?\n\nStops and discards its source journal tables/triggers, then deletes the local report. Application tables and their data are preserved. Connect to the original database first.", anchor.Name)
+		message = fmt.Sprintf("Remove checkpoint %q?\n\nStops and discards its source journal tables/triggers, then deletes the local report. Application tables and their data are preserved. Connect to the original database first.", tview.Escape(anchor.Name))
 	}
 	modal := tview.NewModal().SetText(message).
 		AddButtons([]string{"Delete", "Cancel"})
@@ -706,7 +740,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		a.ShowAlert(fmt.Sprintf("%s Could not load report:\n\n%v", iconWarn, err), pageChangeProfiler)
 		return
 	}
-	a.activateProfilerReport(anchor.ID)
+	a.activateProfilerReport(anchor, summaries)
 	list := tview.NewList().ShowSecondaryText(true)
 	list.SetBorder(true).SetTitle(" Changed Tables ").SetTitleColor(mauve).SetBorderColor(surface1)
 	list.SetBackgroundColor(bg)
@@ -1060,9 +1094,9 @@ func (a *App) profilerTargetLabel() string {
 }
 
 func changeProfilerFooterText(width int) string {
-	full := " [yellow]N[-] New  │  [yellow]S[-] Scan  │  [yellow]F[-] Finish  │  [yellow]Enter[-] Report  │  [yellow]E[-] Rename  │  [yellow]D[-] Delete  │  [yellow]Esc[-] Back "
-	medium := " [yellow]N[-] New  │  [yellow]S[-] Scan  │  [yellow]F[-] Finish  │  [yellow]Enter[-] Report  │  [yellow]Esc[-] Back "
-	short := " [yellow]N[-] New  │  [yellow]Enter[-] Report  │  [yellow]Esc[-] Back "
+	full := " [yellow]N[-] New  │  [yellow]S[-] Scan  │  [yellow]F[-] Stop / finish  │  [yellow]Enter[-] Report  │  [yellow]Tab[-] Details  │  [yellow]E[-] Rename  │  [yellow]D[-] Delete  │  [yellow]Esc[-] Back "
+	medium := " [yellow]N[-] New  │  [yellow]F[-] Stop / finish  │  [yellow]Enter[-] Report  │  [yellow]Tab[-] Details  │  [yellow]Esc[-] Back "
+	short := " [yellow]N[-] New  │  [yellow]F[-] Stop  │  [yellow]Tab[-] Details  │  [yellow]Esc[-] Back "
 	return footerTextThatFits(width, full, medium, short)
 }
 
@@ -1126,8 +1160,9 @@ func profilerDiffPreview(row profiler.DiffRow) string {
 	}
 	parts := make([]string, 0, len(row.ChangedColumns))
 	for _, name := range row.ChangedColumns {
-		before, after := row.Before[name], row.After[name]
-		parts = append(parts, fmt.Sprintf("%s: %s → %s", name, truncateForDisplay(before.Text, 18), truncateForDisplay(after.Text, 18)))
+		before := profilerDetailValue(row.Before[name], row.Before, name)
+		after := profilerDetailValue(row.After[name], row.After, name)
+		parts = append(parts, fmt.Sprintf("%s: %s → %s", name, resultValuePreview(before, 18), resultValuePreview(after, 18)))
 		if len(parts) == 2 {
 			break
 		}
@@ -1135,15 +1170,25 @@ func profilerDiffPreview(row profiler.DiffRow) string {
 	return strings.Join(parts, "  │  ")
 }
 
-func (a *App) recordProfilerActivity(sqlText string, rowsAffected int64) {
+func (a *App) recordProfilerActivity(connectionKey, connectionLabel, sqlText string, rowsAffected int64) {
+	if connectionKey == "" {
+		return
+	}
 	if a.profilerStore == nil {
-		return
+		path, err := profiler.DefaultPath()
+		if err != nil {
+			return
+		}
+		// Persisted checkpoints can be recording before their UI is opened.
+		// Avoid creating a catalog for users who have never used the profiler.
+		if _, err := os.Stat(path); err != nil {
+			return
+		}
+		if err := a.ensureProfilerStore(); err != nil {
+			return
+		}
 	}
-	connectionKey, ok := a.activeConnectionKey()
-	if !ok {
-		return
-	}
-	_ = a.profilerStore.RecordActivity(context.Background(), connectionKey, a.profilerConnectionLabel(), sqlText, rowsAffected, time.Now())
+	_ = a.profilerStore.RecordActivity(context.Background(), connectionKey, connectionLabel, sqlText, rowsAffected, time.Now())
 }
 
 func (a *App) updateProfilerLoadingProgress(token uint64, title, cancelText string, progress profiler.Progress, elapsed time.Duration) {

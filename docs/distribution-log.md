@@ -9,10 +9,14 @@ amd64 and arm64 match the release checksums. The Go proxy, product website,
 and [Scoop bucket](https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json)
 all resolve to v0.13.0.
 
-WinGet's published package is still v0.11.2. The v0.12.0
+WinGet publishes v0.13.0 as `Shreyam1008.dbterm`. The v0.12.0
 ([#498284](https://github.com/microsoft/winget-pkgs/pull/498284)) and v0.13.0
 ([#498309](https://github.com/microsoft/winget-pkgs/pull/498309)) manifests
-are separate submissions awaiting upstream validation and merge.
+both passed Microsoft's installation validation and merged separately. Both
+versions are in the [public WinGet index](https://cdn.winget.microsoft.com/cache/source2.msix).
+Tamor's hashed catalog manifest matches the released x64 and arm64 binaries.
+The live site's `product.json` still reported WinGet v0.11.2 at this check.
+The repository's metadata now records v0.13.0 for WinGet, Homebrew, and Scoop.
 
 The [v0.13.0.0 x64 MSIX candidate](https://github.com/shreyam1008/dbterm/actions/runs/47616843896)
 matches the released Windows binary and package identity. Upload was skipped:

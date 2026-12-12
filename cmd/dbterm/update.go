@@ -91,7 +91,7 @@ func runUpdate(requestedVersion string) error {
 		fmt.Printf("  Data profile  %s (guarded, never replaced)\n", profile)
 	}
 
-	baseURL := releaseBaseURL(repo, versionSpec)
+	baseURL := releaseBaseURL(repo, resolvedVersion)
 
 	tmpDir, err := os.MkdirTemp("", "dbterm-update-*")
 	if err != nil {
@@ -99,30 +99,12 @@ func runUpdate(requestedVersion string) error {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	downloadPath := filepath.Join(tmpDir, assetName)
-	checksumPath := filepath.Join(tmpDir, "checksums.txt")
-
 	fmt.Printf("  Downloading   %s\n", assetName)
-	if err := downloadToFile(baseURL+"/"+assetName, downloadPath); err != nil {
-		return fmt.Errorf("download failed (%s): %w", assetName, err)
+	downloadPath, err := downloadVerifiedUpdate(baseURL, assetName, tmpDir)
+	if err != nil {
+		return err
 	}
-
-	if err := downloadToFile(baseURL+"/checksums.txt", checksumPath); err == nil {
-		expected, err := checksumForAsset(checksumPath, assetName)
-		if err != nil {
-			return err
-		}
-		actual, err := sha256File(downloadPath)
-		if err != nil {
-			return fmt.Errorf("could not compute checksum: %w", err)
-		}
-		if !strings.EqualFold(expected, actual) {
-			return fmt.Errorf("checksum mismatch for %s", assetName)
-		}
-		fmt.Println("  \033[38;2;166;227;161m✓\033[0m Checksum verified")
-	} else {
-		fmt.Println("  \033[33mWarning:\033[0m checksums.txt unavailable, skipping checksum verification.")
-	}
+	fmt.Println("  \033[38;2;166;227;161m✓\033[0m Checksum verified")
 
 	if targetOS != "windows" {
 		if err := os.Chmod(downloadPath, 0o755); err != nil {
@@ -346,6 +328,29 @@ func releaseBaseURL(repo, versionSpec string) string {
 }
 
 // ── Download and checksum ──
+
+func downloadVerifiedUpdate(baseURL, assetName, directory string) (string, error) {
+	checksumPath := filepath.Join(directory, "checksums.txt")
+	if err := downloadToFile(baseURL+"/checksums.txt", checksumPath); err != nil {
+		return "", fmt.Errorf("cannot verify the update: download checksums.txt: %w", err)
+	}
+	expected, err := checksumForAsset(checksumPath, assetName)
+	if err != nil {
+		return "", err
+	}
+	downloadPath := filepath.Join(directory, assetName)
+	if err := downloadToFile(baseURL+"/"+assetName, downloadPath); err != nil {
+		return "", fmt.Errorf("download failed (%s): %w", assetName, err)
+	}
+	actual, err := sha256File(downloadPath)
+	if err != nil {
+		return "", fmt.Errorf("could not compute checksum: %w", err)
+	}
+	if !strings.EqualFold(expected, actual) {
+		return "", fmt.Errorf("checksum mismatch for %s", assetName)
+	}
+	return downloadPath, nil
+}
 
 func downloadToFile(url, dest string) error {
 	client := &http.Client{Timeout: 2 * time.Minute}

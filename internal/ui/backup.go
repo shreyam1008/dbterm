@@ -147,7 +147,7 @@ func (a *App) showBackupModal() {
 		if frontPage != returnPage {
 			return
 		}
-		a.restoreLoadingReturnState(loadingReturnState{page: returnPage, focus: returnFocus})
+		a.restorePageFocus(returnPage, returnFocus)
 	}
 	closeForm := func() {
 		if closed.Swap(true) {

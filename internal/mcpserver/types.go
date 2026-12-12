@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"database/sql"
 	"io"
 	"time"
@@ -31,7 +32,7 @@ type Options struct {
 	QueryTimeout       time.Duration
 	AuditWriter        io.Writer
 	StoreLoader        func() (*config.Store, error)
-	Connector          func(*config.ConnectionConfig) (*sql.DB, error)
+	Connector          func(context.Context, *config.ConnectionConfig) (*sql.DB, error)
 }
 
 type limits struct {

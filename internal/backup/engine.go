@@ -99,32 +99,13 @@ func CreateNativeBackup(ctx context.Context, cfg *config.ConnectionConfig, outpu
 	if err != nil {
 		return err
 	}
-	outputPath = output.String()
-	if output.kind == destinationRclone {
-		if err := ensureRcloneDestination(ctx, outputDirectory); err != nil {
-			return err
-		}
-		if removed, cleanupErr := cleanupStaleRclonePublicationPartials(ctx, outputDirectory, time.Now().Add(-48*time.Hour)); cleanupErr != nil {
-			if options.Progress != nil {
-				options.Progress(ProgressEvent{Phase: "preflight", Message: "stale remote partial cleanup warning: " + cleanupErr.Error()})
-			}
-		} else if removed > 0 && options.Progress != nil {
-			options.Progress(ProgressEvent{Phase: "preflight", Message: fmt.Sprintf("removed %d stale remote dbterm staging object(s)", removed)})
-		}
-		if _, exists, err := inspectRcloneObject(ctx, output); err != nil {
-			return fmt.Errorf("check remote backup output %s: %w", outputPath, err)
-		} else if exists {
-			return fmt.Errorf("backup file already exists: %s", outputPath)
-		}
-	} else {
-		if _, err := os.Stat(output.localPath); err == nil {
-			return fmt.Errorf("backup file already exists: %s", output.localPath)
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("check backup output %s: %w", output.localPath, err)
-		}
-		if err := os.MkdirAll(outputDirectory.localPath, 0o700); err != nil {
-			return fmt.Errorf("create backup output directory: %w", err)
-		}
+	if _, err := os.Stat(output.localPath); err == nil {
+		return fmt.Errorf("backup file already exists: %s", output.localPath)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check backup output %s: %w", output.localPath, err)
+	}
+	if err := os.MkdirAll(outputDirectory.localPath, 0o700); err != nil {
+		return fmt.Errorf("create backup output directory: %w", err)
 	}
 	stageDir, err := newPrivateNativeStage(time.Now())
 	if err != nil {
@@ -149,18 +130,7 @@ func CreateNativeBackup(ctx context.Context, cfg *config.ConnectionConfig, outpu
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("backup stopped before publication: %w", err)
 	}
-	if output.kind == destinationRclone {
-		info, statErr := os.Stat(tempPath)
-		if statErr != nil {
-			return fmt.Errorf("inspect completed native backup: %w", statErr)
-		}
-		if err := publishRcloneNoReplace(ctx, tempPath, output, info.Size(), options.Progress); err != nil {
-			return err
-		}
-	} else if err := publishNoReplace(ctx, tempPath, output.localPath, options.Progress); err != nil {
-		return err
-	}
-	return nil
+	return publishNoReplace(ctx, tempPath, output.localPath, options.Progress)
 }
 
 func createNativeAtPath(ctx context.Context, cfg *config.ConnectionConfig, outputPath string, options NativeOptions) (err error) {

@@ -24,7 +24,7 @@ func (a *App) showRowDetail(row int) {
 
 	fields := tview.NewList().ShowSecondaryText(false).
 		SetMainTextColor(text).SetSelectedTextColor(crust).
-		SetSelectedBackgroundColor(blue).SetHighlightFullLine(true)
+		SetSelectedBackgroundColor(blue).SetHighlightFullLine(true).SetSelectedFocusOnly(true)
 	fields.SetBorder(true).SetTitle(" Columns ").SetTitleColor(mauve).
 		SetBorderColor(surface1).SetBackgroundColor(mantle)
 	fieldNames := make([]string, a.results.GetColumnCount())
@@ -46,10 +46,20 @@ func (a *App) showRowDetail(row int) {
 	footer := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextColor(text)
 	footer.SetBackgroundColor(crust)
 
+	footerWidth, _ := a.getScreenSize()
+	var footerMessage string
 	setFooter := func(message string) {
-		width, _ := a.getScreenSize()
-		footer.SetText(rowDetailFooterText(width-2) + "\n " + message)
+		footerMessage = message
+		footer.SetText(rowDetailFooterText(footerWidth-2) + "\n " + message)
 	}
+	fields.SetFocusFunc(func() {
+		fields.SetBorderColor(blue)
+		view.SetBorderColor(surface1)
+	})
+	view.SetFocusFunc(func() {
+		fields.SetBorderColor(surface1)
+		view.SetBorderColor(blue)
+	})
 	starts, page, end := []int{0}, 0, 0
 	render := func() {
 		col := fields.GetCurrentItem()
@@ -81,7 +91,7 @@ func (a *App) showRowDetail(row int) {
 		case tcell.KeyEscape, tcell.KeyEnter, tcell.KeyCtrlC:
 			a.pages.RemovePage(pageRowDetails)
 			a.pages.ShowPage("main")
-			a.app.SetFocus(a.results)
+			a.setFocusWithColor(a.results)
 			return nil
 		case tcell.KeyTab, tcell.KeyBacktab:
 			if fields.HasFocus() {
@@ -141,15 +151,22 @@ func (a *App) showRowDetail(row int) {
 		AddItem(panels, 0, 1, true).AddItem(footer, 2, 0, false)
 	inspector.SetBorder(true).SetBorderColor(surface1).SetTitleColor(mauve).
 		SetTitle(fmt.Sprintf(" Row Inspector · row %d on this page ", row))
+	inspector.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		if width != footerWidth {
+			footerWidth = width
+			setFooter(footerMessage)
+		}
+		return x + 1, y + 1, max(0, width-2), max(0, height-2)
+	})
 
 	a.pages.AddAndSwitchToPage(pageRowDetails, inspector, true)
 	a.app.SetFocus(fields)
 }
 
 func rowDetailFooterText(width int) string {
-	full := " [yellow]↑/↓[-] Column  │  [yellow]Tab[-] Scroll pane  │  [yellow][ / ][-] Page  │  [yellow]C[-] Copy value  │  [yellow]Shift+C[-] Name  │  [yellow]Esc[-] Back"
-	short := " [yellow]↑/↓[-] Column  │  [yellow]Tab[-] Scroll  │  [yellow][ / ][-] Page  │  [yellow]C[-] Copy  │  [yellow]Esc[-] Back"
-	minimal := " [yellow]Tab[-] Scroll │ [yellow][ / ][-] Page │ [yellow]C[-] Copy │ [yellow]Esc[-] Back"
+	full := " [yellow]Tab[-] Columns / value  │  [yellow][ / ][-] Page  │  [yellow]C[-] Copy value  │  [yellow]Shift+C[-] Name  │  [yellow]Esc[-] Back"
+	short := " [yellow]Tab[-] Pane  │  [yellow][ / ][-] Page  │  [yellow]C[-] Copy  │  [yellow]Esc[-] Back"
+	minimal := " [yellow]Tab[-] Pane │ [yellow][ / ][-] Page │ [yellow]C[-] Copy │ [yellow]Esc[-] Back"
 	return footerTextThatFits(width, full, short, minimal)
 }
 
@@ -181,19 +198,28 @@ func resultCellPage(cell resultCellReference, start int) (content, kind string, 
 			content, end = content[:lineEnd], start+lineEnd
 		}
 	}
-	return visibleResultText(content), kind, end
+	return visibleResultText(content, true), kind, end
 }
 
-func visibleResultText(value string) string {
+func visibleResultText(value string, multiline bool) string {
+	start := strings.IndexFunc(value, func(r rune) bool {
+		return r == utf8.RuneError || unicode.IsControl(r) || (!multiline && (r == '\u2028' || r == '\u2029'))
+	})
+	if start < 0 {
+		return value
+	}
 	var display strings.Builder
+	display.WriteString(value[:start])
+	value = value[start:]
 	for len(value) > 0 {
 		r, size := utf8.DecodeRuneInString(value)
 		switch {
-		case r == '\r' && len(value) > size && value[size] == '\n':
+		case multiline && r == '\r' && len(value) > size && value[size] == '\n':
 			// Render CRLF as a newline while retaining the original value.
 		case r == utf8.RuneError && size == 1:
 			display.WriteString(`\x` + hex.EncodeToString([]byte{value[0]}))
-		case unicode.IsControl(r) && r != '\n':
+		case (unicode.IsControl(r) && (!multiline || r != '\n')) ||
+			(!multiline && (r == '\u2028' || r == '\u2029')):
 			quoted := strconv.QuoteRune(r)
 			display.WriteString(quoted[1 : len(quoted)-1])
 		default:

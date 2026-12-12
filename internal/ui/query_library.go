@@ -108,11 +108,7 @@ func (a *App) showQueryLibraryListModal(pageName, title, footerText string, item
 
 	restoreFocus := func() {
 		a.pages.RemovePage(pageName)
-		if a.focusedPanel != nil {
-			a.app.SetFocus(a.focusedPanel)
-			return
-		}
-		a.app.SetFocus(a.tables)
+		a.restorePageFocus("main", nil)
 	}
 
 	list.SetSelectedFunc(func(index int, _ string, _ string, _ rune) {

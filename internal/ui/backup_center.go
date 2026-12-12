@@ -218,7 +218,7 @@ func (a *App) showBackupCenter() {
 		}
 		if returnState.page != "" && a.pages.HasPage(returnState.page) {
 			a.pages.ShowPage(returnState.page)
-			a.restoreLoadingReturnState(returnState)
+			a.restorePageFocus(returnState.page, returnState.focus)
 			return
 		}
 		a.showDashboard()

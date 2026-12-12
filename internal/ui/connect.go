@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"database/sql"
 	"fmt"
 	"net"
 	"net/url"
@@ -48,11 +49,7 @@ func (a *App) DirectConnect(dbType config.DBType, dsn, name string) error {
 	}
 
 	// Update App state
-	a.cleanup()
-	a.db = db
-	a.dbType = cfg.Type
-	a.dbName = cfg.Name
-	a.activeConn = cloneConnectionConfig(cfg)
+	a.activateConnection(db, cfg)
 
 	// Load tables
 	if err := a.LoadTables(); err != nil {
@@ -62,10 +59,17 @@ func (a *App) DirectConnect(dbType config.DBType, dsn, name string) error {
 		return fmt.Errorf("connected but failed to list tables: %w", err)
 	}
 
-	// Reset page title for results
-	a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
+	a.setFocusWithColor(a.tables)
 
 	return nil
+}
+
+func (a *App) activateConnection(db *sql.DB, cfg *config.ConnectionConfig) {
+	a.cleanup()
+	a.db = db
+	a.dbType = cfg.Type
+	a.dbName = cfg.Name
+	a.activeConn = cloneConnectionConfig(cfg)
 }
 
 func cloneConnectionConfig(cfg *config.ConnectionConfig) *config.ConnectionConfig {
@@ -157,39 +161,34 @@ type connectionSaveContinuation struct {
 
 // showConnectionForm displays the standard form for creating or editing a
 // connection from Dashboard.
-func (a *App) showConnectionForm(editConn *config.ConnectionConfig, editIndex int) {
-	a.showConnectionFormWithContinuation(editConn, editIndex, nil)
+func (a *App) showConnectionForm(editConn *config.ConnectionConfig) {
+	a.showConnectionFormWithInitial(editConn, nil, nil, "")
 }
 
 // showNewConnectionForBackup keeps the user's backup intent while they add a
 // connection. Scheduled jobs must reference a saved connection so the
 // background agent can resolve it after the interactive TUI exits.
 func (a *App) showNewConnectionForBackup(onSaved func(config.ConnectionConfig)) *tview.Form {
-	return a.showConnectionFormWithContinuation(nil, -1, &connectionSaveContinuation{
+	return a.showConnectionFormWithInitial(nil, &connectionSaveContinuation{
 		title:                   fmt.Sprintf(" %s Add Database for Backup ", iconConnect),
 		buttonLabel:             "Save & Continue",
 		requireSpecificDatabase: true,
 		onSaved:                 onSaved,
 		returnFocus:             a.app.GetFocus(),
-	})
-}
-
-func (a *App) showConnectionFormWithContinuation(editConn *config.ConnectionConfig, editIndex int, continuation *connectionSaveContinuation) *tview.Form {
-	return a.showConnectionFormWithInitial(editConn, editIndex, continuation, nil, "")
+	}, nil, "")
 }
 
 // showPrefilledConnectionForm creates a distinct saved connection while
 // retaining the selected server's credentials and transport settings.
 func (a *App) showPrefilledConnectionForm(prefill *config.ConnectionConfig, title string) *tview.Form {
-	return a.showConnectionFormWithInitial(nil, -1, nil, prefill, title)
+	return a.showConnectionFormWithInitial(nil, nil, prefill, title)
 }
 
 func (a *App) showSQLiteConnectionForm() {
 	a.showPrefilledConnectionForm(&config.ConnectionConfig{Type: config.SQLite}, " Connect a SQLite file ")
 }
 
-func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, editIndex int, continuation *connectionSaveContinuation, prefill *config.ConnectionConfig, titleOverride string) *tview.Form {
-	isEdit := editConn != nil
+func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, continuation *connectionSaveContinuation, prefill *config.ConnectionConfig, titleOverride string) *tview.Form {
 	initialConn := editConn
 	if initialConn == nil {
 		initialConn = prefill
@@ -337,16 +336,19 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 	applyFieldsForType(initialTypeName)
 
 	// ── Buttons ──
+	const updateAndConnect = "Update & Connect"
+	editTitle := fmt.Sprintf(" ✎ Edit %s ", iconConnect)
 	title := fmt.Sprintf(" %s New Connection ", iconConnect)
 	btnLabel := "Save & Connect"
 	if strings.TrimSpace(titleOverride) != "" {
 		title = titleOverride
 	}
-	if isEdit {
-		title = fmt.Sprintf(" ✎ Edit %s ", iconConnect)
-		btnLabel = "Update & Connect"
+	if editConn != nil {
+		title = editTitle
+		btnLabel = updateAndConnect
 	}
 
+	profileSaved := false
 	if continuation != nil {
 		if strings.TrimSpace(continuation.title) != "" {
 			title = continuation.title
@@ -374,44 +376,44 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 			}
 		})
 	} else {
-		form.AddButton(btnLabel, func() {
+		saveProfile := func() *config.ConnectionConfig {
 			cfg := a.buildConfigFromForm(form)
 			if cfg == nil {
-				return
+				return nil
 			}
-			if isEdit {
-				if err := a.store.Update(editIndex, *cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not update connection:\n\n%v", iconWarn, err), "connectModal")
-					return
+
+			var index int
+			if editConn != nil {
+				savedIndex, err := a.store.Update(*editConn, *cfg)
+				if err != nil {
+					a.ShowAlert(fmt.Sprintf("%s Could not update connection:\n\n%s", iconWarn, tview.Escape(err.Error())), "connectModal")
+					return nil
 				}
-				saved := a.store.Connections[editIndex]
-				a.connectWithConfig(&saved, editIndex)
+				index = savedIndex
 			} else {
 				if err := a.store.Add(*cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%v", iconWarn, err), "connectModal")
-					return
+					a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%s", iconWarn, tview.Escape(err.Error())), "connectModal")
+					return nil
 				}
-				idx := len(a.store.Connections) - 1
-				saved := a.store.Connections[idx]
-				a.connectWithConfig(&saved, idx)
+				index = len(a.store.Connections) - 1
+				form.SetTitle(editTitle)
+				form.GetButton(0).SetLabel(updateAndConnect)
+			}
+			saved := a.store.Connections[index]
+			// Retain the persisted profile as the base of every subsequent
+			// edit, including when the first connection attempt fails.
+			editConn = &saved
+			profileSaved = true
+			return editConn
+		}
+		form.AddButton(btnLabel, func() {
+			if saved := saveProfile(); saved != nil {
+				a.connectWithConfig(saved)
 			}
 		})
-
 		form.AddButton("Save Only", func() {
-			cfg := a.buildConfigFromForm(form)
-			if cfg == nil {
+			if saveProfile() == nil {
 				return
-			}
-			if isEdit {
-				if err := a.store.Update(editIndex, *cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not update connection:\n\n%v", iconWarn, err), "connectModal")
-					return
-				}
-			} else {
-				if err := a.store.Add(*cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%v", iconWarn, err), "connectModal")
-					return
-				}
 			}
 			a.pages.RemovePage("connectModal")
 			a.pages.RemovePage("dashboard")
@@ -444,7 +446,7 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 			return
 		}
 		front, _ := a.pages.GetFrontPage()
-		if front == "" {
+		if front == "" || (front == "dashboard" && profileSaved) {
 			a.showDashboard()
 		}
 	}
@@ -934,11 +936,10 @@ func splitHostPortWithDefault(address, defaultPort string) (string, string) {
 }
 
 // connectWithConfig connects and transitions to the main workspace
-func (a *App) connectWithConfig(cfg *config.ConnectionConfig, storeIndex int) {
-	if cfg != nil && storeIndex >= 0 &&
-		(cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL) && strings.TrimSpace(cfg.Database) == "" {
+func (a *App) connectWithConfig(cfg *config.ConnectionConfig) {
+	if cfg.ID != "" && (cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL) && strings.TrimSpace(cfg.Database) == "" {
 		a.pages.RemovePage("connectModal")
-		a.browseDatabasesForSavedConnection(storeIndex)
+		a.browseDatabasesForSavedConnection(*cfg)
 		return
 	}
 	loadingToken := a.showLoadingModal(fmt.Sprintf("%s Connecting to %s...", iconConnect, cfg.Name))
@@ -973,15 +974,12 @@ func (a *App) connectWithConfig(cfg *config.ConnectionConfig, storeIndex int) {
 			}
 
 			// Close previous connection only after the new one is ready.
-			a.cleanup()
-			a.db = db
-			a.dbType = cfg.Type
-			a.dbName = cfg.Name
-			a.activeConn = cloneConnectionConfig(cfg)
+			a.activateConnection(db, cfg)
 
-			if storeIndex >= 0 {
-				if err := a.store.MarkUsed(storeIndex); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Connected, but failed to update saved state:\n\n%v", iconWarn, err), "main")
+			var warnings []string
+			if cfg.ID != "" {
+				if err := a.store.MarkUsed(cfg.ID); err != nil {
+					warnings = append(warnings, fmt.Sprintf("Could not update saved state:\n%s", tview.Escape(err.Error())))
 				}
 			}
 
@@ -989,19 +987,19 @@ func (a *App) connectWithConfig(cfg *config.ConnectionConfig, storeIndex int) {
 				a.applyTableListSnapshot(&tableListSnapshot{
 					items: []tableListSnapshotItem{{label: fmt.Sprintf("[gray]%s Tables could not be loaded[-]", iconWarn)}},
 				})
-				a.ShowAlert(fmt.Sprintf("%s Connected, but could not load tables:\n\n%v\n\nYou can still run queries manually.", iconWarn, tableLoadErr), "main")
+				warnings = append(warnings, fmt.Sprintf("Could not load tables:\n%s\n\nYou can still run queries manually.", tview.Escape(tableLoadErr.Error())))
 			} else {
 				a.applyTableListSnapshot(snapshot)
 				a.loadDatabaseObjects()
 			}
 
-			a.updateStatusBar("", 0)
-			a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
-
 			a.pages.RemovePage("connectModal")
 			a.pages.RemovePage("dashboard")
 			a.pages.ShowPage("main")
-			a.app.SetFocus(a.tables)
+			a.setFocusWithColor(a.tables)
+			if len(warnings) > 0 {
+				a.ShowAlert(fmt.Sprintf("%s Connected with warnings:\n\n%s", iconWarn, strings.Join(warnings, "\n\n")), "main")
+			}
 		})
 	}()
 }

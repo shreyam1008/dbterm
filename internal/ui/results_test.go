@@ -779,14 +779,65 @@ func TestTablePaginationRecoversFromStaleColumnHint(t *testing.T) {
 }
 
 func TestQuoteIdentifierQualifiedNames(t *testing.T) {
-	if got := quoteIdentifier(config.PostgreSQL, "public.users"); got != `"public"."users"` {
+	if got := quoteRelationIdentifier(config.PostgreSQL, "public.users"); got != `"public"."users"` {
 		t.Fatalf("postgres qualified quote = %q", got)
 	}
 
-	if got := quoteIdentifier(config.MySQL, "app.users"); got != "`app`.`users`" {
+	if got := quoteRelationIdentifier(config.MySQL, "app.users"); got != "`app`.`users`" {
 		t.Fatalf("mysql qualified quote = %q", got)
 	}
 }
+
+func TestDottedSQLiteNamesInBrowseSortFilterAndExport(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE " v1.items " ("sort.key " TEXT, "meta.key " INTEGER);
+		INSERT INTO " v1.items " VALUES ('b', 1), ('a', 1), ('c', 2);`); err != nil {
+		t.Fatal(err)
+	}
+	const table = " v1.items "
+	a := &App{
+		db: db, dbType: config.SQLite, selectedTable: table,
+		results: newResultTable(), statusBar: tview.NewTextView(), sortColumn: -1,
+	}
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	a.sortColumn, a.sortMode, a.sortAsc = 0, "server", true
+	a.setCurrentResultFilter(newResultValueFilter(table, []resultFilterPredicate{
+		{column: "meta.key ", operator: resultFilterEqual, value: 1},
+	}))
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.results.GetCell(1, 0).Text; a.currentResultRowCount() != 2 || got != "a" {
+		t.Fatalf("filter and sort produced %d rows starting with %q", a.currentResultRowCount(), got)
+	}
+	query, args, err := a.allMatchingResultExportQuery()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	var value int
+	if err := db.QueryRow(query, args...).Scan(&key, &value); err != nil || key != "a" || value != 1 {
+		t.Fatalf("export query first row = %q, %d, %v", key, value, err)
+	}
+	columns, err := loadSidebarColumnMetadata(t.Context(), db, config.SQLite, table, "")
+	if err != nil || len(columns) != 2 || columns[1].name != "meta.key " {
+		t.Fatalf("column metadata = %#v, %v", columns, err)
+	}
+	if got := sqlCompletionRelationIdentifier(config.SQLite, table); got != `" v1.items "` {
+		t.Fatalf("SQLite completion = %q", got)
+	}
+	if got := sqlCompletionIdentifier(config.PostgreSQL, "meta.key "); got != `"meta.key "` {
+		t.Fatalf("PostgreSQL column completion = %q", got)
+	}
+}
+
 func TestResultRowSelectionPreservesCellValueReference(t *testing.T) {
 	app := &App{results: newResultTable()}
 	app.results.SetCell(0, 0, tview.NewTableCell("ID").SetReference("id"))

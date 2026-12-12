@@ -15,6 +15,7 @@ import (
 
 type queryContext interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
 }
 
 func (s *service) followRecord(ctx context.Context, input followRecordInput) (followRecordOutput, error) {
@@ -37,7 +38,7 @@ func (s *service) followRecord(ctx context.Context, input followRecordInput) (fo
 	defer closeFn()
 	q, finish, err := readOnlyQueryer(queryCtx, db, cfg)
 	if err != nil {
-		return followRecordOutput{}, fmt.Errorf("follow record failed [%s]: %w", auditID, err)
+		return followRecordOutput{}, fmt.Errorf("follow record failed [%s]: %s", auditID, redactError(err, cfg))
 	}
 	defer finish()
 
@@ -158,14 +159,19 @@ func encodedSize(value any) int {
 }
 
 func readOnlyQueryer(ctx context.Context, db *sql.DB, cfg config.ConnectionConfig) (queryContext, func(), error) {
+	if cfg.Type == config.Turso || cfg.Type == config.CloudflareD1 {
+		// D1 and libSQL over HTTP cannot enforce a read-only transaction,
+		// and the libSQL WebSocket driver ignores TxOptions.ReadOnly.
+		if !cfg.ReadOnly {
+			return nil, nil, fmt.Errorf("%s cannot enforce a read-only transaction; use read-only credentials and mark profile %q read-only", cfg.TypeLabel(), cfg.ID)
+		}
+		return db, func() {}, nil
+	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err == nil {
-		return tx, func() { _ = tx.Rollback() }, nil
+	if err != nil {
+		return nil, nil, fmt.Errorf("start read-only transaction: %w", err)
 	}
-	if !cfg.ReadOnly {
-		return nil, nil, fmt.Errorf("driver could not enforce a read-only transaction; mark profile %q read-only or use SELECT-only credentials", cfg.ID)
-	}
-	return db, func() {}, nil
+	return tx, func() { _ = tx.Rollback() }, nil
 }
 
 func (s *service) selectExact(ctx context.Context, q queryContext, dbType config.DBType, table string, key map[string]any, maxRows int) (queryOutput, error) {

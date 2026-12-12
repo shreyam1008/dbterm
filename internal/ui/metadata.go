@@ -18,7 +18,7 @@ func (a *App) showSelectedTableMetadata() {
 		a.ShowAlert(fmt.Sprintf("%s Connect to a database first.", iconInfo), "main")
 		return
 	}
-	tableName := strings.TrimSpace(a.selectedTable)
+	tableName := a.selectedTable
 	if selection := a.currentSidebarSelection(); selection.table != "" {
 		tableName = selection.table
 	}
@@ -61,7 +61,7 @@ func (a *App) showMetadataModal(tableName, summary string) {
 		SetWrap(true).
 		SetText(summary)
 	view.SetBorder(true).
-		SetTitle(fmt.Sprintf(" %s Structure: %s [yellow](Esc/Enter to close)[-] ", iconDatabase, tableName)).
+		SetTitle(fmt.Sprintf(" %s Structure: %s [yellow](Esc/Enter to close)[-] ", iconDatabase, tview.Escape(tableName))).
 		SetBorderColor(surface1).
 		SetTitleColor(mauve).
 		SetBackgroundColor(mantle)
@@ -69,7 +69,7 @@ func (a *App) showMetadataModal(tableName, summary string) {
 	view.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEscape || event.Key() == tcell.KeyEnter {
 			a.pages.RemovePage("tableMetadata")
-			a.app.SetFocus(a.tables)
+			a.restorePageFocus("main", nil)
 			return nil
 		}
 		return event
@@ -284,11 +284,10 @@ ORDER BY index_name, seq_in_index`, schemaName, tableOnly)
 }
 
 func (a *App) buildSQLiteTableMetadata(ctx context.Context, tableName string) (string, error) {
-	_, tableOnly := splitQualifiedIdentifier(tableName)
-	target := quoteIdentifier(a.dbType, tableOnly)
+	target := quoteIdentifier(a.dbType, tableName)
 
 	var out strings.Builder
-	out.WriteString(fmt.Sprintf("[::b][#a6e3a1]%s[-][-]\n\n", tableName))
+	out.WriteString(fmt.Sprintf("[::b][#a6e3a1]%s[-][-]\n\n", tview.Escape(tableName)))
 	if cfg := a.currentConnectionConfig(); cfg != nil {
 		switch a.dbType {
 		case config.SQLite:

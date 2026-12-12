@@ -44,8 +44,23 @@ func TestEmptyBinaryResultPreviewIsDistinctFromNullAndEmptyText(t *testing.T) {
 	binary, _ := newResultCellReference([]byte{}, "BYTEA").preview()
 	null, _ := newResultCellReference(nil, "BYTEA").preview()
 	text, _ := newResultCellReference([]byte{}, "TEXT").preview()
-	if binary != "BLOB 0 B (empty)" || null != "NULL" || text != "" {
+	if binary != "BLOB 0 B (empty)" || null != "NULL (SQL)" || text != "" {
 		t.Fatalf("empty previews = binary %q, NULL %q, text %q", binary, null, text)
+	}
+}
+
+func TestSingleLineResultPreviewKeepsLosslessReference(t *testing.T) {
+	const value = "line\r\nnext\t\x00\x1b\u2028"
+	const visible = `line\r\nnext\t\x00\x1b\u2028`
+	cell := newResultCellReference(value, "TEXT")
+	if preview, _ := cell.preview(); preview != visible {
+		t.Fatalf("preview = %q, want %q", preview, visible)
+	}
+	if cell.value != value || cell.rawValue != value {
+		t.Fatal("rendering changed the full value used by copy and export")
+	}
+	if preview, _ := newResultCellReference("NULL", "TEXT").preview(); preview != "NULL" {
+		t.Fatalf("literal NULL preview = %q", preview)
 	}
 }
 

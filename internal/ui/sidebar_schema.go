@@ -57,7 +57,6 @@ func buildSidebarSearchIndex(tableOrder []string, catalog sqlCompletionCatalog, 
 	entries := make([]sidebarSearchEntry, 0, len(tableOrder)*4)
 	order := 0
 	for _, table := range tableOrder {
-		table = strings.TrimSpace(table)
 		if table == "" {
 			continue
 		}
@@ -75,7 +74,6 @@ func buildSidebarSearchIndex(tableOrder []string, catalog sqlCompletionCatalog, 
 			columns = relation.columns
 		}
 		for _, column := range columns {
-			column = strings.TrimSpace(column)
 			if column == "" {
 				continue
 			}
@@ -656,7 +654,7 @@ ORDER BY ordinal_position`, namespace, tableOnly)
 			return nil, err
 		}
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, tableOnly)))
+		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, tableName)))
 		if err != nil {
 			return nil, err
 		}

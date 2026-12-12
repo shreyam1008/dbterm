@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -155,7 +154,6 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 }
 
 func tableListSnapshotContains(snapshot *tableListSnapshot, identifier string) bool {
-	identifier = strings.TrimSpace(identifier)
 	if snapshot == nil || identifier == "" {
 		return false
 	}

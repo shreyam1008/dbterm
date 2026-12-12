@@ -49,35 +49,29 @@ New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
 try {
 	Write-Host "Installing dbterm ($arch)..." -ForegroundColor Cyan
-	Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpBin
-
 	try {
 		Invoke-WebRequest -Uri "$baseUrl/checksums.txt" -OutFile $tmpChecksums
 	} catch {
-		Write-Host "Could not download checksums; continuing without verification." -ForegroundColor Yellow
+		throw "Could not download checksums.txt; installation aborted. $($_.Exception.Message)"
 	}
 
-	if (Test-Path $tmpChecksums) {
-		$expected = $null
-
-		foreach ($line in Get-Content $tmpChecksums) {
-			$parts = $line -split "\s+" | Where-Object { $_ -ne "" }
-			if ($parts.Count -ge 2 -and $parts[1] -eq $assetName) {
-				$expected = $parts[0].ToLowerInvariant()
-				break
-			}
-		}
-
-		if ($expected) {
-			$actual = (Get-FileHash -Path $tmpBin -Algorithm SHA256).Hash.ToLowerInvariant()
-			if ($expected -ne $actual) {
-				throw "Checksum verification failed for $assetName"
-			}
-			Write-Host "Checksum verified." -ForegroundColor Cyan
-		} else {
-			Write-Host "No checksum entry for $assetName; skipping verification." -ForegroundColor Yellow
+	$expected = $null
+	foreach ($line in Get-Content -LiteralPath $tmpChecksums) {
+		if ($line -match '^\s*(?<hash>[0-9a-fA-F]{64})\s+\*?(?<asset>\S+)\s*$' -and $Matches.asset -ceq $assetName) {
+			$expected = $Matches.hash
+			break
 		}
 	}
+	if (-not $expected) {
+		throw "No checksum entry for $assetName; installation aborted."
+	}
+
+	Invoke-WebRequest -Uri "$baseUrl/$assetName" -OutFile $tmpBin
+	$actual = (Get-FileHash -LiteralPath $tmpBin -Algorithm SHA256).Hash
+	if ($expected -ine $actual) {
+		throw "Checksum verification failed for $assetName"
+	}
+	Write-Host "Checksum verified." -ForegroundColor Cyan
 
 	New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 	Move-Item -Path $tmpBin -Destination $targetPath -Force

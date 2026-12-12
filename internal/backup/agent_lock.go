@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/shreyam1008/dbterm/internal/persist"
 )
 
 const agentLockFileName = "agent.lock"
@@ -23,7 +25,7 @@ func acquireAgentLock(store *Store) (*agentProcessLock, error) {
 	if err != nil {
 		return nil, err
 	}
-	locked, err := tryLockAgentFile(file)
+	locked, err := persist.TryLockFile(file)
 	if err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("lock backup agent state %s: %w", path, err)
@@ -37,7 +39,7 @@ func acquireAgentLock(store *Store) (*agentProcessLock, error) {
 		return nil, fmt.Errorf("another dbterm backup agent is already running; stop it before starting a second agent")
 	}
 	if err := writeAgentLockDetail(file); err != nil {
-		_ = unlockAgentFile(file)
+		_ = persist.UnlockFile(file)
 		_ = file.Close()
 		return nil, err
 	}
@@ -94,7 +96,7 @@ func (lock *agentProcessLock) release() {
 	if lock == nil || lock.file == nil {
 		return
 	}
-	_ = unlockAgentFile(lock.file)
+	_ = persist.UnlockFile(lock.file)
 	_ = lock.file.Close()
 	lock.file = nil
 }
@@ -113,14 +115,14 @@ func AgentProcessRunning() (bool, error) {
 		return false, err
 	}
 	defer file.Close()
-	locked, err := tryLockAgentFile(file)
+	locked, err := persist.TryLockFile(file)
 	if err != nil {
 		return false, fmt.Errorf("probe backup agent lock %s: %w", path, err)
 	}
 	if !locked {
 		return true, nil
 	}
-	if err := unlockAgentFile(file); err != nil {
+	if err := persist.UnlockFile(file); err != nil {
 		return false, fmt.Errorf("release backup agent lock probe %s: %w", path, err)
 	}
 	return false, nil

@@ -1093,7 +1093,7 @@ func (a *App) executeCommandPaletteAction(action keymapAction, title string) {
 	case paletteActionConnectSQLite:
 		a.showSQLiteConnectionForm()
 	case paletteActionNewConnection:
-		a.showConnectionForm(nil, -1)
+		a.showConnectionForm(nil)
 	case actionFocusTables:
 		a.showCommandPaletteWorkspace(a.tables)
 	case actionFocusQuery:
