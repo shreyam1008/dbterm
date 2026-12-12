@@ -5,14 +5,14 @@ import plexMonoLatin400Url from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-l
 import plexMonoLatin500Url from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2?url";
 import plexMonoLatin600Url from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2?url";
 import { currentRelease } from "../lib/release";
+import { explorer, width, height } from "../lib/tour";
 
 export interface Props {
   title: string;
   description: string;
   /** Retained for compatibility; search engines no longer use meta keywords. */
   keywords?: string;
-  ogImage?: string;
-  ogImageAlt?: string;
+  socialScreen?: { src: string; alt: string };
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
   markdownUrl?: string;
   robots?: string;
@@ -22,8 +22,7 @@ export interface Props {
 const {
   title,
   description,
-  ogImage = "assets/command-palette.png",
-  ogImageAlt = "dbterm terminal database workspace",
+  socialScreen = explorer,
   jsonLd,
   markdownUrl,
   robots = "index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1",
@@ -43,15 +42,15 @@ const canonical = canonicalOverride === false
   : canonicalOverride
     ? new URL(canonicalOverride, Astro.site).toString()
     : pageUrl;
-const socialImage = new URL(ogImage, Astro.site).toString();
+const socialImage = new URL(socialScreen.src, Astro.site).toString();
 const markdownAlternate = markdownUrl ? new URL(markdownUrl, Astro.site).toString() : undefined;
 const normalizedPathname = Astro.url.pathname.endsWith("/")
   ? Astro.url.pathname
   : `${Astro.url.pathname}/`;
 
 const navItems = [
-  { label: "Features", href: withBase("/features/"), compact: false },
-  { label: "Live demo", href: withBase("/#playground") },
+  { label: "Features", href: withBase("/features/") },
+  { label: "Live demo", href: withBase("/#playground"), compact: false },
   { label: "Backups", href: withBase("/backup/") },
   { label: "Docs", href: withBase("/guide/") },
   { label: "Agents", href: withBase("/agents/"), compact: false },
@@ -115,15 +114,16 @@ const jsonLdBlocks = Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [];
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical || pageUrl} />
     <meta property="og:image" content={socialImage} />
-    <meta property="og:image:width" content="1306" />
-    <meta property="og:image:height" content="514" />
-    <meta property="og:image:alt" content={ogImageAlt} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content={String(width)} />
+    <meta property="og:image:height" content={String(height)} />
+    <meta property="og:image:alt" content={socialScreen.alt} />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={socialImage} />
-    <meta name="twitter:image:alt" content={ogImageAlt} />
+    <meta name="twitter:image:alt" content={socialScreen.alt} />
 
     <link rel="icon" href={withBase("/favicon.ico")} sizes="48x48" />
     <link rel="icon" type="image/png" href={withBase("/favicon-48.png")} sizes="48x48" />
@@ -137,8 +137,8 @@ const jsonLdBlocks = Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [];
   <body>
     <a class="fixed -top-20 left-4 z-[1000] rounded-md bg-[var(--brand)] px-4 py-2 font-bold text-[var(--primary-foreground)] focus:top-4" href="#page-content">Skip to content</a>
 
-    <header class="sticky top-0 z-100 border-b border-[color-mix(in_srgb,var(--line)_70%,transparent)] bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] py-3 backdrop-blur-xl">
-      <div class="site-container grid grid-cols-[auto_1fr_auto] items-center gap-4 max-[900px]:grid-cols-[auto_auto] max-[900px]:justify-between">
+    <header class="sticky [@media(max-height:599px)]:static top-0 z-100 border-b border-[color-mix(in_srgb,var(--line)_70%,transparent)] bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] py-3 backdrop-blur-xl">
+      <div class="site-container grid grid-cols-[auto_1fr_auto] items-center gap-4 max-[900px]:grid-cols-[minmax(0,1fr)_auto] max-[900px]:gap-y-2">
         <a class="inline-flex items-center gap-2.5 text-[var(--ink)] no-underline hover:text-[var(--ink)]" href={withBase("/")} aria-label="dbterm home">
           <svg class="size-9 shrink-0 drop-shadow-[0_4px_8px_rgba(11,93,82,.15)]" viewBox="0 0 64 64" role="img" aria-hidden="true">
             <rect width="64" height="64" rx="14" fill="#0b5d52"></rect>
@@ -193,7 +193,7 @@ const jsonLdBlocks = Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [];
             </svg>
             <span class="font-mono text-base font-semibold tracking-[-.045em]">dbterm</span>
           </a>
-          <p class="mt-4 max-w-sm text-sm text-[var(--ink-soft)]">Connect, query, operate, and protect local or cloud databases from one terminal.</p>
+          <p class="mt-4 max-w-sm text-sm text-[var(--ink-soft)]">Explore and protect databases from the terminal. <a href={withBase("/features/#quick-tour")}>See the screenshot tour.</a></p>
           <p class="mt-2 max-w-sm text-xs text-[var(--ink-faint)]">Created and maintained by <a href="https://shreyam1008.com.np/">Shreyam Adhikari · @shreyam1008</a>.</p>
         </div>
         <div class="grid grid-cols-3 gap-6 max-[680px]:grid-cols-1" aria-label="Project links">

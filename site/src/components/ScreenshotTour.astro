@@ -1,0 +1,170 @@
+---
+import { backupScreens, tour, width, height } from "../lib/tour";
+import { currentRelease } from "../lib/release";
+
+interface Props { backupsOnly?: boolean }
+const { backupsOnly = false } = Astro.props;
+const sections = backupsOnly ? backupScreens : tour;
+const pad = (i: number) => String(i + 1).padStart(2, "0");
+---
+<section id="quick-tour" class="tour site-container" aria-labelledby="tour-title" data-tour>
+  <header>
+    <p class="eyebrow">{sections.length * 2} terminal screenshots · 120 × 34</p>
+    <h2 id="tour-title">{backupsOnly ? "From backup to before and after" : "A day at Trailhead Supply"}</h2>
+    <p class="intro">
+      {backupsOnly ? "Follow a SQLite backup from the first snapshot to a saved comparison." : "Trace an order from the warehouse to delivery, then check what changed after dispatch."}
+      These real sessions use fictional data and a development build. Features marked
+      <strong>Preview</strong> are outside the <a href={currentRelease.url}>{currentRelease.label}</a> downloads.
+      Select any screenshot to enlarge it.
+    </p>
+  </header>
+  <div class="chapters">
+    <nav id="tour-chapters" aria-label="Screenshot chapters">
+      <ol>
+        {sections.map((section, i) => (
+          <li><a href={`#tour-${section.id}`}><span>{pad(i)}</span>{section.label}</a></li>
+        ))}
+      </ol>
+    </nav>
+    <div class="stories">
+      {sections.map((section, i) => (
+        <article id={`tour-${section.id}`}>
+          <div class="eyebrow">
+            {pad(i)} / {section.label}
+            {section.preview && <strong>Preview</strong>}
+          </div>
+          <h3>{section.title}</h3>
+          <p>{section.body}</p>
+          <p class="keys">{section.keys}</p>
+          <div class="pair">
+            {section.screens.map((screen) => (
+              <figure>
+                <a href={screen.src} data-screen>
+                  <img src={screen.src} alt={screen.alt} width={width} height={height} loading="lazy" decoding="async" />
+                </a>
+                <figcaption>{screen.workflow}</figcaption>
+              </figure>
+            ))}
+          </div>
+          <a class="back-to-chapters" href="#tour-chapters">All chapters ↑</a>
+        </article>
+      ))}
+    </div>
+  </div>
+  <dialog aria-labelledby="screen-caption">
+    <div class="viewer-bar">
+      <button type="button" data-prev aria-label="Previous screenshot">←</button>
+      <button type="button" data-next aria-label="Next screenshot">→</button>
+      <a data-original>Full size ↗</a>
+      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    </div>
+    <div class="viewer-image"></div>
+    <p id="screen-caption" aria-live="polite"></p>
+  </dialog>
+</section>
+
+<script>
+  for (const parent of document.querySelectorAll<HTMLElement>("[data-tour]")) {
+    const viewer = parent.querySelector("dialog")!;
+    const links = [...parent.querySelectorAll<HTMLAnchorElement>("a[data-screen]")];
+    const caption = viewer.querySelector<HTMLElement>("#screen-caption")!;
+    const original = viewer.querySelector<HTMLAnchorElement>("[data-original]")!;
+    let current = 0;
+    function display(index: number) {
+      current = (index + links.length) % links.length;
+      const link = links[current];
+      const image = link.querySelector("img")!.cloneNode() as HTMLImageElement;
+      image.loading = "eager";
+      viewer.querySelector(".viewer-image")!.replaceChildren(image);
+      original.href = link.href;
+      caption.textContent = `${current + 1} / ${links.length} · ${link.nextElementSibling!.textContent}`;
+    }
+    if (viewer.showModal) {
+      links.forEach((link, i) => {
+        link.setAttribute("aria-haspopup", "dialog");
+        link.addEventListener("click", (event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          display(i);
+          viewer.showModal();
+        });
+      });
+      viewer.querySelector("[data-prev]")!.addEventListener("click", () => display(current - 1));
+      viewer.querySelector("[data-next]")!.addEventListener("click", () => display(current + 1));
+      viewer.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight") display(current + 1);
+        if (event.key === "ArrowLeft") display(current - 1);
+      });
+      viewer.addEventListener("click", (event) => {
+        if (event.target === viewer) viewer.close();
+      });
+    }
+    const chapters = [...parent.querySelectorAll<HTMLElement>("article")];
+    const navigation = parent.querySelector("nav")!;
+    const jumps = [...navigation.querySelectorAll("a")];
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        jumps.forEach((jump) => jump.removeAttribute("aria-current"));
+        const active = jumps[chapters.indexOf(entry.target as HTMLElement)];
+        active.setAttribute("aria-current", "location");
+        if (navigation.scrollHeight > navigation.clientHeight && !navigation.matches(":hover, :focus-within")) {
+          const top = active.getBoundingClientRect().top - navigation.getBoundingClientRect().top;
+          const bottom = top + active.offsetHeight - navigation.clientHeight;
+          navigation.scrollTop += Math.min(0, top) + Math.max(0, bottom);
+        }
+      }
+    }, { rootMargin: "-22% 0px -62%" });
+    chapters.forEach((chapter) => observer.observe(chapter));
+  }
+</script>
+
+<style>
+  .tour { padding-block: clamp(3rem, 6vw, 6rem); }
+  header { margin-bottom: 2.5rem; }
+  .eyebrow, .keys, nav span { color: var(--brand-strong); font: 600 .75rem/1.6 var(--font-mono); }
+  .eyebrow { display: flex; gap: 1rem; align-items: center; text-transform: uppercase; letter-spacing: .08em; }
+  .eyebrow strong { padding: .15rem .5rem; border-radius: .3rem; background: var(--brand-pale); }
+  h2, h3 { text-wrap: balance; letter-spacing: -.05em; line-height: 1.06; margin: .65rem 0; }
+  h2 { font-size: clamp(2.3rem,5vw,4.6rem); }
+  h3 { font-size: clamp(1.7rem,3vw,2.5rem); }
+  p { max-width: 75ch; color: var(--ink-soft); margin: .8rem 0; line-height: 1.6; }
+  .intro { font-size: 1.06rem; }
+  .chapters { display: grid; gap: 2rem; }
+  nav { align-self: start; }
+  ol { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+  nav a { display: flex; gap: .6rem; padding: .5rem .72rem; color: var(--ink-soft); background: var(--surface); border-radius: .45rem; font-size: .83rem; font-weight: 650; text-decoration: none; }
+  nav a:hover, nav a[aria-current] { background: var(--brand-pale); color: var(--brand-strong); }
+  .stories, figure { min-width: 0; }
+  article { border-top: 1px solid var(--line); padding: 2.2rem 0 3rem; }
+  article:last-child { padding-bottom: 0; }
+  .back-to-chapters { display: inline-block; margin-top: 1rem; font-size: .9rem; }
+  .pair { display: grid; gap: 1.25rem; margin-top: 1.25rem; }
+  figure { margin: 0; }
+  figure a { display: block; cursor: zoom-in; border: 4px solid #11111b; border-radius: .6rem; overflow: hidden; background: #11111b; box-shadow: 0 8px 22px #0b2e2614; }
+  figure a:hover { border-color: var(--brand); }
+  img { display: block; width: 100%; height: auto; }
+  figcaption { color: var(--ink-soft); margin-top: .85rem; font-size: .87rem; line-height: 1.5; }
+  dialog { border: 1px solid var(--line); border-radius: .8rem; padding: 0; margin: auto; width: min(95vw, 1100px); max-height: 95dvh; background: var(--surface); color: var(--ink); }
+  dialog::backdrop { background: #080914d9; }
+  .viewer-bar, dialog p { padding: .7rem 1rem; margin: 0; }
+  .viewer-bar { display: flex; align-items: center; gap: .6rem; font-size: .86rem; }
+  .viewer-bar form { margin-left: auto; }
+  .viewer-bar button { min-width: 2.6rem; min-height: 2.6rem; padding: 0 .55rem; background: var(--brand-pale); color: var(--brand-strong); border-radius: .45rem; font-weight: 700; cursor: pointer; }
+  .viewer-image { background: #11111b; }
+  .viewer-image :global(img) { max-height: calc(95dvh - 9rem); object-fit: contain; }
+  @media (min-width: 760px) {
+    .pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1040px) {
+    .back-to-chapters { display: none; }
+    .chapters { grid-template-columns: 12rem minmax(0,1fr); gap: clamp(2rem,4vw,4rem); }
+    nav { position: sticky; top: 6rem; max-height: calc(100dvh - 7rem); overflow: auto; }
+    ol { display: grid; }
+  }
+  @media (max-width: 540px) {
+    nav span { display: none; }
+    nav a { padding: .5rem .6rem; }
+    .viewer-bar { padding: .5rem; gap: .4rem; }
+  }
+</style>

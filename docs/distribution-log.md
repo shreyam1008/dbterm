@@ -122,10 +122,11 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 
 | Platform | Status | Link | Record |
 | --- | --- | --- | --- |
-| Awesome TUI | **Submitted, public URL unavailable** | <https://awesometui.com/contribute> | The contribution form was submitted during the 16 August launch work. No public dbterm listing or review URL has been verified yet. |
-| Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/post/> | The curator was emailed with the prepared submission details. No public dbterm listing has been found yet. Follow up only after allowing normal review time. |
+| Awesome TUI | **Live** | <https://awesometui.com/dbterm> | Database listing links to the canonical site and GitHub. Verified 13 December 2026. |
+| Awesome TUIs | **Merged** | <https://github.com/rothgar/awesome-tuis/pull/875> | Merged 13 September 2026. The public README still links to dbterm on GitHub. |
+| Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | Previously emailed. No entry in the database category on 13 December 2026; `/dbterm/` returned 404. Follow up in the original thread with the feature tour once it is public. |
 | AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Public project listing points to the canonical website and repository. |
-| SaaSHub | **Live** | <https://www.saashub.com/dbterm> | Public project listing points to the canonical website. |
+| SaaSHub | **Live** | <https://www.saashub.com/dbterm> | Public project listing points to the canonical website and repository. |
 
 The exact submission copy for these catalogues remains in [marketing-plan.md](marketing-plan.md#ready-to-use-launch-copy).
 
@@ -167,15 +168,21 @@ These were made before the 16 August launch campaign. They remain useful history
 | Documentation Markdown endpoints | **Live** | <https://dbterm.shreyam1008.com.np/guide.md> | Direct Markdown endpoints for the user guide, backup handbook, MCP guide, Change Profiler guide, README, and security policy. |
 | RFC 8288 discovery headers | **Live** | <https://dbterm.shreyam1008.com.np/> | The canonical homepage exposes its Markdown alternate, full corpus, agent index, and user guide in HTTP `Link` headers. |
 
+## Search baseline and next check — 13 December 2026
+
+- In a browser sample, “best terminal database explorer” surfaced Harlequin and missed dbterm. The branded query was sometimes corrected to XTerm. Google Images surfaced the portfolio case study and product page but also suggested “db term”. Search results vary by location, time and account. These observations are a baseline, not rank tracking.
+- The public homepage had no crawlable `img` elements. The development site adds real HTML images, descriptive filenames and captions, structured image data, an image sitemap, comparison sources and full-size keyboard navigation. After deployment, verify public HTTP status, rendering and image fetches, then check Search Console's Web and Image reports separately over comparable 28-day windows. Do not count a sitemap URL as an indexed image.
+- Keep the product description and release/preview distinction aligned with the [portfolio listing update](https://github.com/shreyam1008/buggy/pull/47). For the original Terminal Trove email thread: “Following up on my earlier dbterm submission. The terminal explorer supports PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1, with relationship navigation, change checkpoints and scheduled backups. The feature tour is at https://dbterm.shreyam1008.com.np/features/ and the MIT source is at https://github.com/shreyam1008/dbterm. Is anything else needed for review?” Send once on the existing thread after checking the live tour.
+
 ## Not completed yet
 
 - AUR account/SSH publication of `dbterm-bin`.
-- Public approval/listing URLs for Awesome TUI and Terminal Trove.
+- Follow up on the original Terminal Trove submission.
 - `r/golang` moderator approval.
 - A carefully tailored `r/selfhosted` post; do not publish it merely to satisfy a count.
-- Show HN, Product Hunt, DEV/Hashnode, or newsletter outreach.
+- Show HN, Product Hunt, DEV or newsletter outreach. Keep the existing Hashnode mention current.
 - Bing Webmaster Tools verification/recrawl evidence in this repository.
-- A current short GIF and updated social-preview card.
+- A current short GIF and live verification of the new social-preview images.
 
 ## Update procedure
 

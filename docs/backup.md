@@ -95,10 +95,11 @@ The practical protection states are:
 | Database | Generation format | Restore boundary |
 | --- | --- | --- |
 | PostgreSQL | One-database `pg_dump` custom archive | Guarded restore through PostgreSQL client tools |
-| MySQL / MariaDB | One-database SQL from `mysqldump` | Guarded SQL restore through MySQL client tools |
+| MySQL / MariaDB | One-database SQL from `mysqldump` or `mariadb-dump` (Preview) | Guarded SQL restore through native client tools |
 | SQLite | Consistent database snapshot | Guarded staged snapshot or SQL restore |
 | Turso / LibSQL | Single-transaction SQLite-compatible SQL | Inspectable and restorable into an isolated SQLite target; dbterm does not orchestrate a write back to the hosted service |
 | Cloudflare D1 | Cloudflare native SQL export API | Inspectable and restorable into an isolated SQLite target; dbterm does not orchestrate a write back to D1 |
+| DuckDB (Preview, optional Linux build) | Native copy under a reader lock, verified by reopening it | No automated restore; open a separate copy with a compatible DuckDB reader |
 
 The saved database connection may point to another machine or cloud service.
 The machine running dbterm owns generation and initially publishes to an
@@ -122,12 +123,31 @@ recording objects so a restore cannot create an orphan recorder.
   InnoDB snapshot while normal writes continue, but schema-changing statements
   such as `ALTER`, `DROP`, or `TRUNCATE` should not run during the dump.
 - SQLite uses `VACUUM INTO` for a consistent snapshot.
+- **Preview after v0.13.0:** MariaDB detection uses the source server version for backup and the staged dump header for restore. Prefer `mariadb-dump` / `mariadb` for MariaDB, `mysqldump` / `mysql` for MySQL. Compatibility fallback happens only during tool discovery. A failed restore is never automatically retried with another client. Use compatible client versions, especially for the MariaDB sandbox header. Dumps use TCP, `utf8mb4` and hex BLOBs.
+- **Preview:** DuckDB copies the same locked file descriptor it validated. Close writers and let the originating engine checkpoint any `.wal` first. Verification checks that the native engine can reopen the staged image, not that every block has been read.
 - Turso/LibSQL reads schema and rows in one transaction. Virtual/FTS tables are
   refused because exporting their shadow tables independently can produce an
   unrestorable artifact.
 - D1 uses Cloudflare's export API and streams the returned download into private
   staging. Cloudflare may temporarily make the database unavailable while its
   native export runs.
+
+## Compare two backups without restoring (Preview)
+
+`Alt+W` → `B` compares two SQLite database images, or two DuckDB images in the optional Linux build. Enter the older image first and the newer one second. The optional age identity file must unlock both encrypted inputs. The terminal saves a report in Change Profiler. Reopen it to inspect changed values or press `D` to remove it.
+
+```bash
+dbterm backup compare before.sqlite3 after.sqlite3
+dbterm backup compare --json before.sqlite3.gz after.sqlite3.zst
+dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.sqlite3.zst.age
+```
+
+The CLI uses a temporary catalog. `--json` returns totals, source evidence and table summaries. `--rows` writes that summary first, then one JSON object per changed row, with typed before/after values. Check the exit status before accepting the stream as complete. Files are identified by SHA-256 of the input artifacts. Hashes establish which files were read, not who created them.
+
+- Use sealed, **standalone** images. SQLite sidecars or a DuckDB `.wal` can indicate missing data. Close the source cleanly or create a proper backup instead of removing sidecars. Mixed engines and SQL dumps are rejected.
+- Compression, age and database images inside dbterm bundles use the existing inspection and private staging paths. Application files are not part of the diff. Each decoded layer defaults to a 1 GiB limit; set `--max-decoded-gib N` for larger inputs. Allow local space for both staged images, a full baseline, report and temporary indexes. Saved reports hold changed values in plaintext even if inputs were encrypted.
+- Every table is read. Stable keys pair rows; keyless rows match by complete value and duplicate count because `VACUUM INTO` can renumber implicit rowids. A keyless edit appears as a deletion and an insertion. Table and column changes are separate from changes to rows. This is not a complete catalog diff of permissions, indexes, functions or triggers.
+- For PostgreSQL, MySQL/MariaDB, Turso and D1, start a **live snapshot checkpoint** before the operation. A backup comparison never executes a dump. Verify recoverability separately by restoring a trusted backup into an isolated compatible target.
 
 ## Normal setup
 

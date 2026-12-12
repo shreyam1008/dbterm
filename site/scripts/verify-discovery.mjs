@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { renderTour } from "./readme-tour.mjs";
 
 const siteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = path.resolve(siteDir, "..");
@@ -72,6 +73,29 @@ assert(
 
 const titles = new Set();
 const descriptions = new Set();
+const manifest = JSON.parse(await read(repoDir, "docs/screenshots.json"));
+const readme = (await read(repoDir, "README.md")).replace(/\r\n/g, "\n");
+assert(readme.includes(`<!-- tour:start -->\n${renderTour(manifest)}\n<!-- tour:end -->`),
+  "README screenshot tour is stale; run bun run scripts/readme-tour.mjs from site/");
+const screens = new Map();
+const altTexts = new Set();
+const sectionIds = new Set(manifest.sections.map((s) => s.id));
+assert(sectionIds.size === manifest.sections.length && sectionIds.size > 0, "invalid tour chapters");
+assert(sitemap.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'), "missing image sitemap namespace");
+for (const screen of manifest.screenshots) {
+  assert(sectionIds.has(screen.section) && /^site\/public\/screenshots\/[a-z0-9-]+\.png$/.test(screen.path), `invalid screenshot: ${screen.path}`);
+  const asset = screen.path.slice("site/public/".length);
+  const url = expectedUrl(asset);
+  assert(!screens.has(url) && !altTexts.has(screen.alt) && screen.alt.trim() && screen.workflow.trim(), `missing or duplicate image metadata: ${asset}`);
+  const data = await readFile(path.join(distDir, asset));
+  assert(data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" &&
+    data.readUInt32BE(16) === manifest.width && data.readUInt32BE(20) === manifest.height, `wrong PNG dimensions: ${asset}`);
+  screens.set(url, screen);
+  altTexts.add(screen.alt);
+}
+const imageSitemap = new Map([...sitemap.matchAll(/<url>\s*<loc>([^<]+)<\/loc>([\s\S]*?)<\/url>/g)].map(([, url, body]) =>
+  [url, [...body.matchAll(/<image:loc>([^<]+)<\/image:loc>/g)].map((m) => m[1])]));
+const plain = (text) => text?.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
 for (const route of routes) {
   const html = await readDist(htmlPath(route));
   const label = route || "/";
@@ -89,6 +113,40 @@ for (const route of routes) {
   assert(!descriptions.has(descriptionValues[0]), `${label} duplicates another page description`);
   titles.add(title);
   descriptions.add(descriptionValues[0]);
+  const og = (property) => attribute(tags(html, "meta").find((tag) => attribute(tag, "property") === `og:${property}`) ?? "", "content");
+  const social = screens.get(og("image"));
+  assert(social && og("image:type") === "image/png" && +og("image:width") === manifest.width &&
+    +og("image:height") === manifest.height && plain(og("image:alt")) === social.alt &&
+    metaContent(html, "twitter:image")[0] === og("image") &&
+    plain(metaContent(html, "twitter:image:alt")[0]) === social.alt, `${label} has incorrect social image metadata`);
+  const visible = new Set();
+  for (const tag of tags(html, "img")) {
+    const src = attribute(tag, "src");
+    assert(src, `${label} has an image without an HTML src`);
+    const url = new URL(src, expectedUrl(route));
+    if (url.origin === siteRoot.origin) assert(generatedFiles.has(outputPath(url)), `${label} references missing image: ${src}`);
+    const image = screens.get(url.href);
+    if (!image) continue;
+    assert(plain(attribute(tag, "alt")) === image.alt && +attribute(tag, "width") === manifest.width &&
+      +attribute(tag, "height") === manifest.height, `${label} wrong image alt or size: ${src}`);
+    visible.add(url.href);
+  }
+  const listed = imageSitemap.get(expectedUrl(route));
+  assert(listed && listed.length === visible.size && new Set(listed).size === visible.size &&
+    listed.every((url) => visible.has(url)), `${label} HTML and image sitemap differ`);
+  if (route === "" || route === "features/") {
+    assert(visible.size === screens.size, `${label} needs all ${screens.size} screenshots`);
+    for (const id of sectionIds) assert(html.includes(`id="tour-${id}"`), `${label} missing chapter: ${id}`);
+  }
+  if (route === "backup/") assert(visible.size >= 6, "backup lacks the complete screenshot walkthrough");
+  const schemaImages = new Set();
+  for (const [, json] of html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+    JSON.parse(json, (_, obj) => {
+      if (obj?.["@type"] === "ImageObject" && obj.contentUrl) schemaImages.add(obj.contentUrl);
+      return obj;
+    });
+  }
+  for (const url of visible) assert(schemaImages.has(url), `${label} missing structured screenshot: ${url}`);
 }
 
 const notFound = await readDist("404.html");
@@ -144,6 +202,7 @@ assert(
 const documentMarkers = new Map([
   ["guide.md", ["# dbterm complete user guide", "## Create and manage connections", "## Troubleshooting"]],
   ["backup.md", ["# dbterm Backup Center", "## Inspect and restore"]],
+  ["comparison.md", ["# Choosing a terminal database explorer", "## Workflow comparison", "## Measurements"]],
   ["agents.md", ["# dbterm MCP server", "## SQL safety"]],
   ["change-profiler.md", ["# Change Profiler checkpoints", "## Incremental journal", "## Snapshot comparison"]],
   ["readme.md", ["# dbterm", "## CLI reference"]],
@@ -187,7 +246,8 @@ assert(
 
 for (const relativePath of ["readme.md", "llms-full.txt"]) {
   const contents = await readDist(relativePath);
-  assert(!/\]\((?:LICENSE|docs\/|packaging\/)/.test(contents), `${relativePath} retains a repository-relative README link`);
+  assert(!/\]\((?:LICENSE|docs\/|packaging\/|site\/public\/)/.test(contents), `${relativePath} retains a repository-relative README link`);
+  for (const url of screens.keys()) assert(contents.includes(`](${url})`), `${relativePath} missing ${url}`);
   for (const match of contents.matchAll(/\]\(([^)\s]+)\)/g)) {
     const targetUrl = new URL(match[1], expectedUrl(relativePath));
     if (targetUrl.origin !== siteRoot.origin) continue;
@@ -254,4 +314,4 @@ for (const signal of ["search=yes", "ai-input=yes", "ai-train=yes", "use=full"])
   assert(contentSignal.split(/\s*,\s*/).includes(signal), `robots.txt Content-Signal is missing ${signal}`);
 }
 
-console.log(`Discovery verification passed: ${routes.length} indexable pages, ${documentMarkers.size} generated documents, Agent Skill ${skillDigest}.`);
+console.log(`Discovery verification passed: ${routes.length} indexable pages, ${screens.size} screenshots, ${documentMarkers.size} generated documents, Agent Skill ${skillDigest}.`);

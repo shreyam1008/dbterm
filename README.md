@@ -1,10 +1,10 @@
 # dbterm
 
-**A keyboard-first terminal SQL client and database backup workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and Cloudflare D1.**
+**A keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1.**
 
-[Website](https://dbterm.shreyam1008.com.np/) · [Download](https://github.com/shreyam1008/dbterm/releases/latest) · [Browse a database](https://dbterm.shreyam1008.com.np/guide/#browse-a-database) · [Backup guide](https://dbterm.shreyam1008.com.np/backup/)
+[Try SQLite in your browser](https://dbterm.shreyam1008.com.np/#playground) · [Quick install](#quick-install) · [Screenshot tour](#screenshot-tour) · [Compare clients](https://dbterm.shreyam1008.com.np/compare/) · [Backup guide](https://dbterm.shreyam1008.com.np/backup/)
 
-Free and open source, built in Go for Windows, macOS, and Linux. Browse databases, run SQL, compare data checkpoints, and manage backups from one terminal.
+Follow an order to its customer. Check what changed after a deploy. Schedule verified backups and keep independent recovery copies. dbterm is a free, open-source Go binary for Windows, macOS and Linux.
 
 Install from GitHub, [signed APT](docs/apt-signing.md), Homebrew, Scoop, or WinGet. See the [Microsoft Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) and the [package guide](packaging/PACKAGING.md) for channel availability.
 
@@ -15,13 +15,15 @@ Install from GitHub, [signed APT](docs/apt-signing.md), Homebrew, Scoop, or WinG
 
 ## Browse a database
 
+These steps and images show the source build. [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0) is the current release.
+
 1. In the Dashboard, press **`O`** to open an existing SQLite file read-only by default, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login for inspection.
 2. Press **`Ctrl+P`** and type a table, view, or `table.column`. Open a match to browse its results; **`Alt+M`** shows the table schema, keys, and indexes when available.
 3. In Results, **`Enter`** opens Row Inspector, **`/`** filters by the selected column, and **`PgUp` / `PgDn`** change table pages. Follow the clickable shortcuts at the bottom or press **`Ctrl+P`** for more actions.
 
 The grid is read-only. The separate SQL editor can run writes on writable connections. See [the workbench review](docs/reviews/read-only-workbench.md) for screenshots, measurements and tradeoffs.
 
-![dbterm source build at 120×34: SQLite open read-only, Tables and Query visible, and 24 rows on page 20 with the first ID selected](docs/reviews/assets/workbench-after-120x34.png)
+![dbterm terminal database explorer with a read-only SQLite orders table, visible primary and foreign keys, SQL editor and compact results](site/public/screenshots/sqlite-table-explorer.png)
 
 Save a PostgreSQL or MySQL server login once—without memorizing a database name—then browse every database that account can access. Open one temporarily with the same credentials, choose a default, or save a separate database connection only when you need one.
 
@@ -46,7 +48,9 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL/MariaDB uses single-database `mysqldump` SQL; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-See the [complete feature map](https://dbterm.shreyam1008.com.np/features/) or jump to the [Backup Center handbook](docs/backup.md).
+**In development:** independent SQL tabs, selected read queries, plans and favorites, full-value search, side-by-side row comparison, JSON and Markdown copy, comparing two SQLite backups, native MariaDB tool selection and optional Linux DuckDB support. See the [feature-by-feature research and benchmarks](docs/reviews/terminal-explorer.md).
+
+In a 120×34 VTE terminal, the development grid showed **24 records** on the same million-row SQLite fixture where Tamor showed 11 and LazySQL 0.7.0 showed 9. [Explore the screenshots](https://dbterm.shreyam1008.com.np/features/) or jump to the [Backup Center handbook](docs/backup.md).
 
 Created and maintained by [Shreyam Adhikari (@shreyam1008)](https://shreyam1008.com.np/).
 
@@ -74,6 +78,8 @@ go install ./cmd/dbterm
 
 Build from a checkout so Go can use the local Unicode layout module. The Go
 toolchain for builds is pinned in `go.mod`.
+
+For the experimental DuckDB reader, use `CGO_ENABLED=1 go build -tags duckdb -o dbterm-duck ./cmd/dbterm` on Linux amd64 or arm64 with a C/C++ toolchain. Open a standalone local file after the writer has closed. This variant disables external reads and extension autoloading. Automated DuckDB restore and DuckDB MCP access are outside its scope.
 
 ### Homebrew
 
@@ -108,6 +114,148 @@ confinement so the terminal client can reach local database files, backup paths,
 and the user's local MCP STDIO process. Snap Store publication is a separate
 candidate/review step and is not presented as live until an anonymous listing
 check is recorded.
+
+## Screenshot tour
+
+Follow Trailhead Supply, a fictional retailer, through real terminal sessions. Each pair opens at full size. **Preview** marks workflows that require a development build. [See all screenshots with keyboard navigation](https://dbterm.shreyam1008.com.np/features/#quick-tour).
+
+<!-- tour:start -->
+### Browse a server without a database name
+
+`A · Enter` — Save one PostgreSQL or MySQL/MariaDB login. Press A on the Dashboard to list databases the account can reach. Open one temporarily, set a default with D or save a separate profile with N.
+
+| Choose warehouse with the saved server login. | Browse sales.orders as a read-only analyst. |
+| --- | --- |
+| [![PostgreSQL database picker with warehouse selected among nine accessible databases](site/public/screenshots/postgresql-server-database-picker.png)](site/public/screenshots/postgresql-server-database-picker.png) | [![dbterm connected to warehouse with sales and logistics schemas, a view and the sales.orders grid](site/public/screenshots/postgresql-schema-browser.png)](site/public/screenshots/postgresql-schema-browser.png) |
+
+### Find a column before writing SQL
+
+`Alt+T · → · Ctrl+P` — Expand a table to see its keys and types. The command palette searches objects, columns, actions and recent SQL. Choose a column to land on it in Results.
+
+| Expand orders beside the read-only grid. | Search for shipments and its metadata column. |
+| --- | --- |
+| [![SQLite table explorer with the orders primary key, customer foreign key and a page of shipping destinations](site/public/screenshots/sqlite-table-explorer.png)](site/public/screenshots/sqlite-table-explorer.png) | [![Command palette matching the shipments table and its six columns](site/public/screenshots/database-command-palette.png)](site/public/screenshots/database-command-palette.png) |
+
+### Follow an order to its customer
+
+`F · Backspace` — Press F on a key to open the parent or list children, including composite relationships. Backspace retraces the path to the page, filters and selected cell you left.
+
+| Follow the declared customer relationship. | Read customer 201 and return to the order. |
+| --- | --- |
+| [![Related Data picker mapping orders.customer_id 201 to customers.id](site/public/screenshots/foreign-key-navigation.png)](site/public/screenshots/foreign-key-navigation.png) | [![Customers table filtered to one parent record for Asha Rana in Kathmandu](site/public/screenshots/related-customer-record.png)](site/public/screenshots/related-customer-record.png) |
+
+### Which orders still need packing?
+
+`/ · S · Esc` — Filter the database by a typed value, combine conditions with Add AND, then sort the table by total. Esc clears the filters. For manual SQL results, sorting stays on the loaded rows.
+
+| Apply status = Packing to the table. | Sort the 91 loaded orders by total. |
+| --- | --- |
+| [![Filter dialog for orders.status with the equals operator and Packing entered](site/public/screenshots/sqlite-column-filter.png)](site/public/screenshots/sqlite-column-filter.png) | [![Filtered grid of 91 packing orders sorted by total in ascending order](site/public/screenshots/sorted-filtered-results.png)](site/public/screenshots/sorted-filtered-results.png) |
+
+### Read the whole shipping label (Preview)
+
+`Enter · F · P / N` — Open Row Inspector on a clipped value. Switch between raw and formatted JSON, move through loaded records on the same field and copy the original with C.
+
+| Start at a shipment’s metadata cell. | Read the nested route and parcel details. |
+| --- | --- |
+| [![Shipments grid with tracking codes and inline JSON previews in the metadata column](site/public/screenshots/shipment-json-column.png)](site/public/screenshots/shipment-json-column.png) | [![Row Inspector formatting a nested JSON route, parcel list and delivery instructions](site/public/screenshots/row-inspector-pretty-json.png)](site/public/screenshots/row-inspector-pretty-json.png) |
+
+### Find a value or compare two rows (Preview)
+
+`Ctrl+F · n / N · Space · D` — Search complete loaded values for literal text without querying the server. Mark a row with Space, move to another and press D. Changed fields stand out, including SQL NULL versus empty text.
+
+| Find Kyoto in a loaded destination cell. | Compare two orders field by field. |
+| --- | --- |
+| [![Case-insensitive search locating Kyoto in row 3, column 7 of the orders grid](site/public/screenshots/find-loaded-cell.png)](site/public/screenshots/find-loaded-cell.png) | [![Side-by-side comparison of orders 1041 and 1042 highlighting five different fields out of eight](site/public/screenshots/compare-result-rows.png)](site/public/screenshots/compare-result-rows.png) |
+
+### Keep a packing list beside a sales query (Preview)
+
+`Alt+Q · Ctrl+Space · F2 / F3 / F4` — Use local schema suggestions. Open, switch or close up to eight drafts per connection target. Each keeps its cursor, selection and undo history in memory. One shared Results grid names the tab that ran the query.
+
+| Complete a table name in a fresh draft. | See which draft produced the results. |
+| --- | --- |
+| [![Schema-aware SQL completion suggesting orders and order_notes after SELECT FROM ord](site/public/screenshots/sql-autocomplete.png)](site/public/screenshots/sql-autocomplete.png) | [![Two SQL editor tabs with a packing query and 91 result rows labeled SQL 2](site/public/screenshots/terminal-sql-tabs.png)](site/public/screenshots/terminal-sql-tabs.png) |
+
+### Run just the highlighted query (Preview)
+
+`Shift+arrows · F6` — F6 accepts a single read query and sends only the selection. Enter runs the entire draft and can write on writable connections. Use database-enforced read-only access for inspection.
+
+| Select the second statement. | Run the selection without replacing the draft. |
+| --- | --- |
+| [![Only SELECT 42 AS answer highlighted in a two-statement SQL draft](site/public/screenshots/highlight-sql-statement.png)](site/public/screenshots/highlight-sql-statement.png) | [![Selected SQL returning one answer column containing 42 while both statements remain in the editor](site/public/screenshots/run-selected-query.png)](site/public/screenshots/run-selected-query.png) |
+
+### Check the index behind a frequent lookup (Preview)
+
+`F7 · F8 · Alt+Y` — Explain a read query without ANALYZE. Save the full draft locally with F8. Load it again from favorites or the palette without running it or overwriting an unfinished draft.
+
+| Check whether SQLite will use the customer index. | Return to a favorite while drafting another query. |
+| --- | --- |
+| [![SQLite EXPLAIN QUERY PLAN showing an index search on orders_by_customer for customer 201](site/public/screenshots/sqlite-query-plan.png)](site/public/screenshots/sqlite-query-plan.png) | [![Saved customer lookup above a recent EXPLAIN statement in SQL Favorites and Query History](site/public/screenshots/sql-favorites.png)](site/public/screenshots/sql-favorites.png) |
+
+### Share a few orders with a teammate (Preview)
+
+`Space · Y · Enter` — Mark the rows you need or use the current row. Preview JSON, CSV or a Markdown table before copying. JSON keeps SQL NULL separate from empty text and uses strings for exact numbers.
+
+| Preview the two marked records as JSON. | Copy a Markdown table for an issue or pull request. |
+| --- | --- |
+| [![JSON clipboard preview of two selected packing orders with IDs, items, totals and destinations](site/public/screenshots/copy-orders-json.png)](site/public/screenshots/copy-orders-json.png) | [![Markdown table preview with headers and the same two packing orders in the terminal](site/public/screenshots/copy-rows-markdown.png)](site/public/screenshots/copy-rows-markdown.png) |
+
+### Revisit a query and export its results
+
+`Alt+Y · Alt+E` — Recall recent SQL for the current connection. Export marked rows or the displayed page to CSV. From a table, stream every filtered match without loading the whole table into the grid.
+
+| Recall the packing query from history. | Choose the export scope and CSV file. |
+| --- | --- |
+| [![Query history listing the packing and sales queries with their execution times](site/public/screenshots/sql-query-history.png)](site/public/screenshots/sql-query-history.png) | [![Export dialog set to save 91 displayed results as packing-list.csv](site/public/screenshots/export-query-results-csv.png)](site/public/screenshots/export-query-results-csv.png) |
+
+### Capture a baseline before dispatch
+
+`Alt+W · N · Enter` — Name a checkpoint and review the tables and key risks. Snapshot comparison reads the source without installing triggers. The separate incremental mode needs permission to create journal objects on supported writable databases.
+
+| Name the snapshot Morning dispatch. | Review keys and choose tables before capture. |
+| --- | --- |
+| [![Change Profiler naming a snapshot comparison Morning dispatch](site/public/screenshots/name-snapshot-checkpoint.png)](site/public/screenshots/name-snapshot-checkpoint.png) | [![Checkpoint review listing ten selected tables, their key types and risk status](site/public/screenshots/checkpoint-table-review.png)](site/public/screenshots/checkpoint-table-review.png) |
+
+### See what changed between checkpoints
+
+`Alt+W · F · Enter` — After the dispatch process finishes, stop capture. Read totals by table, then open the before and after values. The report shows net changes between observations, not who made them.
+
+| See the four changes across two tables. | Inspect the three fields changed on order 1041. |
+| --- | --- |
+| [![Morning dispatch checkpoint showing one insert, two updates and one deletion across orders and shipments](site/public/screenshots/sqlite-checkpoint-diff.png)](site/public/screenshots/sqlite-checkpoint-diff.png) | [![Before and after values for order 1041 with status, total and units highlighted](site/public/screenshots/before-after-cell-values.png)](site/public/screenshots/before-after-cell-values.png) |
+
+### Back up now or schedule a daily run
+
+`Alt+B · Alt+K` — Check the engine, file name and space before an instant backup. Or save a plan with compression, optional age encryption and retention. Install the native agent to run it after the terminal closes.
+
+| Check the snapshot format and free space. | Set a daily backup for 02:00. |
+| --- | --- |
+| [![Instant SQLite backup showing the VACUUM INTO format and available staging and destination space](site/public/screenshots/instant-sqlite-backup.png)](site/public/screenshots/instant-sqlite-backup.png) | [![Daily database backup plan with a mounted vault destination and 02:00 schedule](site/public/screenshots/scheduled-database-backup.png)](site/public/screenshots/scheduled-database-backup.png) |
+
+### Compare two SQLite backups without restoring (Preview)
+
+`Alt+W · B` — Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.
+
+| Select the earlier and later images. | See stock changes within a 21-row report. |
+| --- | --- |
+| [![Compare SQLite backups dialog with before.db and after.db and an optional age identity field](site/public/screenshots/compare-sqlite-backups.png)](site/public/screenshots/compare-sqlite-backups.png) | [![Backup comparison showing four stock updates and totals of two inserts, seventeen updates and two deletions](site/public/screenshots/backup-inventory-diff.png)](site/public/screenshots/backup-inventory-diff.png) |
+
+### Reopen the evidence behind a change (Preview)
+
+`Alt+W · Enter · Tab` — Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.
+
+| Identify both inputs in the saved report. | Follow each change by order ID. |
+| --- | --- |
+| [![Completed backup comparison showing both source file SHA-256 digests and net change counts](site/public/screenshots/backup-report-sha256.png)](site/public/screenshots/backup-report-sha256.png) | [![Orders report listing inserted, updated and deleted IDs and the changed column names](site/public/screenshots/backup-order-changes.png)](site/public/screenshots/backup-order-changes.png) |
+
+### Inspect a standalone DuckDB file (Preview)
+
+`Linux · CGO · -tags duckdb` — The optional Linux source build reads local DuckDB files, browses schemas and views, and compares checkpoints or two DuckDB backups. Close the writer first. Standard downloads do not include DuckDB.
+
+| Open the sales schema and its orders table. | Group and sum orders by item. |
+| --- | --- |
+| [![Experimental DuckDB workspace showing sales.orders, a packing view and 60 read-only rows](site/public/screenshots/duckdb-terminal-browser.png)](site/public/screenshots/duckdb-terminal-browser.png) | [![DuckDB SELECT query grouping sales by item with four result rows](site/public/screenshots/duckdb-aggregate-query.png)](site/public/screenshots/duckdb-aggregate-query.png) |
+<!-- tour:end -->
 
 ## Documentation
 
@@ -166,6 +314,7 @@ dbterm keeps one connection profile for the signed-in OS user. Run the TUI norma
 | `dbterm backup prune --yes <job>` | Enforce count/age/size retention immediately |
 | `dbterm backup notify-test <job>` | Send a test message with a job's SMTP settings |
 | `dbterm backup inspect <file>` | Detect wrappers and database format from file contents |
+| `dbterm backup compare [--json or --rows] <before> <after>` | Preview: compare two SQLite images, or two DuckDB images with the optional build |
 | `dbterm backup restore --connection <target> --yes <file>` | Inspect, review, and restore into a saved target |
 | `dbterm backup keycheck --identity <file> --recipient <age1…>` | Prove that a separately stored age identity matches a job recipient |
 | `dbterm backup service install` | Install and start the desktop/user backup agent |
@@ -198,7 +347,13 @@ For server connections, **Parse DSN**, **Test**, **Find DBs** and Save import a 
 | `Right / Left` or click `▸ / ▾` (Tables) | Expand or enter columns / return to the parent or collapse it; another expansion replaces the previous one |
 | Type while Tables is focused | Search tables, views, and other database objects; use Up/Down to move through matches and Enter to open the highlighted item |
 | Drag the Tables right border | Resize the sidebar on wide terminal layouts |
-| `Enter` | Execute query (in Query panel) |
+| `Enter` | Execute the whole draft (in Query panel) |
+| `F2` / `F3` / `Shift+F3` / `F4` | Preview: new SQL tab / next / previous / close |
+| `F6` (Query) | Preview: run only the selected read query |
+| `F7` / `F8` (Query) | Preview: explain the selection or one read draft / save or remove the whole draft in local favorites |
+| `Ctrl+F`, `n` / `N` (Results) | Preview: find text in loaded values and repeat forward / backward |
+| `Space`, move, `D` (Results) | Preview: compare a marked row with the current row |
+| `Y` (Results) | Preview: copy marked rows or the current row as JSON, CSV or Markdown |
 | `Shift + Enter` | New line in Query panel |
 | `Ctrl + Space` | Open smart SQL suggestions and selected-table templates; use Up/Down and `Tab` or `Enter` to insert |
 | `Alt + Y` | Open query history (newest first) |
@@ -247,6 +402,17 @@ The Tables sidebar reuses that local catalog as a searchable schema tree. Right 
 Press `Alt+W`, then `N`, to start a named checkpoint. **Incremental journal** records committed row changes without copying existing tables; press `F` to stop and see the net diff. It installs private source tables/triggers after confirmation. PostgreSQL/MySQL require the connection to stay open and hold schema/metadata guards until Stop; SQLite recording survives closing dbterm. Reports page through changes and open exact before/after values in bounded viewers.
 
 Choose **Snapshot comparison (full reads)** for read-only connections, unsupported tables, schema comparisons, or Cloudflare D1. It installs no source objects and supports repeated `S` scans, but capture/comparison read every selected row. Neither mode enables database-native WAL/binlog streaming. See the [checkpoint guide](docs/change-profiler.md) for engine restrictions, source-journal disk use and recovery.
+
+**Preview:** `Alt+W` → `B` compares two independent SQLite backups without a restore. It keeps the report locally. The CLI uses a temporary report instead:
+
+```bash
+dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst
+dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.sqlite3.zst.age
+```
+
+Use `--rows` for a JSON Lines summary followed by each changed row. Without a stable key, matching uses full row values and duplicate counts, so an edit appears as a deletion and an insertion.
+
+**Roadmap:** keep the grid read-only. Any future write workflow should be limited to predefined, reviewed scripts, require explicit permission for the target and show the exact parameters before execution. This is separate from today’s SQL editor and maintenance tools.
 
 ## Backup Center
 

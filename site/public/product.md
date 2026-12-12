@@ -1,4 +1,4 @@
-# dbterm: Go database TUI and backup agent
+# dbterm: terminal database explorer, SQL client and backup agent
 
 dbterm is a keyboard-first database workbench created by [Shreyam Adhikari](https://shreyam1008.com.np/) (`shreyam1008`). The canonical product site is [dbterm.shreyam1008.com.np](https://dbterm.shreyam1008.com.np/) and the MIT-licensed source is on [GitHub](https://github.com/shreyam1008/dbterm).
 
@@ -10,6 +10,9 @@ dbterm is a keyboard-first database workbench created by [Shreyam Adhikari](http
 - Copy identifiers and follow declared relationships in either direction across table chains.
 - Run SQL and use import, export and local-service workflows.
 - Work with PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL and Cloudflare D1.
+- Compare checkpoints with Change Profiler. Snapshot comparison uses full reads; journals require source objects and explicit consent on supported engines.
+
+The [screenshot tour](https://dbterm.shreyam1008.com.np/features/#quick-tour) uses a development build. Preview features after v0.13.0 include SQL tabs, selected read queries, query plans, favorites, loaded-cell search, two-row comparison, JSON and Markdown copy, and direct SQLite backup comparison. DuckDB requires an optional Linux build. Results are read-only; the separate editor can write on writable connections.
 
 ## Local access for AI agents
 

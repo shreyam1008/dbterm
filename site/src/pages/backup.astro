@@ -1,9 +1,11 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import ScreenshotTour from "../components/ScreenshotTour.astro";
+import { backupScreens, imageObjects } from "../lib/tour";
 
-const title = "Verified Database Backups, Push, Pull & Restore | dbterm";
+const title = "Schedule, Verify and Compare Database Backups | dbterm";
 const description =
-  "Create verified full database backups, add safe application-file bundles, and keep independent local, SFTP, or rclone-pulled recovery copies with age encryption and guarded restore.";
+  "Schedule PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1 backups. Inspect recovery copies, verify hashes and preview SQLite backup comparison without a restore.";
 const baseUrl = import.meta.env.BASE_URL;
 const withBase = (path: string) => {
   const trimmedBase = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
@@ -92,6 +94,7 @@ const jsonLd = [
     description,
     url: "https://dbterm.shreyam1008.com.np/backup/",
     isAccessibleForFree: true,
+    screenshot: imageObjects(Astro.site, "backup/"),
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }
   },
   {
@@ -106,7 +109,7 @@ const jsonLd = [
 ];
 ---
 
-<BaseLayout title={title} description={description} jsonLd={jsonLd} markdownUrl={withBase("/backup.md")}>
+<BaseLayout title={title} description={description} jsonLd={jsonLd} socialScreen={backupScreens[0].screens[1]} markdownUrl={withBase("/backup.md")}>
   <section class="border-b border-[var(--line)] py-16 sm:py-20 lg:py-24">
     <div class="site-container grid items-center gap-12 lg:grid-cols-[minmax(0,.92fr)_minmax(430px,1.08fr)] lg:gap-16">
       <div class="min-w-0">
@@ -117,7 +120,8 @@ const jsonLd = [
           <a class="button primary" href={withBase('/#install')}>Install dbterm</a>
           <a class="button outline" href={withBase('/guide/#back-up-and-restore-databases')}>Read setup guide</a>
         </div>
-        <p class="mt-5 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">Alt+B instant · Alt+K plans · C copies · daily 01:00 + 13:00</p>
+        <p class="mt-5 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">Alt+B instant · Alt+K plans · C copies · default daily 02:00 local</p>
+        <a href="#tour-compare-backups">Preview a SQLite backup comparison →</a>
         <p class="mt-2 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">PostgreSQL · MySQL / MariaDB · SQLite · Turso · Cloudflare D1</p>
       </div>
 
@@ -145,6 +149,13 @@ const jsonLd = [
     </div>
   </section>
 
+  <ScreenshotTour backupsOnly />
+  <section class="site-container pb-14" aria-labelledby="compare-images">
+    <h2 id="compare-images" class="text-3xl tracking-tight">Compare two snapshots from the CLI</h2>
+    <p class="max-w-3xl">Development build: use two standalone SQLite images or, with the optional Linux build, two DuckDB images. The CLI uses a temporary report. Add <code>--rows</code> instead of <code>--json</code> for a summary followed by each changed row.</p>
+    <pre class="overflow-x-auto"><code>dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst</code></pre>
+    <p class="max-w-3xl">For PostgreSQL and MySQL/MariaDB, use a live checkpoint to compare data and a separate test restore to verify recoverability. <a href={withBase('/backup.md')}>Backup formats and limits →</a></p>
+  </section>
   <section class="border-b border-[var(--line)] bg-[var(--brand-pale)] py-16 sm:py-20" aria-labelledby="routing-title">
     <div class="site-container grid gap-12 lg:grid-cols-[.8fr_1.2fr] lg:gap-16">
       <div>
@@ -229,7 +240,7 @@ const jsonLd = [
         <h2 class="text-[clamp(2.5rem,5vw,4.6rem)] leading-none tracking-[-.06em]">Know what the file is first.</h2>
         <p class="mt-5 leading-relaxed text-[var(--ink-soft)]">Extensions are hints. dbterm unwraps supported compression, age, and bundle layers, validates portable manifests, lists file sets, detects the database format from bytes, and previews the restore plan.</p>
       </div>
-      <div class="rounded-xl border border-[var(--line)] bg-[var(--bg-deep)] p-5 text-[var(--ink)] shadow-sm sm:p-6">
+      <div class="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--bg-deep)] p-5 text-[var(--ink)] shadow-sm sm:p-6">
         <pre class="m-0 overflow-x-auto font-mono text-[.72rem] leading-7"><code>dbterm backup keycheck \
   --identity ./recovery-key.txt \
   --recipient age1...

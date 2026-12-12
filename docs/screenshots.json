@@ -1,13 +1,277 @@
 {
   "schemaVersion": 1,
+  "platform": "Linux · VTE · 120×34 · DejaVu Sans Mono 11",
+  "capturedVersion": "Development build after v0.13.0",
+  "capturedAt": "2026-12-13",
+  "width": 1082,
+  "height": 614,
+  "fixture": "Trailhead Supply, a fictional retailer. Real terminal captures using disposable PostgreSQL, SQLite and DuckDB databases.",
+  "sections": [
+    {
+      "id": "connect", "label": "Connections", "keys": "A · Enter",
+      "title": "Browse a server without a database name",
+      "body": "Save one PostgreSQL or MySQL/MariaDB login. Press A on the Dashboard to list databases the account can reach. Open one temporarily, set a default with D or save a separate profile with N."
+    },
+    {
+      "id": "browse", "label": "Schema", "keys": "Alt+T · → · Ctrl+P",
+      "title": "Find a column before writing SQL",
+      "body": "Expand a table to see its keys and types. The command palette searches objects, columns, actions and recent SQL. Choose a column to land on it in Results."
+    },
+    {
+      "id": "follow", "label": "Foreign keys", "keys": "F · Backspace",
+      "title": "Follow an order to its customer",
+      "body": "Press F on a key to open the parent or list children, including composite relationships. Backspace retraces the path to the page, filters and selected cell you left."
+    },
+    {
+      "id": "filter", "label": "Filters", "keys": "/ · S · Esc",
+      "title": "Which orders still need packing?",
+      "body": "Filter the database by a typed value, combine conditions with Add AND, then sort the table by total. Esc clears the filters. For manual SQL results, sorting stays on the loaded rows."
+    },
+    {
+      "id": "inspect", "label": "Row Inspector", "keys": "Enter · F · P / N",
+      "title": "Read the whole shipping label",
+      "body": "Open Row Inspector on a clipped value. Switch between raw and formatted JSON, move through loaded records on the same field and copy the original with C.",
+      "preview": true
+    },
+    {
+      "id": "search", "label": "Find & compare", "keys": "Ctrl+F · n / N · Space · D",
+      "title": "Find a value or compare two rows",
+      "body": "Search complete loaded values for literal text without querying the server. Mark a row with Space, move to another and press D. Changed fields stand out, including SQL NULL versus empty text.",
+      "preview": true
+    },
+    {
+      "id": "sql", "label": "SQL tabs", "keys": "Alt+Q · Ctrl+Space · F2 / F3 / F4",
+      "title": "Keep a packing list beside a sales query",
+      "body": "Use local schema suggestions. Open, switch or close up to eight drafts per connection target. Each keeps its cursor, selection and undo history in memory. One shared Results grid names the tab that ran the query.",
+      "preview": true
+    },
+    {
+      "id": "selection", "label": "Run selection", "keys": "Shift+arrows · F6",
+      "title": "Run just the highlighted query",
+      "body": "F6 accepts a single read query and sends only the selection. Enter runs the entire draft and can write on writable connections. Use database-enforced read-only access for inspection.",
+      "preview": true
+    },
+    {
+      "id": "plan", "label": "Plans & favorites", "keys": "F7 · F8 · Alt+Y",
+      "title": "Check the index behind a frequent lookup",
+      "body": "Explain a read query without ANALYZE. Save the full draft locally with F8. Load it again from favorites or the palette without running it or overwriting an unfinished draft.",
+      "preview": true
+    },
+    {
+      "id": "copy", "label": "Copy rows", "keys": "Space · Y · Enter",
+      "title": "Share a few orders with a teammate",
+      "body": "Mark the rows you need or use the current row. Preview JSON, CSV or a Markdown table before copying. JSON keeps SQL NULL separate from empty text and uses strings for exact numbers.",
+      "preview": true
+    },
+    {
+      "id": "export", "label": "History & CSV", "keys": "Alt+Y · Alt+E",
+      "title": "Revisit a query and export its results",
+      "body": "Recall recent SQL for the current connection. Export marked rows or the displayed page to CSV. From a table, stream every filtered match without loading the whole table into the grid."
+    },
+    {
+      "id": "capture", "label": "Checkpoints", "keys": "Alt+W · N · Enter",
+      "title": "Capture a baseline before dispatch",
+      "body": "Name a checkpoint and review the tables and key risks. Snapshot comparison reads the source without installing triggers. The separate incremental mode needs permission to create journal objects on supported writable databases."
+    },
+    {
+      "id": "changes", "label": "Before & after", "keys": "Alt+W · F · Enter",
+      "title": "See what changed between checkpoints",
+      "body": "After the dispatch process finishes, stop capture. Read totals by table, then open the before and after values. The report shows net changes between observations, not who made them."
+    },
+    {
+      "id": "backup", "label": "Backups", "keys": "Alt+B · Alt+K",
+      "title": "Back up now or schedule a daily run",
+      "body": "Check the engine, file name and space before an instant backup. Or save a plan with compression, optional age encryption and retention. Install the native agent to run it after the terminal closes."
+    },
+    {
+      "id": "compare-backups", "label": "Backup comparison", "keys": "Alt+W · B",
+      "title": "Compare two SQLite backups without restoring",
+      "body": "Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.",
+      "preview": true
+    },
+    {
+      "id": "reports", "label": "Saved reports", "keys": "Alt+W · Enter · Tab",
+      "title": "Reopen the evidence behind a change",
+      "body": "Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.",
+      "preview": true
+    },
+    {
+      "id": "duckdb", "label": "DuckDB", "keys": "Linux · CGO · -tags duckdb",
+      "title": "Inspect a standalone DuckDB file",
+      "body": "The optional Linux source build reads local DuckDB files, browses schemas and views, and compares checkpoints or two DuckDB backups. Close the writer first. Standard downloads do not include DuckDB.",
+      "preview": true
+    }
+  ],
   "screenshots": [
     {
-      "path": "docs/images/main_ui.png",
-      "alt": "dbterm terminal workbench showing its database workflow interface",
-      "platform": "terminal",
-      "capturedVersion": "0.8.0",
-      "capturedAt": "2026-08-07",
-      "workflow": "Capture a real terminal session with a local sample database and remove credentials and private data before committing."
+      "section": "connect", "path": "site/public/screenshots/postgresql-server-database-picker.png",
+      "alt": "PostgreSQL database picker with warehouse selected among nine accessible databases",
+      "workflow": "Choose warehouse with the saved server login."
+    },
+    {
+      "section": "connect", "path": "site/public/screenshots/postgresql-schema-browser.png",
+      "alt": "dbterm connected to warehouse with sales and logistics schemas, a view and the sales.orders grid",
+      "workflow": "Browse sales.orders as a read-only analyst."
+    },
+    {
+      "section": "browse", "path": "site/public/screenshots/sqlite-table-explorer.png",
+      "alt": "SQLite table explorer with the orders primary key, customer foreign key and a page of shipping destinations",
+      "workflow": "Expand orders beside the read-only grid."
+    },
+    {
+      "section": "browse", "path": "site/public/screenshots/database-command-palette.png",
+      "alt": "Command palette matching the shipments table and its six columns",
+      "workflow": "Search for shipments and its metadata column."
+    },
+    {
+      "section": "follow", "path": "site/public/screenshots/foreign-key-navigation.png",
+      "alt": "Related Data picker mapping orders.customer_id 201 to customers.id",
+      "workflow": "Follow the declared customer relationship."
+    },
+    {
+      "section": "follow", "path": "site/public/screenshots/related-customer-record.png",
+      "alt": "Customers table filtered to one parent record for Asha Rana in Kathmandu",
+      "workflow": "Read customer 201 and return to the order."
+    },
+    {
+      "section": "filter", "path": "site/public/screenshots/sqlite-column-filter.png",
+      "alt": "Filter dialog for orders.status with the equals operator and Packing entered",
+      "workflow": "Apply status = Packing to the table."
+    },
+    {
+      "section": "filter", "path": "site/public/screenshots/sorted-filtered-results.png",
+      "alt": "Filtered grid of 91 packing orders sorted by total in ascending order",
+      "workflow": "Sort the 91 loaded orders by total."
+    },
+    {
+      "section": "inspect", "path": "site/public/screenshots/shipment-json-column.png",
+      "alt": "Shipments grid with tracking codes and inline JSON previews in the metadata column",
+      "workflow": "Start at a shipment’s metadata cell."
+    },
+    {
+      "section": "inspect", "path": "site/public/screenshots/row-inspector-pretty-json.png",
+      "alt": "Row Inspector formatting a nested JSON route, parcel list and delivery instructions",
+      "workflow": "Read the nested route and parcel details."
+    },
+    {
+      "section": "search", "path": "site/public/screenshots/find-loaded-cell.png",
+      "alt": "Case-insensitive search locating Kyoto in row 3, column 7 of the orders grid",
+      "workflow": "Find Kyoto in a loaded destination cell."
+    },
+    {
+      "section": "search", "path": "site/public/screenshots/compare-result-rows.png",
+      "alt": "Side-by-side comparison of orders 1041 and 1042 highlighting five different fields out of eight",
+      "workflow": "Compare two orders field by field."
+    },
+    {
+      "section": "sql", "path": "site/public/screenshots/sql-autocomplete.png",
+      "alt": "Schema-aware SQL completion suggesting orders and order_notes after SELECT FROM ord",
+      "workflow": "Complete a table name in a fresh draft."
+    },
+    {
+      "section": "sql", "path": "site/public/screenshots/terminal-sql-tabs.png",
+      "alt": "Two SQL editor tabs with a packing query and 91 result rows labeled SQL 2",
+      "workflow": "See which draft produced the results."
+    },
+    {
+      "section": "selection", "path": "site/public/screenshots/highlight-sql-statement.png",
+      "alt": "Only SELECT 42 AS answer highlighted in a two-statement SQL draft",
+      "workflow": "Select the second statement."
+    },
+    {
+      "section": "selection", "path": "site/public/screenshots/run-selected-query.png",
+      "alt": "Selected SQL returning one answer column containing 42 while both statements remain in the editor",
+      "workflow": "Run the selection without replacing the draft."
+    },
+    {
+      "section": "plan", "path": "site/public/screenshots/sqlite-query-plan.png",
+      "alt": "SQLite EXPLAIN QUERY PLAN showing an index search on orders_by_customer for customer 201",
+      "workflow": "Check whether SQLite will use the customer index."
+    },
+    {
+      "section": "plan", "path": "site/public/screenshots/sql-favorites.png",
+      "alt": "Saved customer lookup above a recent EXPLAIN statement in SQL Favorites and Query History",
+      "workflow": "Return to a favorite while drafting another query."
+    },
+    {
+      "section": "copy", "path": "site/public/screenshots/copy-orders-json.png",
+      "alt": "JSON clipboard preview of two selected packing orders with IDs, items, totals and destinations",
+      "workflow": "Preview the two marked records as JSON."
+    },
+    {
+      "section": "copy", "path": "site/public/screenshots/copy-rows-markdown.png",
+      "alt": "Markdown table preview with headers and the same two packing orders in the terminal",
+      "workflow": "Copy a Markdown table for an issue or pull request."
+    },
+    {
+      "section": "export", "path": "site/public/screenshots/sql-query-history.png",
+      "alt": "Query history listing the packing and sales queries with their execution times",
+      "workflow": "Recall the packing query from history."
+    },
+    {
+      "section": "export", "path": "site/public/screenshots/export-query-results-csv.png",
+      "alt": "Export dialog set to save 91 displayed results as packing-list.csv",
+      "workflow": "Choose the export scope and CSV file."
+    },
+    {
+      "section": "capture", "path": "site/public/screenshots/name-snapshot-checkpoint.png",
+      "alt": "Change Profiler naming a snapshot comparison Morning dispatch",
+      "workflow": "Name the snapshot Morning dispatch."
+    },
+    {
+      "section": "capture", "path": "site/public/screenshots/checkpoint-table-review.png",
+      "alt": "Checkpoint review listing ten selected tables, their key types and risk status",
+      "workflow": "Review keys and choose tables before capture."
+    },
+    {
+      "section": "changes", "path": "site/public/screenshots/sqlite-checkpoint-diff.png",
+      "alt": "Morning dispatch checkpoint showing one insert, two updates and one deletion across orders and shipments",
+      "workflow": "See the four changes across two tables."
+    },
+    {
+      "section": "changes", "path": "site/public/screenshots/before-after-cell-values.png",
+      "alt": "Before and after values for order 1041 with status, total and units highlighted",
+      "workflow": "Inspect the three fields changed on order 1041."
+    },
+    {
+      "section": "backup", "path": "site/public/screenshots/instant-sqlite-backup.png",
+      "alt": "Instant SQLite backup showing the VACUUM INTO format and available staging and destination space",
+      "workflow": "Check the snapshot format and free space."
+    },
+    {
+      "section": "backup", "path": "site/public/screenshots/scheduled-database-backup.png",
+      "alt": "Daily database backup plan with a mounted vault destination and 02:00 schedule",
+      "workflow": "Set a daily backup for 02:00."
+    },
+    {
+      "section": "compare-backups", "path": "site/public/screenshots/compare-sqlite-backups.png",
+      "alt": "Compare SQLite backups dialog with before.db and after.db and an optional age identity field",
+      "workflow": "Select the earlier and later images."
+    },
+    {
+      "section": "compare-backups", "path": "site/public/screenshots/backup-inventory-diff.png",
+      "alt": "Backup comparison showing four stock updates and totals of two inserts, seventeen updates and two deletions",
+      "workflow": "See stock changes within a 21-row report."
+    },
+    {
+      "section": "reports", "path": "site/public/screenshots/backup-report-sha256.png",
+      "alt": "Completed backup comparison showing both source file SHA-256 digests and net change counts",
+      "workflow": "Identify both inputs in the saved report."
+    },
+    {
+      "section": "reports", "path": "site/public/screenshots/backup-order-changes.png",
+      "alt": "Orders report listing inserted, updated and deleted IDs and the changed column names",
+      "workflow": "Follow each change by order ID."
+    },
+    {
+      "section": "duckdb", "path": "site/public/screenshots/duckdb-terminal-browser.png",
+      "alt": "Experimental DuckDB workspace showing sales.orders, a packing view and 60 read-only rows",
+      "workflow": "Open the sales schema and its orders table."
+    },
+    {
+      "section": "duckdb", "path": "site/public/screenshots/duckdb-aggregate-query.png",
+      "alt": "DuckDB SELECT query grouping sales by item with four result rows",
+      "workflow": "Group and sum orders by item."
     }
   ]
 }

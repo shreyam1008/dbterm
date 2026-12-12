@@ -1,0 +1,74 @@
+# Choosing a terminal database explorer: dbterm, Harlequin, LazySQL, rainfrog and DBX
+
+13 December 2026 · Development build after [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0) · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
+
+For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
+
+## Workflow comparison
+
+This is a comparison of documented workflows, not an exhaustive list of plugins. “Not identified” means we did not find an equivalent in the cited materials. A query export, a scheduled full backup, a structural schema diff and a row-level net-change report answer different questions. No points for editing records: the dbterm grid is deliberately read-only.
+
+| Task | dbterm, including source previews | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
+| --- | --- | --- | --- | --- | --- |
+| Interface | Terminal, CLI, local MCP | Terminal SQL IDE | Terminal, Vim bindings | Rust TUI, modal editing and mouse | Desktop/web, CLI, MCP |
+| Database coverage | PostgreSQL, MySQL/MariaDB, SQLite, Turso, D1; optional Linux DuckDB | DuckDB and SQLite bundled; Python adapters including Postgres, MySQL and ODBC | Includes MySQL, PostgreSQL, MSSQL, SQLite and ClickHouse | PostgreSQL tier 1; MySQL, SQLite, Redshift and DuckDB tier 2; Oracle tier 3 | Includes SQL Server, Oracle, DuckDB, D1, Redis, MongoDB, search and vector stores |
+| Find data | Server database picker, expandable columns, pins, palette, typed filters | Catalog, file picker, S3 and adapter-specific metadata | Database tree, filter, pins, table and metadata tabs | Schema switching, table filter and preview | Searchable pinned schema tree, file preview, full-text search |
+| Relationships | Parent and child traversal, composite keys, Backspace to original filtered page and cell | Catalog depends on adapter | Foreign Key Jump and reverse filtered jump | Schema and table preview | Foreign-key metadata and visual schema tools |
+| Editor | Local completion and templates; preview: eight independent drafts, selected read, non-ANALYZE plan | Buffers, selection, cancellation, transaction control, file workflows | SQL editor, tabs, query preview | Vim-style editing, SQL/schema/path completion | CodeMirror, selected SQL, formatting, diagnostics, SQL files |
+| Reuse | Target-specific history; preview: persistent favorites; drafts in memory | History and buffer recovery | Query history and multiple connections | Session history and favorites | Persistent history, snippets, restored tabs |
+| Inspect and share | Paged values, raw/pretty JSON, filtered CSV; preview: loaded-text search, two-row diff, JSON/CSV/Markdown copy | Result viewer and adapter exports | JSON viewer, range and marked-row copy in several formats, full query CSV | Clipboard, CSV export documented as blocking | Virtual grid, details, filters and multiple export formats |
+| Before and after | Snapshot checkpoints, keyed journals with consent; preview: direct same-engine SQLite or DuckDB image pairs | Equivalent report not identified | Equivalent report not identified | Equivalent report not identified | Cross-connection schema diff; equivalent checkpoint row report not identified |
+| Recovery | Native agent, full artifacts, age, manifests, local/SFTP transfers, rclone pull, guarded restore | Query export | Table and query export | Result export | Background MySQL, PostgreSQL and openGauss SQL backups |
+
+**Sources:** [Harlequin README](https://github.com/tconbeer/harlequin/blob/v2.18.0/README.md), [editor actions](https://github.com/tconbeer/harlequin/blob/v2.18.0/src/harlequin/app.py), [adapters](https://harlequin.sh/docs/adapters), [LazySQL README and keymap](https://github.com/jorgerojas26/lazysql/blob/v0.7.0/README.md), [rainfrog features, support tiers and keys](https://github.com/achristmascarl/rainfrog/blob/v0.4.7/README.md), [DBX overview](https://github.com/t8y2/dbx#readme) and [background backup worker](https://github.com/t8y2/dbx/blob/main/docs/background-database-backups.md). DBX documentation follows its main branch. The DBX executable measurements below use 0.4.148. Harlequin and rainfrog were researched, not timed.
+
+**Open gaps:** full Vim editing, SQL formatting and diagnostics, opening SQL files in a buffer, a broader driver ecosystem, integrated SSH tunnels, analytical file preview, diagrams, multiple simultaneous result sets and full arbitrary-query exports. Loading another saved query must not discard draft state. Exporting the displayed page must not silently replay arbitrary editor SQL. Additional database adapters need real-engine coverage for metadata, precise values, backup, verification, checkpoint identity and recovery before promotion.
+
+## Measurements
+
+Linux amd64, Core Ultra 7 270K Plus, VTE 0.84.0, DejaVu Sans Mono 10. These are local warm runs on a development build during implementation, before the last favorites, clipboard and review fixes. They are not promises for remote hosts or benchmarks of every client. The synthetic SQLite fixture has a million orders, a 97-column table and 100 multiline documents. Its main-file SHA-256 was `b3aa5b2152c8a05a028eb8c67a56c12b6cfb71ef48dd20b0abc2ecf99514a6ef` before and after.
+
+| Terminal, default layout | 80×24 visible rows / median ms | 120×34 visible rows / median ms |
+| --- | ---: | ---: |
+| dbterm Tamor | 4 / 33.374 | 11 / 67.662 |
+| dbterm development | 12 / 16.627 | 24 / 16.972 |
+| LazySQL 0.7.0 | 4 / 16.840 | 9 / 32.552 |
+
+Each key requests a 100-row page. Wait for its caption and **every expected visible ID** in VTE's text buffer. Pages 2–20, drop the first transition. This includes terminal scheduling; one frame should not be interpreted as a SQL latency. More visible rows also mean more terminal bytes.
+
+| 100 rows, median ms | dbterm MCP persistent | DBX MCP persistent | dbterm MCP fresh | DBX CLI fresh |
+| --- | ---: | ---: | ---: | ---: |
+| First page | 2.237 | 6.840 | 14.543 | 10.577 |
+| OFFSET 900000 | 44.714 | 60.119 | 74.284 | 67.244 |
+| Indexed group 33 | 2.343 | 6.986 | 14.782 | 10.890 |
+
+Persistent: initialize once, alternate client order, one warm-up and 30 pairs per query. Time request through response line before client parsing. Fresh: one warm-up and 15 pairs with process launch, initialization as applicable, parsing and shutdown. DBX CLI started faster on all three. Persistent results favored dbterm here, but the deep-offset order reversed on an earlier run. This does not time desktop rendering. Compare every result against Python SQLite, including order. Use the actual native DBX CLI package, not a desktop executable with the same name.
+
+**Search:** `BenchmarkLoadedDocumentSearch` searches a 9,699,328-byte document for absent `shipment`. Three batches of four iterations, one CPU, Go 1.27.5: median 137.81 ms with the original case-insensitive regexp, 16.39 ms with a streaming Unicode simple-fold prefix matcher, zero allocations per timed literal scan. Input and matcher setup excluded. Above 512 KiB of values, the UI hands off immutable string references to a cancellable worker. This avoids duplicating a document to lowercase it. The grid still has row limits rather than a hard memory ceiling.
+
+### Reproduction
+
+Run from a source checkout with Go 1.27.5, SQLite, Python 3 with GTK 3 and VTE bindings, and an isolated display. Use an empty working directory for output and isolated peer profiles. Configure DBX's `sqlite` profile to point only at the fixture. See [terminal harness](https://github.com/shreyam1008/dbterm/blob/main/scripts/compare-terminal-paging.py), [MCP harness](https://github.com/shreyam1008/dbterm/blob/main/scripts/compare-read-only-mcp.py) and [fixture generator](https://github.com/shreyam1008/dbterm/blob/main/scripts/large-result-fixture.py).
+
+```sh
+go build -trimpath -ldflags="-s -w" -o "$OUT/dbterm" ./cmd/dbterm
+python3 scripts/large-result-fixture.py sqlite | sqlite3 "$OUT/orders.db"
+python3 scripts/compare-terminal-paging.py "$OUT/orders.db" "$TAMOR" "$OUT/dbterm" --lazysql "$LAZYSQL"
+python3 scripts/compare-read-only-mcp.py "$OUT/orders.db" "$OUT/dbterm" "$DBX_MCP" "$DBX_DATA" --dbx-cli "$DBX_CLI"
+go test ./internal/ui -run '^$' -bench '^BenchmarkLoadedDocumentSearch' -benchtime=4x -count=3 -cpu=1
+```
+
+## Backup and checkpoint validation
+
+- Two SQLite images, 100,000 invoices with integer primary keys 0–99,999, one client, Unicode notes, `balance_cents = 12564 + id`. In the later image set balances to zero where `id % 1000 = 0`. Three `backup compare --rows` runs found exactly 100 updates on the expected IDs and column; hashes unchanged, no leftover staging files. Median process time 2.90 s, median of peak RSS 150,828 KiB (maximum 151,700 KiB). This includes private staging and the disposable comparison store.
+- Synthetic retail journey: two inserts, seventeen updates and two deletes in an image comparison; 21 changed rows streamed. Identical compressed snapshot: no changed rows. Guarded live checkpoint: one insert, two updates and one delete. Reopened a saved report and inspected fields. Tests cover encrypted/compressed images, keyless duplicate counts, unstable rowids, empty baselines, cancellation, sidecars and concurrent catalog recovery.
+- Real server journals over a million pre-existing rows: PostgreSQL 19 Start/Stop 27.58/8.10 ms (one event), MySQL 8.4.11 127.26/22.04 ms and MariaDB 11.8.6 138.08/8.48 ms (three changes). Single sparse runs with consent to install source objects. Full snapshot capture reads all rows and is a different workload.
+- MariaDB returned SQL NULL for `generation_expression` and a different nullable-default representation. Normalize these metadata differences while retaining object ownership proofs. Verified the native dump → inspect → restore path, including `नेपाल` over a forwarded TCP port. A second restore client must never automatically replay a failed restore.
+- DuckDB: real Linux amd64 engine, standalone files, schemas/views, composite foreign keys, decimal and nested changes, reopened checkpoint, locked backup, scheduled job, compressed image comparison, writer contention and WAL rejection. Retain a separate open-file-description reader lock: on Linux, closing an unrelated descriptor can release process-scoped file locks. Copy from the exact locked descriptor. Keep the optional CGO build separate: one stripped build was about 101 MB versus 24 MB for the standard binary. No arm64 runtime claim, MCP or automated restore.
+- The local libSQL checks are not hosted Turso or Cloudflare D1 coverage. Direct comparison only supports database images. Replaying SQL dumps would require trust, execution and target isolation. For other formats use a live checkpoint and a separate isolated recovery drill. A net diff does not identify writers or supply point-in-time restore.
+
+## Product boundaries and next steps
+
+The grid stays read-only. `Enter` in the existing editor runs the whole draft and can write on writable connections. Selection and plan actions use a separate single-read policy plus engine restrictions. Future write actions belong only on the roadmap: predefined reviewed scripts, target-specific explicit permission, visible parameters and execution evidence. No inline grid mutation.
+
+The screenshot source is `docs/screenshots.json`. Use disposable fictional data, verify keyboard paths, inspect every image for local paths and secrets, and retain original terminal dimensions. Regenerate the paired README section with `bun run site/scripts/readme-tour.mjs` and check `bun run verify` from `site`. The development tour is not evidence that a preview shipped. Review [Google's image guidance](https://developers.google.com/search/docs/appearance/google-images) and [image sitemap format](https://developers.google.com/search/docs/crawling-indexing/sitemaps/image-sitemaps) when changing asset URLs.

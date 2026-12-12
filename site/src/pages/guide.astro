@@ -18,7 +18,7 @@ const { Content } = guide;
 const headings = guide.getHeadings();
 const sections = headings.filter((heading) => heading.depth === 2);
 const canonical = "https://dbterm.shreyam1008.com.np/guide/";
-const updated = "2026-12-06";
+const updated = "2026-12-13";
 const articleJsonLd = {
   "@context": "https://schema.org",
   "@type": "TechArticle",
@@ -44,7 +44,7 @@ const articleJsonLd = {
     softwareVersion: currentRelease.version,
     codeRepository: "https://github.com/shreyam1008/dbterm"
   },
-  image: "https://dbterm.shreyam1008.com.np/assets/command-palette.png"
+  image: "https://dbterm.shreyam1008.com.np/screenshots/sqlite-table-explorer.png"
 };
 
 const breadcrumbJsonLd = {
@@ -83,13 +83,14 @@ const breadcrumbJsonLd = {
     <div class="docs-actions" aria-label="Documentation formats and focused guides">
       <a class="button primary" href="#start-here">Read the manual</a>
       <a class="button outline" href="#browse-a-database">Browse a database</a>
+      <a class="button outline" href={withBase("/features/#quick-tour")}>Screenshot tour</a>
       <a class="button outline" href={withBase("/guide.md")}>Plain Markdown</a>
       <a class="button outline" href={withBase("/backup.md")}>Backup handbook</a>
       <a class="button outline" href={withBase("/agents.md")}>Agent guide</a>
     </div>
     <div class="page-meta" aria-label="Guide metadata">
       <span>Maintained by <a href="https://shreyam1008.com.np/">Shreyam Adhikari</a></span>
-      <span>Updated <time datetime={updated}>6 December 2026</time></span>
+      <span>Updated <time datetime={updated}>13 December 2026</time></span>
       <span>{sections.length} documented topics</span>
       <span>Static HTML + Markdown</span>
       <span>Offline guide: Alt+H</span>

@@ -1,6 +1,8 @@
 ## Start here
 
-dbterm is a keyboard-first terminal database workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines saved connections, server-level database discovery, schema and data browsing, SQL, relationship navigation, change comparison, local service controls, import/export, and verified backups in one binary.
+dbterm is a keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines server discovery, relationship navigation, SQL, checkpoints, local service controls, import/export, and verified backups in one binary.
+
+This manual follows the source build. **Preview** identifies additions after v0.13.0 Tamor. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
 
 The normal first session is:
 
@@ -18,10 +20,11 @@ dbterm is local software. It connects directly from your computer to your databa
 | Database | Query and schema | Backup | Restore | Local service controls |
 | --- | --- | --- | --- | --- |
 | PostgreSQL | Yes | Custom `pg_dump` archive | Yes, content-detected | Yes |
-| MySQL / MariaDB | Yes | Single-database `mysqldump` SQL | Yes, content-detected | Yes |
+| MySQL / MariaDB | Yes | Single-database SQL dump | Yes, content-detected | Yes |
 | SQLite | Yes | Consistent built-in snapshot | Snapshot or streamed SQL | No service required |
-| Turso / LibSQL | Yes | Transaction-backed logical SQL | Inspectable only in this release | No |
-| Cloudflare D1 | Yes | Cloudflare native SQL export | Inspectable only in this release | No |
+| Turso / LibSQL | Yes | Transaction-backed logical SQL | Isolated SQLite target only | No |
+| Cloudflare D1 | Yes | Cloudflare native SQL export | Isolated SQLite target only | No |
+| DuckDB (Preview, optional build) | Standalone files, read-only | Locked native image | No automated restore | No |
 
 ## Install, verify, update, and uninstall
 
@@ -141,6 +144,12 @@ Press `O` on the Dashboard, select **Connect a SQLite file** in Quick Start, or 
 
 If an older version started a checkpoint using a relative path, open the original file and press `Alt+W`. Select the checkpoint, press `F` to finish or `D` to discard a journal, then check both paths before choosing **Link file**. Journals require a writable connection for cleanup. For an old snapshot, launch dbterm from the same directory you used for capture.
 
+### DuckDB (Preview)
+
+Build on Linux amd64 or arm64 with a C/C++ toolchain and `CGO_ENABLED=1 go build -tags duckdb -o dbterm-duck ./cmd/dbterm`. The normal downloads omit the native driver. From Dashboard, add a connection, choose **DuckDB** in the engine list, and select an existing local database file. The read-only setting is mandatory. Use the same build for the backup agent.
+
+Close the writer first. A `.wal` means the file may be incomplete: reopen it in the originating application, checkpoint and close it cleanly. Do not discard the WAL. Use a regular file, not a symlink, with no `?`, `#`, `%` or surrounding whitespace in its absolute path. Schema names containing dots are unsupported. External file access and automatic extension loading are disabled. Queries requiring them will fail. The reader holds a shared lock; disconnect before letting an external writer update the file, then reconnect to compare snapshots. DuckDB profiles are not available through MCP.
+
 ### Turso / LibSQL
 
 Provide the database URL, such as `libsql://database-owner.turso.io`, and its auth token.
@@ -241,7 +250,16 @@ In Query, `Enter` executes the current SQL and `Shift+Enter` or `Alt+Enter` inse
 
 Metadata is refreshed away from the typing path, so opening or accepting a suggestion never performs a network or database query.
 
-Switching databases keeps a separate SQL draft in memory for each connection and database. Reconnect in the same session to resume typing. Undo does not cross connections. Closing dbterm discards drafts.
+Switching databases keeps separate SQL drafts in memory for each connection and database. Reconnect in the same session to resume typing. Closing dbterm discards drafts.
+
+### Multiple drafts, read queries and favorites (Preview)
+
+- `F2` opens another draft (up to eight per target). Use `F3` / `Shift+F3` or click a tab to switch. `F4` closes the current tab after confirmation for a nonempty draft. Each tab owns its cursor, undo and selection. Results is a shared, bounded grid labeled with the originating tab.
+- Highlight a single read statement with Shift+arrows or a mouse drag and press `F6`. An empty selection never falls back to the rest of the draft. `Enter` still runs **all** of it.
+- `F7` explains the selection or one complete read draft. SQLite-family queries use `EXPLAIN QUERY PLAN`; other engines use `EXPLAIN`. It does not request `ANALYZE`. Try `SELECT * FROM orders WHERE customer_id = 201;` and inspect the chosen index.
+- `F8` saves the **whole** draft to local `favorites.json` or removes the same text. Favorites are plaintext like history, including literals and comments. Up to 50 per target, 64 KiB each. Recall with `Alt+Y` or `Ctrl+P`. Loading never runs the SQL: it reuses an exact match, fills an empty current tab or opens a new one. At the limit, close a tab first.
+
+F6 and F7 enforce the conservative single-statement policy shared with MCP (1 MiB in the editor). Use `SELECT`, `WITH … SELECT` or `VALUES`. Some otherwise valid queries are rejected. PostgreSQL uses a prepared query inside a read-only transaction. MySQL/MariaDB use read-only transactions. SQLite uses a read-only file or temporarily sets `query_only` on a pinned connection. Turso and D1 require the guard and actual read-only credentials. A SQL parser cannot guarantee that an invoked function has no side effects.
 
 Successful queries are stored per connection. `Alt+Y` opens newest-first history; `Enter` loads one into Query and `Esc` or Backspace closes the list. Failed and canceled statements are not presented as successful history.
 
@@ -262,6 +280,9 @@ Table browsing uses bounded server-side pages. The fixed header stays visible wh
 - Double-click a data cell or press `Enter` to open **Row Inspector**. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. `P` / `N` steps through loaded rows without changing fields. `Esc` returns to the inspected cell.
 - `F` in the inspector switches between raw and indented JSON for valid text objects or arrays up to 16 KiB and 32 levels deep. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value, even in formatted view; `Shift+C` copies the column name. In the grid, right-click copies a value or header name.
 - `Space` toggles the current row selection. `Alt+A` selects every displayed row and `Alt+C` clears the selection.
+- **Preview:** `Ctrl+F` finds literal text in full loaded values, ignoring case. `n` / `N` repeat forward / backward with wraparound. Empty the search to clear it. `Esc` cancels a large search. To find rows outside the page, use a database filter.
+- **Preview:** mark one row, move to another and press `D`, or mark exactly two. Compare values in column order, including duplicate labels, then use `Enter` on a value to read or copy it.
+- **Preview:** `Y` previews the marked rows, or the current row, as JSON, CSV or Markdown. Use arrows then `Enter` to copy up to 1 MiB. JSON uses strings and SQL `null`; duplicate keys receive numbered suffixes. CSV and Markdown print `NULL`; binary data becomes hex. Use `Alt+E` for larger CSV exports.
 
 ### Filter
 
@@ -304,6 +325,8 @@ All-matching export writes CSV without loading rows into the TUI. The Turso and 
 
 Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **Incremental journal** to record committed row changes without copying existing rows, or **Snapshot comparison (full reads)** for the portable baseline workflow.
 
+**Preview:** guarded profiles offer snapshot capture only. To compare backups without connecting, press `B` here, enter the earlier and later standalone images, and choose **Compare**. Use two SQLite images, or two DuckDB images in the optional build. A completed comparison is saved locally. `Enter` reopens it; `D` deletes the local report. See the [comparison procedure and limits](https://dbterm.shreyam1008.com.np/backup/#compare-images).
+
 1. Press `N`, name the checkpoint, choose its capture mode, and review the table plan.
 2. Use Space to toggle one table or `A` to explicitly include/exclude the whole database.
 3. For journal mode, confirm installation of private source tables/triggers. Perform your operation, then press `F` to stop and build the net diff. Snapshot mode captures a baseline and supports `S` to scan repeatedly or `F` to finish.
@@ -338,7 +361,7 @@ The same backup engine serves instant TUI backups, durable Backup Center jobs, t
 Install only the native tools required by the databases and destinations you use:
 
 - PostgreSQL backup requires `pg_dump`; import, inspection, and restore can require `pg_restore` and `psql`.
-- MySQL/MariaDB backup requires `mysqldump`; import and restore require `mysql`.
+- MySQL/MariaDB backup uses `mysqldump`; import and restore use `mysql`. **Preview:** MariaDB dumps and restores prefer `mariadb-dump` and `mariadb` respectively. Install clients matched to your server.
 - SQLite snapshot backup and snapshot restore are built in. Restoring a streamed SQLite SQL dump requires `sqlite3`.
 - Turso/LibSQL logical export and Cloudflare D1 native export do not require those database command-line clients.
 - New backup-generation jobs require an absolute local or OS-mounted destination. Legacy `rclone://...` records remain visible, but new rclone generation and remote retention fail closed.
@@ -607,6 +630,7 @@ dbterm backup copy prune [--dry-run|--yes] <copy-id|name>
 dbterm backup copy delete --yes <copy-id|name>
 dbterm backup prune --yes <job-id|name>
 dbterm backup inspect [--identity key.txt] [--max-decoded-gib N] [--json] <file>
+dbterm backup compare [--identity key.txt] [--max-decoded-gib N] [--json | --rows] <before-image> <after-image>
 dbterm backup restore --connection <id|name> [--identity key.txt]
   [--mode merge|clean] [--stop-on-error=true|false]
   [--single-transaction=true|false] [--max-decoded-gib N]

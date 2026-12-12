@@ -9,6 +9,7 @@ export const staticDocument = (body: string, contentType: string) =>
 const readmeLinkTargets = new Map([
   ["docs/apt-signing.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md"],
   ["docs/reviews/read-only-workbench.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md"],
+  ["docs/reviews/terminal-explorer.md", "https://dbterm.shreyam1008.com.np/comparison.md"],
   [
     "docs/reviews/assets/workbench-after-120x34.png",
     "https://raw.githubusercontent.com/shreyam1008/dbterm/main/docs/reviews/assets/workbench-after-120x34.png"
@@ -30,6 +31,9 @@ const readmeLinkTargets = new Map([
 
 export const rewriteReadmeLinksForSite = (body: string) =>
   body.replace(/\]\(([^)\s]+)\)/g, (link, target: string) => {
+    if (target.startsWith("site/public/screenshots/")) {
+      return `](https://dbterm.shreyam1008.com.np/${target.slice("site/public/".length)})`;
+    }
     const publicTarget = readmeLinkTargets.get(target);
     return publicTarget ? `](${publicTarget})` : link;
   });
