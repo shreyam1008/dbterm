@@ -150,6 +150,8 @@ Build on Linux amd64 or arm64 with a C/C++ toolchain and `CGO_ENABLED=1 go build
 
 Close the writer first. A `.wal` means the file may be incomplete: reopen it in the originating application, checkpoint and close it cleanly. Do not discard the WAL. Use a regular file, not a symlink, with no `?`, `#`, `%` or surrounding whitespace in its absolute path. Schema names containing dots are unsupported. External file access and automatic extension loading are disabled. Queries requiring them will fail. The reader holds a shared lock; disconnect before letting an external writer update the file, then reconnect to compare snapshots. DuckDB profiles are not available through MCP.
 
+The table browser, its CSV exports and checkpoint reads preserve decimal digits, UUIDs, timestamp precision and raw JSON. Nested collections are displayed as JSON, with embedded JSON values represented as strings: `[null]` is a list containing SQL NULL, while `["null"]` contains JSON text `null`. Filters on collections compare the displayed serialization. Sorting and scalar filters use the native columns. Editor SQL goes directly to the driver; for exact JSON spelling or a UUID in your own query, select `CAST(column_name AS VARCHAR)` explicitly. For DuckDB backup comparison the temporary directory must also meet the path requirements above.
+
 ### Turso / LibSQL
 
 Provide the database URL, such as `libsql://database-owner.turso.io`, and its auth token.
@@ -281,8 +283,8 @@ Table browsing uses bounded server-side pages. The fixed header stays visible wh
 - `F` in the inspector switches between raw and indented JSON for valid text objects or arrays up to 16 KiB and 32 levels deep. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value, even in formatted view; `Shift+C` copies the column name. In the grid, right-click copies a value or header name.
 - `Space` toggles the current row selection. `Alt+A` selects every displayed row and `Alt+C` clears the selection.
 - **Preview:** `Ctrl+F` finds literal text in full loaded values, ignoring case. `n` / `N` repeat forward / backward with wraparound. Empty the search to clear it. `Esc` cancels a large search. To find rows outside the page, use a database filter.
-- **Preview:** mark one row, move to another and press `D`, or mark exactly two. Compare values in column order, including duplicate labels, then use `Enter` on a value to read or copy it.
-- **Preview:** `Y` previews the marked rows, or the current row, as JSON, CSV or Markdown. Use arrows then `Enter` to copy up to 1 MiB. JSON uses strings and SQL `null`; duplicate keys receive numbered suffixes. CSV and Markdown print `NULL`; binary data becomes hex. Use `Alt+E` for larger CSV exports.
+- **Preview:** mark one row, move to another and press `D`, or mark exactly two. Compare values in column order, including duplicate labels, then use `Enter` on a value to read or copy it. `[` / `]` page through long cells. A live BLOB appears in hex, 128 bytes at a time; `C` copies the original value.
+- **Preview:** `Y` previews the marked rows, or the current row, as JSON, CSV or Markdown. Use arrows then `Enter` to copy up to 1 MiB. JSON follows grid column order, uses strings for numbers and `null` for SQL NULL, and adds numbered suffixes to duplicate keys. CSV and Markdown print `NULL`; binary, NUL-containing and invalid UTF-8 values become hex. Use `Alt+E` for larger CSV exports.
 
 ### Filter
 

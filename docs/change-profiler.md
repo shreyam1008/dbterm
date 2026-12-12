@@ -57,6 +57,8 @@ Choose **Snapshot comparison (full reads)** for read-only connections, unsupport
 
 PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a transaction, and D1 is best-effort. Capture and every comparison still read all selected rows. Progress shows phase, table, rows, bytes, elapsed time and estimates when available. SQLite estimates use existing statistics or indexed rowid ranges rather than a preliminary full `COUNT(*)`.
 
+**SQLite value identity (Preview).** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds in `--rows`. Older anchors continue using their original encoding when opened in this version. Start a fresh snapshot to get the new comparisons; finish it with a build that understands this encoding.
+
 An older SQLite anchor that used a nullable declared primary key is marked failed while preserving its baseline and last report. Start a new anchor with corrected row identity; deleting the old anchor later removes its local data.
 
 ## Backup pairs (Preview)

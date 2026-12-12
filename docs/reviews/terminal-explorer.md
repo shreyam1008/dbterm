@@ -26,15 +26,17 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 
 ## Measurements
 
-Linux amd64, Core Ultra 7 270K Plus, VTE 0.84.0, DejaVu Sans Mono 10. These are local warm runs on a development build during implementation, before the last favorites, clipboard and review fixes. They are not promises for remote hosts or benchmarks of every client. The synthetic SQLite fixture has a million orders, a 97-column table and 100 multiline documents. Its main-file SHA-256 was `b3aa5b2152c8a05a028eb8c67a56c12b6cfb71ef48dd20b0abc2ecf99514a6ef` before and after.
+Linux amd64, Core Ultra 7 270K Plus, VTE 0.84.0, DejaVu Sans Mono 10. Local warm runs; the VTE and grid numbers include the value-preservation changes in `850df1b`. The MCP timings predate the final UI and review fixes. These are not promises for remote hosts or benchmarks of every client. The synthetic SQLite fixture has a million orders, a 97-column table and 100 multiline documents. Its main-file SHA-256 was `b3aa5b2152c8a05a028eb8c67a56c12b6cfb71ef48dd20b0abc2ecf99514a6ef` before and after.
 
 | Terminal, default layout | 80×24 visible rows / median ms | 120×34 visible rows / median ms |
 | --- | ---: | ---: |
-| dbterm Tamor | 4 / 33.374 | 11 / 67.662 |
-| dbterm development | 12 / 16.627 | 24 / 16.972 |
-| LazySQL 0.7.0 | 4 / 16.840 | 9 / 32.552 |
+| dbterm Tamor | 4 / 33.385 | 11 / 67.420 |
+| dbterm development | 12 / 16.722 | 24 / 16.573 |
+| LazySQL 0.7.0 | 4 / 16.766 | 9 / 31.999 |
 
 Each key requests a 100-row page. Wait for its caption and **every expected visible ID** in VTE's text buffer. Pages 2–20, drop the first transition. This includes terminal scheduling; one frame should not be interpreted as a SQL latency. More visible rows also mean more terminal bytes.
+
+The Go benchmark for SQLite query and grid construction, without terminal drawing, measured 0.287 ms first page, 0.323 ms indexed filter, 4.400 ms uncached wide page and 0.852 ms documents (median of three batches of ten, one CPU). This includes the zero-row column check used to prevent automatic date parsing.
 
 | 100 rows, median ms | dbterm MCP persistent | DBX MCP persistent | dbterm MCP fresh | DBX CLI fresh |
 | --- | ---: | ---: | ---: | ---: |
@@ -55,17 +57,25 @@ go build -trimpath -ldflags="-s -w" -o "$OUT/dbterm" ./cmd/dbterm
 python3 scripts/large-result-fixture.py sqlite | sqlite3 "$OUT/orders.db"
 python3 scripts/compare-terminal-paging.py "$OUT/orders.db" "$TAMOR" "$OUT/dbterm" --lazysql "$LAZYSQL"
 python3 scripts/compare-read-only-mcp.py "$OUT/orders.db" "$OUT/dbterm" "$DBX_MCP" "$DBX_DATA" --dbx-cli "$DBX_CLI"
+DBTERM_PERF_ENGINE=sqlite DBTERM_PERF_DSN="file:$OUT/orders.db?mode=ro" go test ./internal/ui -run '^$' -bench '^BenchmarkLargeResults$/browse/(first|filter_index|wide_uncached|documents)$' -benchtime=10x -count=3 -cpu=1
 go test ./internal/ui -run '^$' -bench '^BenchmarkLoadedDocumentSearch' -benchtime=4x -count=3 -cpu=1
 ```
 
 ## Backup and checkpoint validation
 
-- Two SQLite images, 100,000 invoices with integer primary keys 0–99,999, one client, Unicode notes, `balance_cents = 12564 + id`. In the later image set balances to zero where `id % 1000 = 0`. Three `backup compare --rows` runs found exactly 100 updates on the expected IDs and column; hashes unchanged, no leftover staging files. Median process time 2.90 s, median of peak RSS 150,828 KiB (maximum 151,700 KiB). This includes private staging and the disposable comparison store.
+- Two SQLite images, 100,000 invoices with integer primary keys 0–99,999, one client, Unicode notes, `balance_cents = 12564 + id`. In the later image set balances to zero where `id % 1000 = 0`. Three `backup compare --rows` runs found exactly 100 updates with the expected IDs, column and before/after values; hashes unchanged, no leftover staging files. Median process time 2.91 s, median of peak RSS 152,080 KiB (maximum 152,484 KiB). This includes private staging and the disposable comparison store.
 - Synthetic retail journey: two inserts, seventeen updates and two deletes in an image comparison; 21 changed rows streamed. Identical compressed snapshot: no changed rows. Guarded live checkpoint: one insert, two updates and one delete. Reopened a saved report and inspected fields. Tests cover encrypted/compressed images, keyless duplicate counts, unstable rowids, empty baselines, cancellation, sidecars and concurrent catalog recovery.
 - Real server journals over a million pre-existing rows: PostgreSQL 19 Start/Stop 27.58/8.10 ms (one event), MySQL 8.4.11 127.26/22.04 ms and MariaDB 11.8.6 138.08/8.48 ms (three changes). Single sparse runs with consent to install source objects. Full snapshot capture reads all rows and is a different workload.
 - MariaDB returned SQL NULL for `generation_expression` and a different nullable-default representation. Normalize these metadata differences while retaining object ownership proofs. Verified the native dump → inspect → restore path, including `नेपाल` over a forwarded TCP port. A second restore client must never automatically replay a failed restore.
 - DuckDB: real Linux amd64 engine, standalone files, schemas/views, composite foreign keys, decimal and nested changes, reopened checkpoint, locked backup, scheduled job, compressed image comparison, writer contention and WAL rejection. Retain a separate open-file-description reader lock: on Linux, closing an unrelated descriptor can release process-scoped file locks. Copy from the exact locked descriptor. Keep the optional CGO build separate: one stripped build was about 101 MB versus 24 MB for the standard binary. No arm64 runtime claim, MCP or automated restore.
 - The local libSQL checks are not hosted Turso or Cloudflare D1 coverage. Direct comparison only supports database images. Replaying SQL dumps would require trust, execution and target isolation. For other formats use a live checkpoint and a separate isolated recovery drill. A net diff does not identify writers or supply point-in-time restore.
+
+### Failures that changed the implementation
+
+- SQLite: the first comparison missed all six changed fields in a storage-class and timestamp fixture. Declared type alone could not identify a BLOB; driver conversion normalized date text and JSON encoding replaced invalid UTF-8. Preserve actual storage, use an expression that leaves timestamp text alone and record the snapshot encoding per anchor. A legacy baseline must still compare using its original rules. Results now match typed key hashes directly and read only the change kind and column list for highlighting.
+- DuckDB: the first build returned three of five changed fields. `to_json` alone rounded nested numbers and conflated JSON `null` with SQL NULL. Preserve nested JSON as raw strings before serialization, including UNION tags. Comparing a copied list against the native column also failed; use its displayed serialization for collection predicates. Tests cover grid, End, same-value search, filtered CSV and both directions of a UUID plus 34-digit decimal foreign key.
+- CLI: closing stdout terminated the original process via `SIGPIPE`, leaving a private report. Deliver the error to the comparison command so cleanup runs. A `?` in the temporary path also created a truncated catalog outside its private directory. Encode literal SQLite paths as file URLs. Rechecked closed stdout for text, JSON, and JSON Lines on both image engines, no-change JSON arrays, unsupported DuckDB staging paths, exact hashes and empty temporary directories.
+- Review: two static reviewers independently confirmed the locked-descriptor copy, unwrapped DuckDB verification, selected-query routing and editor-focus fixes. Follow-ups preserved JSON field order and clarified invalid staging paths. Retain real whitespace in filenames; treat an all-whitespace optional key field as empty. Catalog-wide serialization intentionally makes a second terminal wait or retry rather than recover a comparison still in progress.
 
 ## Product boundaries and next steps
 
