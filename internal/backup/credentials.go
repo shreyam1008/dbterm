@@ -10,6 +10,15 @@ import (
 	"github.com/shreyam1008/dbterm/internal/privatefile"
 )
 
+// libpq treats these database names as connection strings, even after --dbname.
+// Make the whole identifier a single quoted value, not a second set of options.
+func postgresDatabaseArg(name string) string {
+	if !strings.Contains(name, "=") && !strings.HasPrefix(name, "postgres://") && !strings.HasPrefix(name, "postgresql://") {
+		return name
+	}
+	return "dbname='" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(name) + "'"
+}
+
 func writePGPassFile(dir string, cfg *config.ConnectionConfig) (string, func(), error) {
 	if cfg == nil || cfg.Password == "" {
 		return "", func() {}, nil

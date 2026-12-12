@@ -113,7 +113,7 @@ func TestShiftTabReversePanelCyclePreservesResultHeader(t *testing.T) {
 	results.Select(0, 0)
 	app := &App{
 		app: application, tables: tables, queryInput: query, results: results,
-		statusBar: tview.NewTextView(), resultColumnSearch: "em",
+		statusBar: newActionBar(nil), resultColumnSearch: "em",
 	}
 
 	application.SetFocus(tables)

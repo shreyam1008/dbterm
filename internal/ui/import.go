@@ -332,7 +332,6 @@ func validateImportTarget(cfg *config.ConnectionConfig) (*config.ConnectionConfi
 	target.Host = strings.TrimSpace(target.Host)
 	target.Port = strings.TrimSpace(target.Port)
 	target.User = strings.TrimSpace(target.User)
-	target.Database = strings.TrimSpace(target.Database)
 
 	if target.Type != config.PostgreSQL && target.Type != config.MySQL {
 		return nil, fmt.Errorf("SQL import is supported for PostgreSQL and MySQL only")
@@ -341,7 +340,7 @@ func validateImportTarget(cfg *config.ConnectionConfig) (*config.ConnectionConfi
 		return nil, fmt.Errorf("SQL import is disabled for profiles marked read-only")
 	}
 
-	if target.Database == "" {
+	if strings.TrimSpace(target.Database) == "" {
 		return nil, fmt.Errorf("this is a server login without a selected database. Press A on it in Dashboard, open a database, then open Import from the workspace")
 	}
 
@@ -511,7 +510,7 @@ func sameImportConnection(activeCfg, importCfg *config.ConnectionConfig) bool {
 		return false
 	}
 
-	if strings.TrimSpace(activeCfg.Database) != strings.TrimSpace(importCfg.Database) {
+	if activeCfg.Database != importCfg.Database {
 		return false
 	}
 

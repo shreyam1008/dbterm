@@ -7,6 +7,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 )
 
 // handleResultColumnInput turns the fixed result header into a keyboard
@@ -146,7 +147,7 @@ func (a *App) refreshResultColumnHeaders() {
 		if name == "" {
 			continue
 		}
-		displayName := strings.ToUpper(name)
+		displayName := visibleResultText(strings.ToUpper(name), false)
 		label := tview.Escape(displayName)
 		if a.resultColumnSearch != "" {
 			if highlighted, matched := highlightTableSearchMatch(displayName, a.resultColumnSearch); matched {
@@ -165,8 +166,8 @@ func (a *App) refreshResultColumnHeaders() {
 		}
 		header.SetText(label).
 			SetSelectable(true).
-			SetTextColor(peach).
-			SetBackgroundColor(mantle)
+			SetTextColor(teal).
+			SetBackgroundColor(surface0)
 	}
 }
 
@@ -207,9 +208,23 @@ func (a *App) refreshResultColumnStatus() {
 	}
 }
 
-// autoFitResultColumns sizes the loaded page without retrieving more data.
-// Keep the existing 30-cell preview cap for long values; manual widths may
-// still be wider. Save the fitted widths through the same path as +/-.
+func (a *App) fittedColumnWidth(col int, name string) int {
+	// Reserve room for sorting. Measure only previews that could increase
+	// the width; the raw BLOB or long document never enters the layout path.
+	width := max(minColWidth, uniseg.StringWidth(visibleResultText(strings.ToUpper(name), false))+2)
+	for row := 1; row < a.results.GetRowCount() && width < defaultColBase; row++ {
+		preview := a.results.GetCell(row, col).Text
+		if len(preview) > width {
+			if strings.Contains(preview, "[") {
+				preview = tview.Unescape(preview)
+			}
+			width = max(width, uniseg.StringWidth(preview))
+		}
+	}
+	return min(width, defaultColBase)
+}
+
+// Save the current page's fit through the same path as +/-.
 func (a *App) autoFitResultColumns() {
 	if !a.hasResultDataRows() {
 		a.flashStatus("[yellow]No result rows to fit[-]", 0, 1400*time.Millisecond)
@@ -220,12 +235,7 @@ func (a *App) autoFitResultColumns() {
 	widths := make(map[string]int, a.results.GetColumnCount())
 	for col := 0; col < a.results.GetColumnCount(); col++ {
 		name := a.resultColumnName(col)
-		// Reserve two cells for an optional sort arrow.
-		width := tview.TaggedStringWidth(tview.Escape(strings.ToUpper(name))) + 2
-		for row := 1; row < a.results.GetRowCount() && width < limit; row++ {
-			width = max(width, tview.TaggedStringWidth(a.results.GetCell(row, col).Text))
-		}
-		widths[name] = max(widths[name], clamp(width, minColWidth, limit))
+		widths[name] = max(widths[name], min(limit, a.fittedColumnWidth(col, name)))
 	}
 
 	a.colWidthOverrides = widths

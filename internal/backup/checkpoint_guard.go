@@ -56,7 +56,7 @@ func checkBackupSourceJournals(ctx context.Context, source logicalDumpQueryer, e
 			if err := triggers.Scan(&name); err != nil {
 				return err
 			}
-			if isSQLiteCheckpointTrigger(name) {
+			if database.IsSQLiteCheckpointTrigger(name) {
 				return checkpointBackupError(name)
 			}
 		}
@@ -155,23 +155,6 @@ func isMySQLCheckpointTrigger(name string) bool {
 		return false
 	}
 	return backupJournalDecimal(suffix[:separator])
-}
-
-func isSQLiteCheckpointTrigger(name string) bool {
-	const baseLength = len("__dbterm_cp_") + 24
-	if len(name) <= baseLength+1 || !database.IsCheckpointJournalTable(config.SQLite, name[:baseLength]) || name[baseLength] != '_' {
-		return false
-	}
-	suffix := strings.SplitN(name[baseLength+1:], "_", 2)
-	if len(suffix) != 2 || !backupJournalDecimal(suffix[0]) {
-		return false
-	}
-	switch suffix[1] {
-	case "insert", "update", "delete", "probe_insert", "probe_update":
-		return true
-	default:
-		return false
-	}
 }
 
 func backupJournalDecimal(value string) bool {

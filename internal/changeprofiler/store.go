@@ -107,6 +107,10 @@ func (s *Store) migrate(ctx context.Context) error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS profiler_anchor_name_idx ON profiler_anchors(name)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS profiler_active_target_idx ON profiler_anchors(connection_key)
 			WHERE status IN ('capturing', 'active', 'comparing')`,
+		`CREATE TABLE IF NOT EXISTS profiler_targets (
+			anchor_id TEXT PRIMARY KEY REFERENCES profiler_anchors(id) ON DELETE CASCADE,
+			exact_key TEXT NOT NULL
+		) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS profiler_tables (
 			anchor_id TEXT NOT NULL, table_name TEXT NOT NULL, columns_json BLOB NOT NULL,
 			key_columns_json BLOB NOT NULL, key_kind TEXT NOT NULL, schema_hash BLOB NOT NULL,
@@ -209,13 +213,16 @@ func newID() (string, error) {
 	return "anchor_" + hex.EncodeToString(bytes[:]), nil
 }
 
-func (s *Store) ListAnchors(ctx context.Context) ([]Anchor, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, connection_key, connection_label, engine, target_label,
+const selectAnchor = `SELECT id, name, connection_key, connection_label, engine, target_label,
 		status, consistency, started_at, COALESCE(last_scanned_at,''), COALESCE(finished_at,''),
 		inserted_count, updated_count, deleted_count, schema_count, error,
 		CASE WHEN EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id) THEN 'journal' ELSE 'snapshot' END,
-		COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id),0)
-		FROM profiler_anchors ORDER BY started_at DESC, id`)
+		COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id),0),
+		COALESCE((SELECT exact_key FROM profiler_targets t WHERE t.anchor_id=profiler_anchors.id),'')
+		FROM profiler_anchors`
+
+func (s *Store) ListAnchors(ctx context.Context) ([]Anchor, error) {
+	rows, err := s.db.QueryContext(ctx, selectAnchor+` ORDER BY started_at DESC, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -232,12 +239,7 @@ func (s *Store) ListAnchors(ctx context.Context) ([]Anchor, error) {
 }
 
 func (s *Store) GetAnchor(ctx context.Context, id string) (Anchor, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, connection_key, connection_label, engine, target_label,
-		status, consistency, started_at, COALESCE(last_scanned_at,''), COALESCE(finished_at,''),
-		inserted_count, updated_count, deleted_count, schema_count, error,
-		CASE WHEN EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id) THEN 'journal' ELSE 'snapshot' END,
-		COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id),0)
-		FROM profiler_anchors WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, selectAnchor+` WHERE id = ?`, id)
 	return scanAnchor(row)
 }
 
@@ -249,7 +251,7 @@ func scanAnchor(row rowScanner) (Anchor, error) {
 	if err := row.Scan(&anchor.ID, &anchor.Name, &anchor.ConnectionKey, &anchor.ConnectionLabel, &anchor.Engine,
 		&anchor.TargetLabel, &anchor.Status, &anchor.Consistency, &started, &scanned, &finished,
 		&anchor.Inserted, &anchor.Updated, &anchor.Deleted, &anchor.SchemaChanges, &anchor.Error,
-		&anchor.CaptureMode, &anchor.CleanupPending); err != nil {
+		&anchor.CaptureMode, &anchor.CleanupPending, &anchor.ExactKey); err != nil {
 		return Anchor{}, err
 	}
 	anchor.StartedAt = parseTime(started)
@@ -259,13 +261,58 @@ func scanAnchor(row rowScanner) (Anchor, error) {
 }
 
 func (s *Store) ActiveAnchor(ctx context.Context, connectionKey string) (Anchor, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, connection_key, connection_label, engine, target_label,
-		status, consistency, started_at, COALESCE(last_scanned_at,''), COALESCE(finished_at,''),
-		inserted_count, updated_count, deleted_count, schema_count, error,
-		CASE WHEN EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id) THEN 'journal' ELSE 'snapshot' END,
-		COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id),0)
-		FROM profiler_anchors WHERE connection_key = ? AND status IN ('capturing','active','comparing')`, connectionKey)
+	row := s.db.QueryRowContext(ctx, selectAnchor+` WHERE connection_key = ? AND status IN ('capturing','active','comparing')`, connectionKey)
 	return scanAnchor(row)
+}
+
+// BindSQLitePath upgrades one explicitly confirmed relative-path checkpoint.
+// Keep the catalog lock through source verification and the compare-and-swap:
+// a stale screen cannot redirect an already bound checkpoint to a second file.
+func (s *Store) BindSQLitePath(ctx context.Context, source *sql.DB, old Anchor, path, key string) (Anchor, error) {
+	release, err := s.lockJournalOperation()
+	if err != nil {
+		return Anchor{}, err
+	}
+	defer release()
+	anchor, err := s.GetAnchor(ctx, old.ID)
+	if err != nil {
+		return Anchor{}, err
+	}
+	if source == nil || anchor.Engine != config.SQLite || anchor.ExactKey != "" || anchor.ConnectionKey != old.ConnectionKey ||
+		anchor.TargetLabel != old.TargetLabel || anchor.TargetLabel == "" || filepath.IsAbs(anchor.TargetLabel) ||
+		strings.HasPrefix(anchor.TargetLabel, "file:") || !filepath.IsAbs(path) || key == "" {
+		return Anchor{}, fmt.Errorf("expected a relative SQLite checkpoint and its original file")
+	}
+	if anchor.CaptureMode == CaptureJournal {
+		spec, pending, err := s.loadJournal(ctx, anchor.ID)
+		if err != nil {
+			return Anchor{}, err
+		}
+		if !pending || spec.Engine != config.SQLite {
+			return Anchor{}, fmt.Errorf("no pending SQLite journal for this checkpoint")
+		}
+		if err := verifySQLiteJournalFile(ctx, source, spec); err != nil {
+			return Anchor{}, err
+		}
+	} else if resolved, err := filepath.Abs(anchor.TargetLabel); err != nil || resolved != path || anchor.Status != StatusActive {
+		// A snapshot has no source receipt. Require the same working directory
+		// resolution in addition to the user's confirmation.
+		return Anchor{}, fmt.Errorf("open the original file from the directory where you started this snapshot")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET connection_key=?, target_label=?
+		WHERE id=? AND connection_key=? AND target_label=? AND status=?`,
+		key, path, anchor.ID, old.ConnectionKey, old.TargetLabel, anchor.Status)
+	if err != nil {
+		if other, lookupErr := s.ActiveAnchor(ctx, key); lookupErr == nil && other.ID != anchor.ID {
+			return Anchor{}, fmt.Errorf("finish or delete the active checkpoint %q on this file before linking", other.Name)
+		}
+		return Anchor{}, fmt.Errorf("bind SQLite checkpoint: %w", err)
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return Anchor{}, fmt.Errorf("checkpoint changed; reopen Change Profiler")
+	}
+	anchor.ConnectionKey, anchor.TargetLabel = key, path
+	return anchor, nil
 }
 
 func (s *Store) RenameAnchor(ctx context.Context, id, name string) error {
@@ -508,10 +555,22 @@ func (s *Store) ListDiffRowsForValues(ctx context.Context, anchorID, table strin
 	return result, nil
 }
 
-func (s *Store) RecordActivity(ctx context.Context, connectionKey, connectionLabel, sqlText string, rowsAffected int64, occurredAt time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO profiler_activity(anchor_id, occurred_at, connection_label, sql_text, rows_affected)
-		SELECT id, ?, ?, ?, ? FROM profiler_anchors WHERE connection_key = ? AND status = 'active'`,
-		formatTime(occurredAt), connectionLabel, sqlText, rowsAffected, connectionKey)
+func (s *Store) RecordActivity(ctx context.Context, target Target, connectionLabel, sqlText string, rowsAffected int64, occurredAt time.Time) error {
+	anchor, err := s.ActiveAnchor(ctx, target.ConnectionKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !target.Matches(anchor) || anchor.Status != StatusActive {
+		return nil
+	}
+	// The checkpoint may have finished since the lookup. Never attach this
+	// statement to a replacement checkpoint on the same connection.
+	_, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO profiler_activity(anchor_id, occurred_at, connection_label, sql_text, rows_affected)
+		SELECT id, ?, ?, ?, ? FROM profiler_anchors WHERE id = ? AND status = 'active'`,
+		formatTime(occurredAt), connectionLabel, sqlText, rowsAffected, anchor.ID)
 	return err
 }
 

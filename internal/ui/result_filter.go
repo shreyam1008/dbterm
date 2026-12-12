@@ -187,6 +187,7 @@ func (a *App) showResultFilterModal() {
 
 	valueInput := tview.NewInputField().
 		SetLabel("Value").
+		SetPlaceholderTextColor(subtext0).
 		SetText(initialValue).
 		SetFieldWidth(0).
 		SetPlaceholder("type an exact value")
@@ -614,21 +615,20 @@ func (a *App) setCurrentResultFilter(filter *resultValueFilter) {
 		a.resultFilter.table = table
 	}
 	if table == "" {
-		a.refreshTableSidebarState()
 		return
 	}
 	if a.resultFilter == nil || len(a.resultFilter.orderedPredicates()) == 0 {
 		if a.resultFilters != nil {
 			delete(a.resultFilters, table)
 		}
-		a.refreshTableSidebarState()
+		a.refreshTableMarker(table)
 		return
 	}
 	if a.resultFilters == nil {
 		a.resultFilters = make(map[string]*resultValueFilter)
 	}
 	a.resultFilters[table] = cloneResultValueFilter(a.resultFilter)
-	a.refreshTableSidebarState()
+	a.refreshTableMarker(table)
 }
 
 func (a *App) rememberCurrentResultFilter() {
@@ -658,14 +658,13 @@ func (a *App) restoreRememberedResultFilter(table string) {
 	}
 	a.resultFilter = nil
 	if table == "" || a.resultFilters == nil {
-		a.refreshTableSidebarState()
 		return
 	}
 	if filter := a.resultFilters[table]; filter != nil {
 		a.resultFilter = cloneResultValueFilter(filter)
 		a.resultFilter.table = table
 	}
-	a.refreshTableSidebarState()
+	a.refreshTableMarker(table)
 }
 
 func (a *App) selectTableWithRememberedFilter(table string) {

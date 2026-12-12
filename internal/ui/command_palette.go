@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +20,7 @@ import (
 const (
 	pageCommandPalette       = "commandPalette"
 	commandPaletteQueryLimit = 24
+	commandPaletteMatchLimit = 80
 
 	paletteActionConnectSQLite        keymapAction = "palette_connect_sqlite"
 	paletteActionNewConnection        keymapAction = "palette_new_connection"
@@ -151,7 +154,8 @@ func (a *App) showCommandPalette() {
 
 	searchInput := tview.NewInputField().
 		SetLabel(" Search ").
-		SetPlaceholder("commands, tables, columns, views, routines, or recent SQL...")
+		SetPlaceholderTextColor(subtext0).
+		SetPlaceholder("commands, tables, columns, views, routines, or recent SQL…")
 	searchInput.SetBorder(true).
 		SetTitle(fmt.Sprintf(" Command & Object Palette [yellow](%s)[-] ", tview.Escape(paletteShortcut))).
 		SetTitleColor(mauve).
@@ -182,13 +186,16 @@ func (a *App) showCommandPalette() {
 		SetBorderColor(surface1).
 		SetBackgroundColor(mantle)
 
+	modalW, modalH := a.modalSize(68, 112, 15, 30)
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter).
-		SetText(" [yellow]Type[-] Search  │  [yellow]↑/↓[-] Navigate  │  [yellow]Enter[-] Open  │  [yellow]Esc[-] Close ")
+		SetText(footerTextThatFits(modalW,
+			" [yellow]Type[-] Search  │  [yellow]↑/↓[-] Navigate  │  [yellow]PgUp/PgDn[-] Page  │  [yellow]Enter[-] Open  │  [yellow]Esc[-] Close ",
+			"[yellow]↑/↓[-] Move │ [yellow]PgUp/PgDn[-] Page │ [yellow]Enter[-] Open │ [yellow]Esc[-] Close",
+			"[yellow]↑/↓[-] Move  [yellow]Enter[-] Open  [yellow]Esc[-] Back"))
 	footer.SetBackgroundColor(crust)
 
-	modalW, modalH := a.modalSize(68, 112, 15, 30)
 	detailHeight := 6
 	if modalH < 20 {
 		detailHeight = 4
@@ -201,7 +208,7 @@ func (a *App) showCommandPalette() {
 	var matches []commandPaletteMatch
 	updateDetail := func(index int) {
 		if index < 0 || index >= len(matches) {
-			detail.SetText(" [#6c7086]No matching command or object. Try a shorter search.[-]")
+			detail.SetText(" [#a6adc8]No matching command or object. Try a shorter search.[-]")
 			return
 		}
 		item := matches[index].item
@@ -220,16 +227,19 @@ func (a *App) showCommandPalette() {
 	}
 
 	refreshMatches := func(query string) {
-		matches = a.searchCommandPaletteItemsWithColumns(items, query, 80)
-		list.Clear()
+		matches = a.searchCommandPaletteItemsWithColumns(items, query, commandPaletteMatchLimit)
+		list.Clear().SetOffset(0, 0)
 		if strings.TrimSpace(query) == "" {
 			list.SetTitle(" Start here · type to search ")
+		} else if len(matches) == commandPaletteMatchLimit {
+			list.SetTitle(fmt.Sprintf(" Top %d matches · type to narrow ", len(matches)))
 		} else {
 			list.SetTitle(fmt.Sprintf(" Matches (%d) ", len(matches)))
 		}
+		// Adding the first row fires the list's changed callback, including
+		// when it is the empty-state row.
 		if len(matches) == 0 {
-			list.AddItem("  [#6c7086]No matches[-]", "", 0, nil)
-			updateDetail(-1)
+			list.AddItem("  [#a6adc8]No matches[-]", "", 0, nil)
 			return
 		}
 		for _, match := range matches {
@@ -245,12 +255,9 @@ func (a *App) showCommandPalette() {
 				shortcut,
 			), "", 0, nil)
 		}
-		list.SetCurrentItem(0)
-		updateDetail(0)
 	}
 
-	executeSelected := func() {
-		index := list.GetCurrentItem()
+	executeSelected := func(index int) {
 		if index < 0 || index >= len(matches) {
 			return
 		}
@@ -261,9 +268,7 @@ func (a *App) showCommandPalette() {
 		if len(matches) == 0 {
 			return
 		}
-		index := clamp(list.GetCurrentItem()+delta, 0, len(matches)-1)
-		list.SetCurrentItem(index)
-		updateDetail(index)
+		list.SetCurrentItem(clamp(list.GetCurrentItem()+delta, 0, len(matches)-1))
 	}
 
 	searchInput.SetChangedFunc(refreshMatches)
@@ -278,8 +283,16 @@ func (a *App) showCommandPalette() {
 		case tcell.KeyDown:
 			moveSelection(1)
 			return nil
+		case tcell.KeyPgUp, tcell.KeyPgDn:
+			_, _, _, height := list.GetInnerRect()
+			step := max(1, height)
+			if event.Key() == tcell.KeyPgUp {
+				step = -step
+			}
+			moveSelection(step)
+			return nil
 		case tcell.KeyEnter:
-			executeSelected()
+			executeSelected(list.GetCurrentItem())
 			return nil
 		}
 		return event
@@ -287,8 +300,9 @@ func (a *App) showCommandPalette() {
 	list.SetChangedFunc(func(index int, _, _ string, _ rune) {
 		updateDetail(index)
 	})
-	list.SetSelectedFunc(func(_ int, _, _ string, _ rune) {
-		executeSelected()
+	list.SetSelectedFunc(func(index int, _, _ string, _ rune) {
+		// A mouse selection arrives before tview updates GetCurrentItem.
+		executeSelected(index)
 	})
 	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEscape {
@@ -304,6 +318,16 @@ func (a *App) showCommandPalette() {
 		AddItem(list, 0, 1, false).
 		AddItem(detail, detailHeight, 0, false).
 		AddItem(footer, 1, 0, false)
+	// Reading the preview or clicking an empty area must not take focus
+	// away from Search. Ignore the border, which List treats as an item.
+	container.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		x, y := event.Position()
+		if action == tview.MouseLeftDown && !searchInput.InRect(x, y) ||
+			action == tview.MouseLeftClick && list.InRect(x, y) && (len(matches) == 0 || tableListIndexAtPoint(list, x, y) < 0) {
+			return tview.MouseConsumed, nil
+		}
+		return action, event
+	})
 	grid := tview.NewGrid().
 		SetColumns(0, modalW, 0).
 		SetRows(0, modalH, 0).
@@ -564,98 +588,159 @@ func searchCommandPaletteItems(items []commandPaletteItem, query string) []comma
 }
 
 func searchCommandPaletteItemsLimit(items []commandPaletteItem, query string, limit int) []commandPaletteMatch {
-	terms := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
-	capacity := len(items)
-	if limit > 0 {
-		capacity = min(capacity, limit)
-	}
-	matches := make([]commandPaletteMatch, 0, capacity)
-	for sourceIndex, item := range items {
-		match := commandPaletteMatch{item: item, sourceIndex: sourceIndex}
-		if len(terms) == 0 {
-			matches = appendLimitedCommandPaletteMatch(matches, match, limit)
-			continue
-		}
-
-		fields := []struct {
-			text   string
-			weight int
-		}{
-			{text: item.title, weight: 0},
-			{text: item.objectName, weight: 0},
-			{text: item.keywords, weight: 80},
-			{text: item.description, weight: 120},
-			{text: item.shortcut, weight: 160},
-			{text: string(item.kind), weight: 180},
-		}
-
-		matched := true
-		for _, term := range terms {
-			bestScore := int(^uint(0) >> 1)
-			termMatched := false
-			for _, field := range fields {
-				score, ok := fuzzySubsequenceScore(field.text, term)
-				if !ok {
-					continue
-				}
-				termMatched = true
-				if weightedScore := score + field.weight; weightedScore < bestScore {
-					bestScore = weightedScore
-				}
-			}
-			if !termMatched {
-				matched = false
-				break
-			}
-			match.score += bestScore
-		}
-		if !matched {
-			continue
-		}
-		matches = appendLimitedCommandPaletteMatch(matches, match, limit)
-	}
-
-	sort.SliceStable(matches, func(i, j int) bool { return commandPaletteMatchLess(matches[i], matches[j]) })
-	for index := range matches {
-		positionSet := make(map[int]struct{})
-		for _, term := range terms {
-			if positions, _, ok := fuzzySubsequenceMatch(matches[index].item.title, term); ok {
-				for _, position := range positions {
-					positionSet[position] = struct{}{}
-				}
-			}
-		}
-		for position := range positionSet {
-			matches[index].titlePositions = append(matches[index].titlePositions, position)
-		}
-		sort.Ints(matches[index].titlePositions)
-	}
-	return matches
-}
-
-func commandPaletteMatchLess(left, right commandPaletteMatch) bool {
-	if left.score != right.score {
-		return left.score < right.score
-	}
-	if left.item.sortOrder != right.item.sortOrder {
-		return left.item.sortOrder < right.item.sortOrder
-	}
-	return left.sourceIndex < right.sourceIndex
+	return searchPalette(items, nil, sidebarSearchLookup{}, query, limit)
 }
 
 func (a *App) searchCommandPaletteItemsWithColumns(items []commandPaletteItem, query string, limit int) []commandPaletteMatch {
-	trimmedQuery := strings.TrimSpace(query)
-	if trimmedQuery == "" {
+	if strings.TrimSpace(query) == "" {
 		return a.commandPaletteStartMatches(items, limit)
 	}
-	columnMatches := searchSidebarColumnPaletteWithLookup(a.sidebarSearchIndex, a.sidebarSearchLookup, trimmedQuery, limit)
-	matches := searchCommandPaletteItemsLimit(items, trimmedQuery, limit)
-	matches = append(matches, columnMatches...)
-	sort.SliceStable(matches, func(i, j int) bool { return commandPaletteMatchLess(matches[i], matches[j]) })
-	if limit > 0 && len(matches) > limit {
-		matches = matches[:limit]
+	return searchPalette(items, a.sidebarSearchIndex, a.sidebarSearchLookup, query, limit)
+}
+
+// Rank references from both sources together. A broad search can match every
+// column in the catalog; only the final rows need labels and highlights.
+type paletteHit struct {
+	score, sortOrder, sourceIndex int
+	column                        *sidebarSearchEntry // nil for an item in the base palette
+}
+
+func comparePaletteHits(a, b paletteHit) int {
+	if a.score != b.score {
+		return cmp.Compare(a.score, b.score)
+	}
+	if a.sortOrder != b.sortOrder {
+		return cmp.Compare(a.sortOrder, b.sortOrder)
+	}
+	return cmp.Compare(a.sourceIndex, b.sourceIndex)
+}
+
+type paletteRanking struct {
+	limit int
+	hits  []paletteHit
+}
+
+func (r *paletteRanking) add(hit paletteHit) {
+	if r.limit <= 0 || len(r.hits) < r.limit {
+		r.hits = append(r.hits, hit)
+		if len(r.hits) == r.limit {
+			slices.SortFunc(r.hits, comparePaletteHits)
+		}
+		return
+	}
+	// Once full, reject worse hits in constant time. Ties still use the
+	// original sort order and source index, independent of traversal order.
+	if comparePaletteHits(hit, r.hits[r.limit-1]) >= 0 {
+		return
+	}
+	at, _ := slices.BinarySearchFunc(r.hits[:r.limit-1], hit, comparePaletteHits)
+	copy(r.hits[at+1:], r.hits[at:])
+	r.hits[at] = hit
+}
+
+func (r *paletteRanking) matches(items []commandPaletteItem, terms []string) []commandPaletteMatch {
+	if len(r.hits) != r.limit {
+		slices.SortFunc(r.hits, comparePaletteHits)
+	}
+	highlightSize := 0
+	for _, term := range terms {
+		highlightSize += utf8.RuneCountInString(term)
+	}
+	matches := make([]commandPaletteMatch, len(r.hits))
+	for index, hit := range r.hits {
+		match := &matches[index]
+		match.score, match.sourceIndex = hit.score, hit.sourceIndex
+		if entry := hit.column; entry != nil {
+			title := entry.table + "." + entry.column
+			match.item = commandPaletteItem{
+				id: "column:" + title, kind: commandPaletteColumn, title: title,
+				description: "Open table " + entry.table + " and select column " + entry.column + " in the Results header.",
+				keywords:    "field schema table column", objectName: entry.table, columnName: entry.column,
+				sortOrder: hit.sortOrder,
+			}
+		} else {
+			match.item = items[hit.sourceIndex]
+		}
+		positions := make([]int, 0, min(highlightSize, len(match.item.title)))
+		for _, term := range terms {
+			positions = appendPalettePositions(positions, match.item.title, term)
+		}
+		if len(terms) > 1 {
+			slices.Sort(positions)
+			positions = slices.Compact(positions)
+		}
+		if len(positions) > 0 {
+			match.titlePositions = positions
+		}
 	}
 	return matches
+}
+
+func searchPalette(items []commandPaletteItem, entries []sidebarSearchEntry, lookup sidebarSearchLookup, query string, limit int) []commandPaletteMatch {
+	terms := strings.Fields(strings.ToLower(query))
+	ranking := paletteRanking{limit: limit}
+	if len(entries) > 0 && len(terms) > 0 && limit > 0 {
+		ranking.searchColumns(entries, lookup, terms)
+	}
+	// A column match does not imply that commands, history or tables can
+	// be skipped. Each term can match a different field on the same item.
+	if len(items) > 0 {
+		ranking.searchItems(items, terms)
+	}
+	return ranking.matches(items, terms)
+}
+
+// Tables and routines share long runs of identical keywords, kinds and
+// sometimes descriptions. Reuse only the last score for each field and term;
+// no catalog-sized cache or invalidation is needed between keystrokes.
+type paletteFieldScore struct {
+	text  string
+	score int
+}
+
+func (f *paletteFieldScore) weighted(text, term string, weight int) int {
+	if text == "" {
+		return math.MaxInt
+	}
+	if f.text != text {
+		f.text, f.score = text, math.MaxInt
+		if score, ok := fuzzySubsequenceScore(text, term); ok {
+			f.score = weight + score
+		}
+	}
+	return f.score
+}
+
+func (r *paletteRanking) searchItems(items []commandPaletteItem, terms []string) {
+	previous := make([]struct {
+		keywords, description, shortcut, kind paletteFieldScore
+	}, len(terms))
+itemsLoop:
+	for index := range items {
+		item := &items[index]
+		total := 0
+		for i, term := range terms {
+			best := math.MaxInt
+			if score, ok := fuzzySubsequenceScore(item.title, term); ok {
+				best = score
+			}
+			if item.objectName != "" && item.objectName != item.title {
+				if score, ok := fuzzySubsequenceScore(item.objectName, term); ok {
+					best = min(best, score)
+				}
+			}
+			fields := &previous[i]
+			best = min(best, fields.keywords.weighted(item.keywords, term, 80))
+			best = min(best, fields.description.weighted(item.description, term, 120))
+			best = min(best, fields.shortcut.weighted(item.shortcut, term, 160))
+			best = min(best, fields.kind.weighted(string(item.kind), term, 180))
+			if best == math.MaxInt {
+				continue itemsLoop
+			}
+			total += best
+		}
+		r.add(paletteHit{score: total, sortOrder: item.sortOrder, sourceIndex: index})
+	}
 }
 
 func (a *App) commandPaletteStartMatches(items []commandPaletteItem, limit int) []commandPaletteMatch {
@@ -687,23 +772,19 @@ func (a *App) commandPaletteStartMatches(items []commandPaletteItem, limit int) 
 		}
 		suggested = append(suggested, actionFocusQuery, actionHelp)
 	}
-	capacity := len(items)
-	if limit > 0 {
-		capacity = min(capacity, limit)
-	}
-	matches := make([]commandPaletteMatch, 0, capacity)
-	for index, item := range items {
+	ranking := paletteRanking{limit: limit}
+	for index := range items {
+		item := &items[index]
 		if a.db == nil && commandPaletteActionNeedsConnection(item.action) {
 			continue
 		}
-		match := commandPaletteMatch{item: item, sourceIndex: index}
+		hit := paletteHit{sortOrder: item.sortOrder, sourceIndex: index}
 		if priority := slices.Index(suggested, item.action); priority >= 0 {
-			match.score = priority - len(suggested)
+			hit.score = priority - len(suggested)
 		}
-		matches = appendLimitedCommandPaletteMatch(matches, match, limit)
+		ranking.add(hit)
 	}
-	sort.SliceStable(matches, func(i, j int) bool { return commandPaletteMatchLess(matches[i], matches[j]) })
-	return matches
+	return ranking.matches(items, nil)
 }
 
 func searchSidebarColumnPalette(entries []sidebarSearchEntry, query string, limit int) []commandPaletteMatch {
@@ -711,128 +792,87 @@ func searchSidebarColumnPalette(entries []sidebarSearchEntry, query string, limi
 }
 
 func searchSidebarColumnPaletteWithLookup(entries []sidebarSearchEntry, lookup sidebarSearchLookup, query string, limit int) []commandPaletteMatch {
-	terms := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
-	if len(terms) == 0 || limit == 0 {
-		return nil
-	}
-	if candidates := exactSidebarSearchCandidates(lookup, terms); len(candidates) > 0 {
-		if matches := searchSidebarColumnPaletteMode(entries, candidates, terms, limit, false); len(matches) > 0 {
-			return matches
-		}
-		if matches := searchSidebarColumnPaletteMode(entries, candidates, terms, limit, true); len(matches) > 0 {
-			return matches
-		}
-	}
-	matches := searchSidebarColumnPaletteMode(entries, nil, terms, limit, false)
-	if len(matches) == 0 {
-		matches = searchSidebarColumnPaletteMode(entries, nil, terms, limit, true)
-	}
-	return matches
+	return searchPalette(nil, entries, lookup, query, limit)
 }
 
-func searchSidebarColumnPaletteMode(entries []sidebarSearchEntry, candidates []int, terms []string, limit int, allowFuzzy bool) []commandPaletteMatch {
-	matches := make([]commandPaletteMatch, 0, min(limit, 32))
-	visit := func(sourceIndex int, entry sidebarSearchEntry) {
+func (r *paletteRanking) searchColumns(entries []sidebarSearchEntry, lookup sidebarSearchLookup, terms []string) {
+	// Try literal then fuzzy matches on the narrowest exact anchor first.
+	// Only search the whole catalog if neither pass found a column.
+	candidates := exactSidebarSearchCandidates(lookup, terms)
+	for {
+		r.searchColumnCandidates(entries, candidates, terms, false)
+		if len(r.hits) == 0 {
+			r.searchColumnCandidates(entries, candidates, terms, true)
+		}
+		if len(r.hits) > 0 || len(candidates) == 0 {
+			return
+		}
+		candidates = nil
+	}
+}
+
+func (r *paletteRanking) searchColumnCandidates(entries []sidebarSearchEntry, candidates []int, terms []string, allowFuzzy bool) {
+	visit := func(sourceIndex int) {
+		entry := &entries[sourceIndex]
 		if entry.column == "" {
 			return
 		}
 		score := 0
-		matched := true
 		for _, term := range terms {
 			termScore, ok := sidebarColumnPaletteTermScore(entry, term, allowFuzzy)
 			if !ok {
-				matched = false
-				break
+				return
 			}
 			score += termScore
 		}
-		if !matched {
-			return
-		}
-		title := entry.table + "." + entry.column
-		match := commandPaletteMatch{
-			item: commandPaletteItem{
-				id: "column:" + title, kind: commandPaletteColumn, title: title,
-				description: fmt.Sprintf("Open table %s and select column %s in the Results header.", entry.table, entry.column),
-				keywords:    "field schema table column", objectName: entry.table, columnName: entry.column,
-				sortOrder: 150 + entry.order,
-			},
-			score: score, sourceIndex: sourceIndex + 1_000_000,
-		}
-		matches = appendLimitedCommandPaletteMatch(matches, match, limit)
+		r.add(paletteHit{score: score, sortOrder: 150 + entry.order, sourceIndex: sourceIndex + 1_000_000, column: entry})
 	}
 	if len(candidates) > 0 {
 		for _, sourceIndex := range candidates {
 			if sourceIndex >= 0 && sourceIndex < len(entries) {
-				visit(sourceIndex, entries[sourceIndex])
+				visit(sourceIndex)
 			}
 		}
 	} else {
-		for sourceIndex, entry := range entries {
-			visit(sourceIndex, entry)
+		for sourceIndex := range entries {
+			visit(sourceIndex)
 		}
 	}
-	sort.SliceStable(matches, func(i, j int) bool { return commandPaletteMatchLess(matches[i], matches[j]) })
-	for index := range matches {
-		positionSet := make(map[int]struct{})
-		for _, term := range terms {
-			if positions, _, ok := fuzzySubsequenceMatch(matches[index].item.title, term); ok {
-				for _, position := range positions {
-					positionSet[position] = struct{}{}
-				}
-			}
-		}
-		for position := range positionSet {
-			matches[index].titlePositions = append(matches[index].titlePositions, position)
-		}
-		sort.Ints(matches[index].titlePositions)
-	}
-	return matches
 }
 
-func sidebarColumnPaletteTermScore(entry sidebarSearchEntry, term string, allowFuzzy bool) (int, bool) {
+func sidebarColumnPaletteTermScore(entry *sidebarSearchEntry, term string, allowFuzzy bool) (int, bool) {
 	if strings.Contains(term, ".") {
-		return sidebarSearchEntryScore(entry, term, allowFuzzy)
+		return sidebarSearchEntryScore(*entry, term, allowFuzzy)
 	}
-	best := int(^uint(0) >> 1)
+	best := math.MaxInt
 	if strings.Contains(entry.columnFolded, term) {
 		best = sidebarTextMatchScore(entry.columnFolded, term)
-	} else if allowFuzzy {
+		if best <= 50 { // Even an exact table name has a 50-point penalty.
+			return best, true
+		}
+	} else if allowFuzzy && len(term) < len(entry.columnFolded) {
 		if score, ok := foldedSubsequenceScore(entry.columnFolded, term); ok {
 			best = 80 + score
 		}
 	}
 	if strings.Contains(entry.tableFolded, term) {
 		best = min(best, 50+sidebarTextMatchScore(entry.tableFolded, term))
-	} else if allowFuzzy {
+	} else if allowFuzzy && len(term) < len(entry.tableFolded) {
 		if score, ok := foldedSubsequenceScore(entry.tableFolded, term); ok {
 			best = min(best, 130+score)
 		}
 	}
-	return best, best != int(^uint(0)>>1)
-}
-
-func appendLimitedCommandPaletteMatch(matches []commandPaletteMatch, match commandPaletteMatch, limit int) []commandPaletteMatch {
-	if limit <= 0 || len(matches) < limit {
-		return append(matches, match)
-	}
-	worst := 0
-	for index := 1; index < len(matches); index++ {
-		if commandPaletteMatchLess(matches[worst], matches[index]) {
-			worst = index
-		}
-	}
-	if !commandPaletteMatchLess(match, matches[worst]) {
-		return matches
-	}
-	matches[worst] = match
-	return matches
+	return best, best != math.MaxInt
 }
 
 func fuzzySubsequenceScore(candidate, query string) (int, bool) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return 0, true
+	}
+	// Digits and punctuation must occur literally, even in a fuzzy match.
+	if last := query[len(query)-1]; last < utf8.RuneSelf && !unicode.IsLetter(rune(last)) && strings.IndexByte(candidate, last) < 0 {
+		return 0, false
 	}
 	if !isASCIIString(candidate) || !isASCIIString(query) {
 		_, score, ok := fuzzySubsequenceMatch(candidate, query)
@@ -925,36 +965,41 @@ func asciiIndexFold(candidate, query string) int {
 	return -1
 }
 
+// Highlight in rune coordinates, without rescoring the winning items. A term
+// may have matched only the description, so discard partial title matches.
+func appendPalettePositions(positions []int, title, term string) []int {
+	start := len(positions)
+	wanted, size := utf8.DecodeRuneInString(term)
+	index := 0
+	for _, r := range title {
+		if unicode.ToLower(r) == wanted {
+			positions = append(positions, index)
+			term = term[size:]
+			if term == "" {
+				return positions
+			}
+			wanted, size = utf8.DecodeRuneInString(term)
+		}
+		index++
+	}
+	return positions[:start]
+}
+
 func fuzzySubsequenceMatch(candidate, query string) ([]int, int, bool) {
-	candidateRunes := []rune(candidate)
-	queryRunes := []rune(strings.TrimSpace(query))
-	if len(queryRunes) == 0 {
+	lowerQuery := strings.ToLower(strings.TrimSpace(query))
+	if lowerQuery == "" {
 		return nil, 0, true
 	}
-	if len(candidateRunes) == 0 || len(queryRunes) > len(candidateRunes) {
+	positions := appendPalettePositions(nil, candidate, lowerQuery)
+	if len(positions) == 0 {
 		return nil, 0, false
 	}
 
-	positions := make([]int, 0, len(queryRunes))
-	queryIndex := 0
-	for candidateIndex, candidateRune := range candidateRunes {
-		if unicode.ToLower(candidateRune) != unicode.ToLower(queryRunes[queryIndex]) {
-			continue
-		}
-		positions = append(positions, candidateIndex)
-		queryIndex++
-		if queryIndex == len(queryRunes) {
-			break
-		}
-	}
-	if queryIndex != len(queryRunes) {
-		return nil, 0, false
-	}
-
+	candidateRunes := []rune(candidate)
 	start := positions[0]
 	span := positions[len(positions)-1] - start + 1
 	gaps := span - len(positions)
-	score := start*6 + gaps*5 + len(candidateRunes) - len(queryRunes)
+	score := start*6 + gaps*5 + len(candidateRunes) - len(positions)
 	for index, position := range positions {
 		if index > 0 && position == positions[index-1]+1 {
 			score -= 3
@@ -964,7 +1009,6 @@ func fuzzySubsequenceMatch(candidate, query string) ([]int, int, bool) {
 		}
 	}
 	lowerCandidate := strings.ToLower(candidate)
-	lowerQuery := strings.ToLower(string(queryRunes))
 	if lowerCandidate == lowerQuery {
 		score -= 200
 	} else if strings.HasPrefix(lowerCandidate, lowerQuery) {
@@ -1261,12 +1305,7 @@ func (a *App) openCommandPaletteTable(tableName string) {
 		return
 	}
 	a.pages.SwitchToPage("main")
-	for index, identifier := range a.tableIdentifiers {
-		if identifier == tableName {
-			a.tables.SetCurrentItem(index)
-			break
-		}
-	}
+	a.selectTableListIdentifier(tableName)
 	a.setFocusWithColor(a.tables)
 	a.openSidebarTable(tableName, func() { a.setFocusWithColor(a.results) })
 }

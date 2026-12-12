@@ -614,7 +614,7 @@ func cleanRestoreConfirmation(target *config.ConnectionConfig) string {
 	if target.Type == config.SQLite {
 		return filepath.Clean(target.FilePath)
 	}
-	return strings.TrimSpace(target.Database)
+	return target.Database
 }
 
 func printRestorePlan(plan *backupcore.RestorePlan) {

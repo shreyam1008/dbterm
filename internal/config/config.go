@@ -2,7 +2,9 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -78,11 +80,28 @@ func connectionsRecoveryFilePath() (string, error) {
 }
 
 func profileRecoveryFilePath(name string) (string, error) {
+	dir, err := configDir()
+	if err != nil {
+		return "", err
+	}
 	stateDir, err := appdirs.StateDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(stateDir, "profile-recovery", name), nil
+	return filepath.Join(ProfileRecoveryDir(dir, stateDir), name), nil
+}
+
+// ProfileRecoveryDir returns the vault for a pair of resolved dbterm directories.
+// Only native installations may use an unscoped legacy vault. With overrides,
+// that vault has no reliable owner and can contain another profile's credentials.
+func ProfileRecoveryDir(configDir, stateDir string) string {
+	root := filepath.Join(stateDir, "profile-recovery")
+	if strings.TrimSpace(os.Getenv("DBTERM_CONFIG_DIR")) == "" && strings.TrimSpace(os.Getenv("DBTERM_STATE_DIR")) == "" {
+		return root
+	}
+	// Key by path, not inode: the vault must survive loss of the whole directory.
+	key := sha256.Sum256([]byte(filepath.Clean(configDir)))
+	return filepath.Join(root, fmt.Sprintf("%x", key))
 }
 
 // LoadStore reads saved connections from disk, or returns an empty store
@@ -91,7 +110,7 @@ func LoadStore() (*Store, error) {
 	if err := s.resolvePaths(); err != nil {
 		return nil, err
 	}
-	unlock, err := lockConnections(s.configPath)
+	unlock, err := lockConfigFile(s.configPath)
 	if err != nil {
 		// A mounted or read-only config can still serve a complete snapshot.
 		// Only the locked path may repair files or assign persistent IDs.
@@ -173,7 +192,7 @@ func (s *Store) Save() error {
 	if err := s.resolvePaths(); err != nil {
 		return err
 	}
-	unlock, err := lockConnections(s.configPath)
+	unlock, err := lockConfigFile(s.configPath)
 	if err != nil {
 		return err
 	}
@@ -209,26 +228,27 @@ func (s *Store) saveConnections() error {
 	return nil
 }
 
-func lockConnections(configPath string) (func(), error) {
+func lockConfigFile(configPath string) (func(), error) {
 	path := configPath + ".lock"
+	name := filepath.Base(configPath)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("prepare connection profile directory: %w", err)
+		return nil, fmt.Errorf("prepare directory for %s: %w", name, err)
 	}
 	// Keep the file in place so concurrent processes always lock the same inode.
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open connection profile lock: %w", err)
+		return nil, fmt.Errorf("open %s lock: %w", name, err)
 	}
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
 		_ = file.Close()
-		return nil, fmt.Errorf("connection profile lock must be a regular file")
+		return nil, fmt.Errorf("%s lock must be a regular file", name)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		locked, err := persist.TryLockFile(file)
 		if err != nil {
 			_ = file.Close()
-			return nil, fmt.Errorf("lock saved connections: %w", err)
+			return nil, fmt.Errorf("lock %s: %w", name, err)
 		}
 		if locked {
 			return func() {
@@ -238,7 +258,7 @@ func lockConnections(configPath string) (func(), error) {
 		}
 		if time.Now().After(deadline) {
 			_ = file.Close()
-			return nil, fmt.Errorf("another process is updating saved connections; retry when it finishes")
+			return nil, fmt.Errorf("another process is updating %s; retry when it finishes", name)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -385,9 +405,22 @@ func (s *Store) Delete(id string) error {
 	return err
 }
 
-// MarkUsed updates the LastUsed timestamp and Active flag for a connection
+// ErrStaleConnection means the selected profile can no longer identify the
+// session that was opened. It is distinct from an unwritable LastUsed field.
+var ErrStaleConnection = errors.New("the saved connection changed or no longer exists; press R on Dashboard to reload profiles")
+
+// MarkUsed updates usage only if the profile we connected with is still current.
 func (s *Store) MarkUsed(id string) error {
 	_, err := s.mutateConnection(id, func(latest *Store, selected int) error {
+		index := s.ConnectionIndex(id)
+		if index < 0 {
+			return ErrStaleConnection
+		}
+		original, current := s.Connections[index], latest.Connections[selected]
+		original.LastUsed, original.Active = current.LastUsed, current.Active
+		if original != current {
+			return ErrStaleConnection
+		}
 		for i := range latest.Connections {
 			latest.Connections[i].Active = i == selected
 		}
@@ -413,7 +446,7 @@ func (s *Store) mutateConnection(id string, mutate func(*Store, int) error) (int
 	return s.mutateConnections(func(latest *Store) (int, error) {
 		selected := latest.ConnectionIndex(id)
 		if selected < 0 {
-			return -1, fmt.Errorf("the saved connection no longer exists; press R on Dashboard to reload profiles")
+			return -1, ErrStaleConnection
 		}
 		return selected, mutate(latest, selected)
 	})
@@ -428,7 +461,7 @@ func (s *Store) mutateConnections(mutate func(*Store) (int, error)) (int, error)
 	if err := s.resolvePaths(); err != nil {
 		return -1, err
 	}
-	unlock, err := lockConnections(s.configPath)
+	unlock, err := lockConfigFile(s.configPath)
 	if err != nil {
 		return -1, err
 	}
@@ -565,7 +598,7 @@ func (c *ConnectionConfig) BuildConnString() string {
 		if sslMode == "" {
 			sslMode = "disable"
 		}
-		databaseName := strings.TrimSpace(c.Database)
+		databaseName := c.Database
 		if databaseName == "" {
 			// A profile may represent the whole server. PostgreSQL still needs a
 			// physical database for login tests and catalog discovery, so use its
@@ -582,7 +615,7 @@ func (c *ConnectionConfig) BuildConnString() string {
 			Scheme: "postgres",
 			User:   user,
 			Host:   net.JoinHostPort(c.Host, c.Port),
-			Path:   databaseName,
+			Path:   "/" + databaseName, // The first slash is a delimiter, even for a name starting with '/'.
 		}
 		q := u.Query()
 		q.Set("sslmode", sslMode)

@@ -266,33 +266,20 @@ ORDER BY table_name, constraint_name, ordinal_position`, schemaName, schemaName,
 
 func loadSQLiteIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, targetTable string, tableNames []string) ([]foreignKeyReference, error) {
 	refs := make([]foreignKeyReference, 0)
+	primaryKeys := make(sqlitePrimaryKeys)
 	for _, sourceTable := range tableNames {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA foreign_key_list(%s)", quoteIdentifier(dbType, sourceTable)))
+		keys, err := loadSQLiteForeignKeyRows(ctx, db, dbType, sourceTable, targetTable, primaryKeys)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var id, seq int
-			var declaredTarget, localColumn, targetColumn, onUpdate, onDelete, match string
-			if err := rows.Scan(&id, &seq, &declaredTarget, &localColumn, &targetColumn, &onUpdate, &onDelete, &match); err != nil {
-				rows.Close()
-				return nil, err
+		for _, key := range keys {
+			if key.targetColumn.Valid {
+				refs = appendIncomingForeignKeyComponent(refs, fmt.Sprintf("%s.fk#%d", sourceTable, key.id), sourceTable, targetTable, key.component())
 			}
-			if !strings.EqualFold(strings.TrimSpace(declaredTarget), strings.TrimSpace(targetTable)) {
-				continue
-			}
-			refs = appendIncomingForeignKeyComponent(refs, fmt.Sprintf("%s.fk#%d", sourceTable, id), sourceTable, targetTable, foreignKeyColumnReference{
-				localColumn: localColumn, targetColumn: targetColumn, ordinal: seq,
-			})
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 	}
 	return sortedForeignKeyReferences(refs), nil
 }

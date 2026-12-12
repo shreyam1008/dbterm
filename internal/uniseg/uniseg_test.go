@@ -34,6 +34,27 @@ func TestIndicConjunctsStayTogether(t *testing.T) {
 	}
 }
 
+func TestVTEIndicAdvancePreservesGraphemes(t *testing.T) {
+	old := VTECellWidths
+	t.Cleanup(func() { VTECellWidths = old })
+	for _, vte := range []bool{false, true, false} {
+		VTECellWidths = vte
+		width := 1
+		if vte {
+			width = 2
+		}
+		for _, cluster := range []string{"पा", "क्ष"} {
+			got, rest, bounds, _ := StepString(cluster+"|", -1)
+			if got != cluster || rest != "|" || bounds>>ShiftWidth != width {
+				t.Fatalf("VTE=%v: %q advanced by %d, rest %q", vte, got, bounds>>ShiftWidth, rest)
+			}
+		}
+		if StringWidth("नेपाल") != 2+width || StringWidth("👩🏽‍💻") != 2 || GraphemeClusterCount("नेपाल") != 3 {
+			t.Fatalf("VTE=%v: unexpected width or segmentation", vte)
+		}
+	}
+}
+
 func TestStepAndMetricsPreserveUnicodeBoundaries(t *testing.T) {
 	texts := []string{
 		"", "a\tb\r\nc\x7f", `{"id":123, "date":"2026-12-06", "name":"A.B."}`,

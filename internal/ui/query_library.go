@@ -13,6 +13,7 @@ import (
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/appdirs"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/history"
 )
 
 const (
@@ -23,6 +24,7 @@ type queryLibraryItem struct {
 	main      string
 	secondary string
 	sql       string
+	open      func()
 }
 
 func (a *App) recordQueryHistory(query string) {
@@ -59,12 +61,35 @@ func (a *App) showHistoryModal() {
 		return
 	}
 
-	entries := a.historyMgr.Entries(connectionKey)
-	if len(entries) == 0 {
+	items := historyItems(a.historyMgr.Entries(connectionKey))
+	title := fmt.Sprintf(" %s Query History (Newest First) ", iconQuery)
+	footer := " [yellow]Enter[-] Load query  │  [yellow]Esc[-] Close "
+	// The old server keys lost database/user case and edge spaces. An old
+	// bucket may contain SQL for multiple targets. Don't assign it to one of
+	// them or let it appear in the palette as if its origin were known.
+	if cfg := a.currentConnectionConfig(); cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL {
+		legacy := a.historyMgr.Entries(hashConnectionSignature(stableConnectionSignature(cfg)))
+		if len(legacy) > 0 {
+			items = append(items, queryLibraryItem{
+				main:      " Browse earlier history",
+				secondary: " Older versions grouped names ignoring case and outer spaces.",
+				open: func() {
+					a.showQueryLibraryListModal(pageQueryHistoryModal, " Earlier history · check database and user ", footer, historyItems(legacy))
+				},
+			})
+			a.showQueryLibraryListModal(pageQueryHistoryModal, title,
+				" [yellow]Enter[-] Open  │  [yellow]End[-] Earlier history  │  [yellow]Esc[-] Close ", items)
+			return
+		}
+	}
+	if len(items) == 0 {
 		a.ShowAlert(fmt.Sprintf("%s No query history yet for this connection.\n\nRun a query and press %s again.", iconInfo, a.escapedActionShortcut(actionHistory)), "main")
 		return
 	}
+	a.showQueryLibraryListModal(pageQueryHistoryModal, title, footer, items)
+}
 
+func historyItems(entries []history.Entry) []queryLibraryItem {
 	sort.SliceStable(entries, func(i, j int) bool {
 		return entries[i].Timestamp.After(entries[j].Timestamp)
 	})
@@ -82,12 +107,7 @@ func (a *App) showHistoryModal() {
 		})
 	}
 
-	a.showQueryLibraryListModal(
-		pageQueryHistoryModal,
-		fmt.Sprintf(" %s Query History (Newest First) ", iconQuery),
-		" [yellow]Enter[-] Load query  │  [yellow]Esc[-] Close ",
-		items,
-	)
+	return items
 }
 
 func (a *App) showQueryLibraryListModal(pageName, title, footerText string, items []queryLibraryItem) {
@@ -103,7 +123,7 @@ func (a *App) showQueryLibraryListModal(pageName, title, footerText string, item
 	list.SetSelectedTextColor(green)
 
 	for _, item := range items {
-		list.AddItem(item.main, item.secondary, 0, nil)
+		list.AddItem(tview.Escape(item.main), tview.Escape(item.secondary), 0, nil)
 	}
 
 	restoreFocus := func() {
@@ -116,6 +136,10 @@ func (a *App) showQueryLibraryListModal(pageName, title, footerText string, item
 			return
 		}
 		a.pages.RemovePage(pageName)
+		if items[index].open != nil {
+			items[index].open()
+			return
+		}
 		a.queryInput.SetText(items[index].sql, true)
 		a.setFocusWithColor(a.queryInput)
 		a.flashStatus(
@@ -154,21 +178,85 @@ func (a *App) showQueryLibraryListModal(pageName, title, footerText string, item
 	a.app.SetFocus(list)
 }
 
+// Drafts live only in this TUI session. Keep the exact database and user:
+// PostgreSQL can distinguish names that differ only by case. A profile ID on
+// its own is not sufficient when a server login can open multiple databases.
+type queryDraftKey struct {
+	engine                                                      config.DBType
+	id, host, port, user, database, path, accountID, databaseID string
+}
+
+func draftKey(c *config.ConnectionConfig) queryDraftKey {
+	return queryDraftKey{c.Type, c.ID, c.Host, c.Port, c.User, c.Database, c.FilePath, c.AccountID, c.DatabaseID}
+}
+
+func (a *App) saveQueryDraft() {
+	if a.queryInput == nil {
+		return
+	}
+	if a.activeConn != nil {
+		key := draftKey(a.activeConn)
+		if sql := a.queryInput.GetText(); sql != "" {
+			if a.queryDrafts == nil {
+				a.queryDrafts = make(map[queryDraftKey]string)
+			}
+			a.queryDrafts[key] = sql
+		} else {
+			delete(a.queryDrafts, key)
+		}
+	}
+	a.setQueryDraft("")
+}
+
+func (a *App) setQueryDraft(sql string) {
+	if a.queryInput != nil {
+		a.sqlCompletionApplying = true
+		a.queryInput.SetText(sql, true) // Also discard the previous target's undo stack.
+		a.sqlCompletionApplying = false
+	}
+}
+
 func (a *App) activeConnectionKey() (string, bool) {
 	cfg := a.currentConnectionConfig()
 	if cfg == nil {
 		return "", false
 	}
-
-	signature := stableConnectionSignature(cfg)
-	if signature == "" {
-		return "", false
+	if cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL {
+		return serverConnectionKey(cfg), true
 	}
-
-	hash := sha256.Sum256([]byte(signature))
-	return hex.EncodeToString(hash[:]), true
+	return hashConnectionSignature(stableConnectionSignature(cfg)), true
 }
 
+// Quote the fields independently: a literal "|user=" in an identifier must
+// not move the database/user boundary. Credentials and aliases can change.
+func serverConnectionKey(cfg *config.ConnectionConfig) string {
+	return hashConnectionSignature(fmt.Sprintf("v2|%s|%q|%q|%q|%q", cfg.Type,
+		strings.ToLower(strings.TrimSpace(cfg.Host)), normalizedConnectionPort(cfg.Type, cfg.Port), cfg.Database, cfg.User))
+}
+
+// Keep established pins and widths for ordinary lower-case server logins.
+// A spelling that v1 normalized or could not delimit gets its own preferences.
+func (a *App) tablePreferenceKey() (string, bool) {
+	cfg := a.currentConnectionConfig()
+	if cfg == nil {
+		return "", false
+	}
+	if (cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL) &&
+		(cfg.Database != strings.ToLower(strings.TrimSpace(cfg.Database)) ||
+			cfg.User != strings.ToLower(strings.TrimSpace(cfg.User)) ||
+			strings.Contains(cfg.Database+cfg.User+cfg.Host+cfg.Port, "|")) {
+		return serverConnectionKey(cfg), true
+	}
+	return hashConnectionSignature(stableConnectionSignature(cfg)), true
+}
+
+func hashConnectionSignature(signature string) string {
+	hash := sha256.Sum256([]byte(signature))
+	return hex.EncodeToString(hash[:])
+}
+
+// This v1 format is also the persistent lock/ownership key for checkpoints.
+// A change here can strand a live journal created by a previous release.
 func stableConnectionSignature(cfg *config.ConnectionConfig) string {
 	if cfg == nil {
 		return ""

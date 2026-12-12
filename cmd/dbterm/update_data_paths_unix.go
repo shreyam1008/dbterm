@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/shreyam1008/dbterm/internal/appdirs"
+	"github.com/shreyam1008/dbterm/internal/config"
 )
 
 func updateDataPaths(sudoInvoker string) (string, []string, error) {
@@ -42,8 +43,9 @@ func updateDataPaths(sudoInvoker string) (string, []string, error) {
 	}
 
 	connections := filepath.Join(configDir, "connections.json")
-	recoveryVault := filepath.Join(stateDir, "profile-recovery", "connections.json")
-	settingsVault := filepath.Join(stateDir, "profile-recovery", "settings.json")
+	vaultDir := config.ProfileRecoveryDir(configDir, stateDir)
+	recoveryVault := filepath.Join(vaultDir, "connections.json")
+	settingsVault := filepath.Join(vaultDir, "settings.json")
 	return configDir, []string{
 		connections,
 		connections + ".bak",

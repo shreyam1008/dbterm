@@ -33,6 +33,7 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]C[-]                Copy in views that offer copying; the focused page's footer names the exact target
   [yellow]Plain letters[-]    Act only on the focused page     [yellow]Alt/Ctrl keys[-] Global actions from Settings
   [yellow]{{command_palette}}[-] Search global/workspace actions; local modal actions remain visible in their footer or title
+  [yellow]Mouse[-]            Click the top bar or highlighted footer shortcuts; the footer changes with focus
 
 [#a6e3a1]TABLES[-]
   [#6c7086]Markers[-]          [#a6e3a1]▶[-] currently shown  [#6c7086]•[-] opened this connection  [#cba6f7]/[-] remembered filter  [#f9e2af]` + iconPin + `[-] pinned
@@ -62,6 +63,9 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]Backspace[-]        Return one step through a Person → Visit → Payment-style chain
   [yellow]Esc[-]              Clear filters/reset position first; press again for Dashboard
   [yellow]Enter[-]            Inspect the row, starting at the selected column
+  [yellow]Double-click[-]     Inspect a cell or sort a header; right-click to copy its value or name
+  [yellow]P / N[-]            Previous / next loaded row in Row Inspector, keeping the same column
+  [yellow]F (Inspector)[-]    Format a small JSON object or array / return to raw; C always copies the original
   [yellow]↑/↓ · Tab[-]        In Row Inspector, choose a column; Tab focuses the value pane for scrolling
   [yellow][ / ][-]            Page through a large value; C copies it in full, Shift+C copies the column name
   [yellow]Space[-]            Toggle current row selection
@@ -69,13 +73,13 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]{{export_csv}}[-]            Export selected, current-page, or all matching rows to CSV
 
 [#a6e3a1]RESULTS — SIZE, SORT & PAGES[-]
-  [yellow]A[-]                Fit column widths to the loaded page
+  [yellow]A[-]                Save a fit to this page; 0 resumes automatic fitting on each page
   [yellow]+ / -[-]            Widen / narrow selected column (remembered per table)
   [yellow]Ctrl++ / Ctrl+-[-]  Widen / narrow all columns (remembered per table)
   [yellow]> / <[-]            Same all-column resize (fallback when a terminal drops Ctrl)
   [yellow]0 / Ctrl+0[-]       Reset this table's column widths
   [#6c7086]Keyboard note[-]    The + character is already Shift+=, so Shift+plus is not a separate terminal key
-  [yellow]S[-]                Sort by the selected column
+  [yellow]S[-]                Sort table rows on the server or manual query rows on the loaded page
   [yellow]PgDn / ][-]         Next page        [yellow]PgUp / Left bracket[-] Previous page
   [yellow]Home / End[-]       First / last page
   [yellow]Alt++ / Alt+-[-]    Increase / decrease preview rows per page
@@ -88,11 +92,14 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]Ctrl+Space[-]        Smart local suggestions plus ready read-only queries for the selected table
   [yellow]↑ / ↓, Tab/Enter[-]  Choose / insert; context ranks typo fixes, tables, columns, clauses, functions, and routines
   [yellow]Esc[-]               Close suggestions without leaving Query; Enter runs when suggestions are closed
+  [yellow]Drafts[-]            Switching databases keeps separate in-memory drafts until you quit
+  [yellow]More available[-]    Only the first rows were loaded; change the preview limit and run again
   [yellow]{{history}}[-]            Query history
   [yellow]{{import_dump}}[-]            Import SQL dump          [yellow]Esc[-] Cancel a running import
 
 [#a6e3a1]NAVIGATION & APP[-]
   [yellow]{{command_palette}}[-] Search documented actions, tables, collapsed columns, database objects, and recent queries
+  [yellow]PgUp / PgDn[-]      Page through palette matches; type more to narrow the top 80
   [yellow]{{focus_tables}} / {{focus_query}} / {{focus_results}}[-]    Focus Tables / Query / Results
   [yellow]Tab / Shift+Tab[-]  Cycle Tables → Query → Results forward / backward
   [yellow]{{backup}}[-]            Instant backup from any workspace panel
@@ -105,7 +112,8 @@ func keyboardHelpTextFor(a *App) string {
 
 [#a6e3a1]DASHBOARD ` + iconDashboard + `[-]
   [yellow]Enter[-] Connect/default DB   [yellow]A[-] All DBs on selected server   [yellow]N[-] New   [yellow]E[-] Edit   [yellow]D[-] Delete
-  [yellow]O[-] Connect a SQLite file; if there are no saved connections, use ↑/↓ and Enter in Quick Start
+  [yellow]O[-] Open SQLite read-only by default; uncheck Open file read-only and confirm to create a new file
+  [yellow]Parse DSN[-] Import once into editable fields; Test, Find DBs and Save also consume a pasted string
   [yellow]R[-] Health check
   [yellow]Ctrl+B[-] New backup job for highlighted connection   [yellow]B[-] Backup Center   [yellow]I[-] Import
   [yellow]G[-] Settings   [yellow]H[-] Guide   [yellow]W / Esc[-] Workspace   [yellow]Q[-] Quit

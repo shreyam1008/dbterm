@@ -296,7 +296,7 @@ func (a *App) renderSQLCompletions() {
 			SetTextColor(text).
 			SetExpansion(1)
 		detailCell := tview.NewTableCell(tview.Escape(item.detail)).
-			SetTextColor(overlay0).
+			SetTextColor(subtext0).
 			SetMaxWidth(32)
 		a.sqlCompletionView.SetCell(row, 0, kindCell)
 		a.sqlCompletionView.SetCell(row, 1, labelCell)

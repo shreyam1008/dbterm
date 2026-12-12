@@ -165,7 +165,7 @@ func postgresArchiveRestoreArgs(plan *RestorePlan) []string {
 		"--host", target.Host,
 		"--port", target.Port,
 		"--username", target.User,
-		"--dbname", target.Database,
+		"--dbname", postgresDatabaseArg(target.Database),
 		"--no-password",
 		"--no-owner",
 		"--no-privileges",
@@ -188,7 +188,7 @@ func postgresSQLRestoreArgs(plan *RestorePlan, payloadPath string) []string {
 		"--host", target.Host,
 		"--port", target.Port,
 		"--username", target.User,
-		"--dbname", target.Database,
+		"--dbname", postgresDatabaseArg(target.Database),
 		"--no-password",
 		"--no-psqlrc",
 	}

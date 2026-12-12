@@ -3,6 +3,7 @@ package ui
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,37 @@ func TestCommandPaletteKeepsExactQualifiedTableAheadOfItsColumns(t *testing.T) {
 	}
 }
 
+func TestCommandPaletteRanksLateHitsAcrossSources(t *testing.T) {
+	columns := make([]string, 200)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("Métrique_%03d", i)
+	}
+	columns = append(columns, "Métré", "Métrà")
+	entries := buildSidebarSearchIndex([]string{"Été"}, sqlCompletionCatalog{relations: []sqlCompletionRelation{
+		{name: "Été", columns: columns, kind: sqlCompletionTable},
+	}}, nil)
+	app := &App{sidebarSearchIndex: entries, sidebarSearchLookup: buildSidebarSearchLookup(entries)}
+	items := []commandPaletteItem{
+		{kind: commandPaletteAction, title: "Métr", sortOrder: 2},
+		{kind: commandPaletteView, title: "métr", sortOrder: 1},
+		{kind: commandPaletteTable, title: "MÉTR", sortOrder: 1},
+	}
+	// The two shortest columns and the three exact title matches all arrive
+	// after the first five hits. Equal scores must retain their source order.
+	matches := app.searchCommandPaletteItemsWithColumns(items, "métr MÉTR", 5)
+	var got []string
+	for _, match := range matches {
+		got = append(got, match.item.title)
+	}
+	want := []string{"métr", "MÉTR", "Métr", "Été.Métré", "Été.Métrà"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ranked matches = %q, want %q", got, want)
+	}
+	if got := matches[3].titlePositions; !slices.Equal(got, []int{4, 5, 6, 7}) {
+		t.Fatalf("overlapping highlight positions = %v, want rune offsets 4..7 once", got)
+	}
+}
+
 func TestEmptyCommandPaletteStartsWithUsefulActions(t *testing.T) {
 	app := &App{}
 	items := app.buildCommandPaletteItems()
@@ -125,30 +157,83 @@ func TestEmptyCommandPaletteStartsWithUsefulActions(t *testing.T) {
 
 func TestCommandPaletteColumnOpensActiveTableHeaderDirectly(t *testing.T) {
 	app := testExpandableSidebarApp()
+	columns := make([]sidebarColumnMeta, 100)
+	for i := range columns {
+		columns[i].name = fmt.Sprintf("Métrique_%03d", i)
+	}
+	app.sidebarColumnMetadata = map[string][]sidebarColumnMeta{"users": columns}
+	app.sidebarSearchIndex = nil
 	application := tview.NewApplication()
 	pages := tview.NewPages()
 	results := newResultTable()
 	results.SetCell(0, 0, tview.NewTableCell("ID").SetReference("id").SetSelectable(true))
-	results.SetCell(0, 1, tview.NewTableCell("EMAIL").SetReference("email").SetSelectable(true))
+	results.SetCell(0, 1, tview.NewTableCell("MÉTRIQUE_093").SetReference("Métrique_093").SetSelectable(true))
 	results.SetCell(1, 0, tview.NewTableCell("1"))
-	results.SetCell(1, 1, tview.NewTableCell("a@example.com"))
+	results.SetCell(1, 1, tview.NewTableCell("42"))
+	results.Select(1, 0)
 	root := tview.NewFlex().AddItem(app.tables, 20, 0, false).AddItem(results, 0, 1, true)
 	pages.AddPage("main", root, true, true)
-	application.SetRoot(pages, true)
+	application.SetRoot(pages, true).SetFocus(results)
 	app.app, app.pages, app.results = application, pages, results
 	app.queryInput = tview.NewTextArea()
 	app.db = &sql.DB{}
 	app.activeTable, app.selectedTable, app.tableResultsActive = "users", "users", true
-	app.statusBar = tview.NewTextView()
+	keymap, err := newActionKeymap(config.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.keymap = keymap
+	app.setupKeyBindings()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	application.SetScreen(screen)
+	defer screen.Fini()
+	app.lastScreenW, app.lastScreenH = 80, 24
+	screen.SetSize(app.lastScreenW, app.lastScreenH)
+	draw := func() string {
+		application.ForceDraw()
+		return backupSimulationScreenText(screen)
+	}
+	press := func(key tcell.Key, ch rune, mod tcell.ModMask) {
+		if event := application.GetInputCapture()(tcell.NewEventKey(key, ch, mod)); event != nil {
+			pages.InputHandler()(event, func(p tview.Primitive) { application.SetFocus(p) })
+		}
+	}
+	press(tcell.KeyCtrlP, 0, tcell.ModCtrl)
+	application.ForceDraw()
+	for _, r := range "métrique_" {
+		press(tcell.KeyRune, r, tcell.ModNone)
+	}
+	if got := draw(); !strings.Contains(got, "Top 80 matches") || !strings.Contains(got, "PgUp/PgDn") {
+		t.Fatalf("expected a bounded result list and page keys:\n%s", got)
+	}
+	for range 10 {
+		press(tcell.KeyPgDn, 0, tcell.ModNone)
+	}
+	if got := draw(); !strings.Contains(got, "select column Métrique_079") {
+		t.Fatalf("paging did not stop at the last displayed match:\n%s", got)
+	}
+	// Typing after paging must search the full catalog, not just the visible
+	// rows. The item outside the original limit must now be selectable.
+	for _, r := range "093x" {
+		press(tcell.KeyRune, r, tcell.ModNone)
+	}
+	press(tcell.KeyEnter, 0, tcell.ModNone)
+	if got := draw(); !strings.Contains(got, "No matching command or object") {
+		t.Fatalf("empty results should not execute a stale selection:\n%s", got)
+	}
+	press(tcell.KeyBackspace2, 0, tcell.ModNone)
+	if got := draw(); !strings.Contains(got, "users.Métrique_093") || !strings.Contains(got, "Matches (1)") {
+		t.Fatalf("refined match missing:\n%s", got)
+	}
+	press(tcell.KeyEnter, 0, tcell.ModNone)
 
-	app.openCommandPaletteColumn("users", "email")
 	if row, column := results.GetSelection(); row != 0 || column != 1 {
 		t.Fatalf("palette column result selection = (%d, %d), want header (0, 1)", row, column)
 	}
-	if application.GetFocus() != results {
+	if pages.HasPage(pageCommandPalette) || application.GetFocus() != results {
 		t.Fatalf("palette column focus = %T, want Results", application.GetFocus())
 	}
-	if selection := app.currentSidebarSelection(); selection.table != "users" || selection.column != "email" {
+	if selection := app.currentSidebarSelection(); selection.table != "users" || selection.column != "Métrique_093" {
 		t.Fatalf("palette did not reveal sidebar column: %#v", selection)
 	}
 }
@@ -219,6 +304,71 @@ func BenchmarkCommandPaletteUnifiedLargeSchema(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		_ = app.searchCommandPaletteItemsWithColumns(baseItems, "table_4999 column_19", 80)
+	}
+}
+
+// Measure one edit through the open palette, including list construction and
+// drawing the modal. Keep catalog construction and terminal I/O out of the loop.
+func BenchmarkCommandPaletteControllerLargeSchema(b *testing.B) {
+	app := &App{
+		app: tview.NewApplication(), pages: tview.NewPages(), db: &sql.DB{},
+		tableIdentifiers: make(map[int]string), lastScreenW: 120, lastScreenH: 36,
+	}
+	for i := range 5000 {
+		table := fmt.Sprintf("table_%04d", i)
+		columns := make([]string, 20)
+		for j := range columns {
+			columns[j] = fmt.Sprintf("column_%02d", j)
+		}
+		app.tableIdentifiers[i] = table
+		app.tableOrder = append(app.tableOrder, table)
+		app.sqlCompletionCatalog.relations = append(app.sqlCompletionCatalog.relations,
+			sqlCompletionRelation{name: table, kind: sqlCompletionTable, columns: columns})
+	}
+	screen := tcell.NewSimulationScreen("UTF-8")
+	if err := screen.Init(); err != nil {
+		b.Fatal(err)
+	}
+	defer screen.Fini()
+	screen.SetSize(app.lastScreenW, app.lastScreenH)
+	app.pages.AddPage("main", tview.NewBox(), true, true)
+	app.app.SetRoot(app.pages, true)
+	app.pages.SetRect(0, 0, app.lastScreenW, app.lastScreenH)
+	app.showCommandPalette()
+	input := app.app.GetFocus().(*tview.InputField)
+	for _, tc := range []struct {
+		name, prefix string
+		key          rune
+	}{
+		{"broad", "c", 'o'},
+		{"qualified", "table_4999 column_1", '9'},
+		{"miss", "no_such_column", 'x'},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			input.SetText(tc.prefix)
+			app.pages.Draw(screen)
+			typeKey := tcell.NewEventKey(tcell.KeyRune, tc.key, tcell.ModNone)
+			erase := tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModNone)
+			next := typeKey
+			handler := app.pages.InputHandler()
+			b.ReportAllocs()
+			for b.Loop() {
+				handler(next, func(p tview.Primitive) { app.app.SetFocus(p) })
+				app.pages.Draw(screen)
+				if next == typeKey {
+					next = erase
+				} else {
+					next = typeKey
+				}
+			}
+			want := tc.prefix
+			if next == erase {
+				want += string(tc.key)
+			}
+			if got := input.GetText(); got != want {
+				b.Fatalf("input = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

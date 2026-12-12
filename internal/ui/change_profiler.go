@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -207,6 +208,14 @@ func (a *App) showChangeProfiler() {
 		}
 		switch shortcut {
 		case 'n':
+			for _, anchor := range anchors {
+				if anchor.Status == profiler.StatusActive && anchor.CaptureMode == profiler.CaptureSnapshot && a.legacySQLiteCheckpoint(anchor) {
+					if path, err := filepath.Abs(anchor.TargetLabel); err == nil && path == a.activeConn.FilePath {
+						a.ShowAlert("Finish or delete the earlier snapshot before starting another:\n"+tview.Escape(anchor.Name), pageChangeProfiler)
+						return nil
+					}
+				}
+			}
 			a.showProfilerNameForm("")
 			return nil
 		case 's':
@@ -557,13 +566,76 @@ func (a *App) showProfilerTableReview(name string, plans []profiler.TablePlan, s
 	a.app.SetFocus(list)
 }
 
+func (a *App) checkpointTarget() profiler.Target {
+	cfg := a.currentConnectionConfig()
+	if cfg == nil {
+		return profiler.Target{}
+	}
+	target := profiler.Target{ConnectionKey: hashConnectionSignature(stableConnectionSignature(cfg))}
+	if cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL {
+		target.ExactKey = serverConnectionKey(cfg)
+		target.Database = cfg.Database
+	}
+	return target
+}
+
+func (a *App) onCheckpointTarget(anchor profiler.Anchor) bool {
+	return a.db != nil && a.checkpointTarget().Matches(anchor)
+}
+
+func (a *App) legacySQLiteCheckpoint(anchor profiler.Anchor) bool {
+	if a.db == nil || a.activeConn == nil || a.activeConn.Type != config.SQLite || !filepath.IsAbs(a.activeConn.FilePath) ||
+		anchor.Engine != config.SQLite || anchor.ExactKey != "" || anchor.TargetLabel == "" ||
+		filepath.IsAbs(anchor.TargetLabel) || strings.HasPrefix(anchor.TargetLabel, "file:") {
+		return false
+	}
+	legacy := config.ConnectionConfig{Type: config.SQLite, FilePath: anchor.TargetLabel}
+	return anchor.ConnectionKey == hashConnectionSignature(stableConnectionSignature(&legacy))
+}
+
+func (a *App) confirmCheckpointPath(anchor profiler.Anchor, resume func(profiler.Anchor)) {
+	db, path, key := a.db, a.activeConn.FilePath, a.checkpointTarget().ConnectionKey
+	message := fmt.Sprintf("Link the old checkpoint to this file?\n\nSaved: %s\nOpen: %s\n\nChoose only the original database, not a copy.",
+		tview.Escape(anchor.TargetLabel), tview.Escape(path))
+	modal := tview.NewModal().SetText(message).AddButtons([]string{"Cancel", "Link file"})
+	modal.SetBackgroundColor(bg).SetTextColor(text).SetButtonBackgroundColor(surface1).SetButtonTextColor(green)
+	modal.SetDoneFunc(func(index int, _ string) {
+		a.pages.RemovePage("profilerPath")
+		if index != 1 || a.db != db {
+			a.showChangeProfiler()
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		token := a.showLoadingModal("Checking checkpoint ownership...", withLoadingCancelOutcome("Esc to cancel", cancel))
+		go func() {
+			defer cancel()
+			bound, err := a.profilerStore.BindSQLitePath(ctx, db, anchor, path, key)
+			a.queueUpdateDraw(func() {
+				if !a.finishLoadingModal(token) {
+					return
+				}
+				// The list's callbacks captured the pre-link identity. Replace
+				// them even if the next operation fails or the user cancels it.
+				a.showChangeProfiler()
+				if err != nil {
+					a.ShowAlert("Could not link this checkpoint:\n\n"+tview.Escape(err.Error()), pageChangeProfiler)
+					return
+				}
+				resume(bound)
+			})
+		}()
+	})
+	a.pages.AddPage("profilerPath", modal, true, true)
+	a.app.SetFocus(modal)
+}
+
 func (a *App) runProfilerStart(name string, plans []profiler.TablePlan, modes ...profiler.CaptureMode) {
 	mode := profiler.CaptureSnapshot
 	if len(modes) > 0 {
 		mode = modes[0]
 	}
-	connectionKey, ok := a.activeConnectionKey()
-	if !ok || a.db == nil {
+	target := a.checkpointTarget()
+	if target.ConnectionKey == "" || a.db == nil {
 		a.ShowAlert(fmt.Sprintf("%s The active database connection is unavailable.", iconWarn), pageChangeProfiler)
 		return
 	}
@@ -576,7 +648,7 @@ func (a *App) runProfilerStart(name string, plans []profiler.TablePlan, modes ..
 	}
 	token := a.showLoadingModal(title, withLoadingCancelOutcome(cancelText, cancel))
 	db, engine := a.db, a.dbType
-	request := profiler.StartRequest{Name: name, ConnectionKey: connectionKey, ConnectionLabel: a.profilerConnectionLabel(),
+	request := profiler.StartRequest{Name: name, ConnectionKey: target.ConnectionKey, ExactKey: target.ExactKey, ConnectionLabel: a.profilerConnectionLabel(),
 		TargetLabel: a.profilerTargetLabel(), Engine: engine, Tables: plans, Mode: mode, AllowSourceObjects: mode == profiler.CaptureJournal}
 	started := time.Now()
 	go func() {
@@ -610,8 +682,11 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 		a.ShowAlert(fmt.Sprintf("%s Only an active anchor can be scanned or finished.", iconInfo), pageChangeProfiler)
 		return
 	}
-	connectionKey, ok := a.activeConnectionKey()
-	if !ok || a.db == nil || connectionKey != anchor.ConnectionKey {
+	if !a.onCheckpointTarget(anchor) {
+		if a.legacySQLiteCheckpoint(anchor) {
+			a.confirmCheckpointPath(anchor, func(bound profiler.Anchor) { a.runProfilerScan(bound, finish) })
+			return
+		}
 		a.ShowAlert(fmt.Sprintf("%s Connect to the anchor's original database before scanning it.\n\nExpected: %s", iconWarn, tview.Escape(anchor.TargetLabel)), pageChangeProfiler)
 		return
 	}
@@ -637,11 +712,10 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 				return
 			}
 			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					a.showChangeProfiler()
-					return
+				a.showChangeProfiler()
+				if !errors.Is(err, context.Canceled) {
+					a.ShowAlert(fmt.Sprintf("%s Checkpoint operation needs attention:\n\n%s", iconWarn, tview.Escape(err.Error())), pageChangeProfiler)
 				}
-				a.ShowAlert(fmt.Sprintf("%s Checkpoint operation needs attention:\n\n%v", iconWarn, err), pageChangeProfiler)
 				return
 			}
 			summaries, err := a.profilerStore.TableSummaries(context.Background(), updated.ID)
@@ -655,8 +729,7 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 }
 
 func (a *App) activateProfilerReport(anchor profiler.Anchor, summaries []profiler.TableSummary) {
-	connectionKey, ok := a.activeConnectionKey()
-	if !ok || a.db == nil || connectionKey != anchor.ConnectionKey {
+	if !a.onCheckpointTarget(anchor) {
 		return
 	}
 	a.profilerAnchorID = anchor.ID
@@ -671,6 +744,10 @@ func (a *App) activateProfilerReport(anchor profiler.Anchor, summaries []profile
 }
 
 func (a *App) confirmDeleteProfilerAnchor(anchor profiler.Anchor) {
+	if anchor.CleanupPending && a.legacySQLiteCheckpoint(anchor) {
+		a.confirmCheckpointPath(anchor, a.confirmDeleteProfilerAnchor)
+		return
+	}
 	message := fmt.Sprintf("Delete local anchor %q?\n\nIts baseline and saved diff report will be permanently removed. The tracked database is not changed.", tview.Escape(anchor.Name))
 	if anchor.CleanupPending {
 		message = fmt.Sprintf("Remove checkpoint %q?\n\nStops and discards its source journal tables/triggers, then deletes the local report. Application tables and their data are preserved. Connect to the original database first.", tview.Escape(anchor.Name))
@@ -685,8 +762,7 @@ func (a *App) confirmDeleteProfilerAnchor(anchor profiler.Anchor) {
 			return
 		}
 		if anchor.CleanupPending {
-			connectionKey, ok := a.activeConnectionKey()
-			if !ok || a.db == nil || connectionKey != anchor.ConnectionKey {
+			if !a.onCheckpointTarget(anchor) {
 				a.ShowAlert("Connect to this checkpoint's original database to remove its source journal. Its local recovery metadata has been preserved.", pageChangeProfiler)
 				return
 			}
@@ -704,6 +780,7 @@ func (a *App) confirmDeleteProfilerAnchor(anchor profiler.Anchor) {
 						return
 					}
 					if err != nil {
+						a.showChangeProfiler()
 						a.ShowAlert("Checkpoint cleanup needs attention:\n\n"+tview.Escape(err.Error()), pageChangeProfiler)
 						return
 					}
@@ -1083,7 +1160,7 @@ func (a *App) profilerTargetLabel() string {
 		if cfg.Type == "sqlite" && strings.TrimSpace(cfg.FilePath) != "" {
 			return cfg.FilePath
 		}
-		if strings.TrimSpace(cfg.Database) != "" {
+		if cfg.Database != "" {
 			return cfg.Database
 		}
 	}
@@ -1170,8 +1247,8 @@ func profilerDiffPreview(row profiler.DiffRow) string {
 	return strings.Join(parts, "  │  ")
 }
 
-func (a *App) recordProfilerActivity(connectionKey, connectionLabel, sqlText string, rowsAffected int64) {
-	if connectionKey == "" {
+func (a *App) recordProfilerActivity(target profiler.Target, connectionLabel, sqlText string, rowsAffected int64) {
+	if target.ConnectionKey == "" {
 		return
 	}
 	if a.profilerStore == nil {
@@ -1188,7 +1265,7 @@ func (a *App) recordProfilerActivity(connectionKey, connectionLabel, sqlText str
 			return
 		}
 	}
-	_ = a.profilerStore.RecordActivity(context.Background(), connectionKey, connectionLabel, sqlText, rowsAffected, time.Now())
+	_ = a.profilerStore.RecordActivity(context.Background(), target, connectionLabel, sqlText, rowsAffected, time.Now())
 }
 
 func (a *App) updateProfilerLoadingProgress(token uint64, title, cancelText string, progress profiler.Progress, elapsed time.Duration) {

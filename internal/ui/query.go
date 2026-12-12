@@ -9,8 +9,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 )
+
+// Capture the history, checkpoint and warning destinations together before
+// another connection can replace the workspace.
+type queryTarget struct {
+	name, historyKey, profilerLabel string
+	checkpoint                      profiler.Target
+	readOnly                        bool
+}
 
 // ExecuteQuery runs a SQL query and displays results or affected row count.
 func (a *App) ExecuteQuery(query string) {
@@ -35,20 +45,22 @@ func (a *App) ExecuteQuery(query string) {
 	resultGeneration := a.advanceResultGeneration()
 	requestedLimit := a.effectiveResultLimit()
 	startedAt := a.queryStartedAt
-	readOnly := a.activeConn != nil && a.activeConn.ReadOnly
-	connectionName := a.dbName
-	connectionKey, _ := a.activeConnectionKey()
-
-	go a.executeQueryWorker(ctx, finish, db, resultGeneration, requestedLimit, startedAt,
-		readOnly, connectionName, connectionKey, a.profilerConnectionLabel(), query)
+	historyKey, _ := a.activeConnectionKey()
+	target := queryTarget{
+		name: a.dbName, historyKey: historyKey, profilerLabel: a.profilerConnectionLabel(),
+		checkpoint: a.checkpointTarget(), readOnly: a.activeConn != nil && a.activeConn.ReadOnly,
+	}
+	go a.executeQueryWorker(ctx, finish, db, resultGeneration, requestedLimit, startedAt, target, query)
 }
 
-func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB, resultGeneration uint64, requestedLimit int, startedAt time.Time, readOnly bool, connectionName, connectionKey, connectionLabel, query string) {
+func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB, resultGeneration uint64, requestedLimit int, startedAt time.Time, target queryTarget, query string) {
+	connectionName := target.name
 	firstToken := firstSQLToken(query)
 	isRead := isReadSQLToken(firstToken)
 	var update func()
 	var readSucceeded, writeSucceeded bool
 	var interruptionWarning string
+	var writeOutcome string
 	var rowsAffected int64
 	defer func() {
 		// Keep the lifecycle running until the event loop can publish the
@@ -58,7 +70,7 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 			finish()
 			a.updateStatusBar("", a.currentResultRowCount())
 			if writeSucceeded {
-				a.recordProfilerActivity(connectionKey, connectionLabel, query, rowsAffected)
+				a.recordProfilerActivity(target.checkpoint, target.profilerLabel, query, rowsAffected)
 			}
 			current := a.manualQueryResultIsCurrent(db, resultGeneration)
 			// An interrupted write may have committed even if a newer action
@@ -67,6 +79,9 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 				a.queryWarnings = append(a.queryWarnings, interruptionWarning)
 			}
 			if !current {
+				if writeOutcome != "" {
+					a.queryWarnings = append(a.queryWarnings, writeOutcome+"\n\nConnection: "+tview.Escape(connectionName))
+				}
 				return
 			}
 			if canceled && readSucceeded {
@@ -87,7 +102,7 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 		return
 	}
 
-	if readOnly && !isRead {
+	if target.readOnly && !isRead {
 		blockedToken := firstToken
 		if blockedToken == "" {
 			blockedToken = "UNKNOWN"
@@ -112,6 +127,9 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 		case errors.Is(err, context.Canceled):
 			update = a.showQueryCanceled
 		default:
+			if !isRead {
+				writeOutcome = "Query failed:\n" + tview.Escape(err.Error())
+			}
 			update = report
 		}
 	}
@@ -142,38 +160,28 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 		}
 
 		elapsed := time.Since(startedAt)
-		a.recordQueryHistoryForConnection(connectionKey, query)
+		a.recordQueryHistoryForConnection(target.historyKey, query)
 		readSucceeded = true
 		update = func() {
 			a.tableResultsActive = false
+			a.refreshTableMarker(a.activeTable)
 			a.activeTable = ""
 			a.resultColumnSearch = ""
-			a.refreshTableSidebarState()
 			a.clearResultNavigation()
 			a.resetSort()
 			a.clearColumnOverrides()
-			a.results.Clear()
-			for r := 0; r < newResults.GetRowCount(); r++ {
-				for c := 0; c < newResults.GetColumnCount(); c++ {
-					a.results.SetCell(r, c, newResults.GetCell(r, c))
-				}
-			}
-			previewBadge := ""
-			if truncated {
-				previewBadge = fmt.Sprintf(" [#a6adc8](showing %d)[-]", rowCount)
-			}
-			a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults,
-				fmt.Sprintf(" — [green]%d rows[-]%s in [teal]%s[-]", rowCount, previewBadge, formatDuration(elapsed))))
+			a.publishGrid(newResults)
+			a.resultCaption = resultCaption{elapsed: formatDuration(elapsed), truncated: truncated}
+			a.updateResultTitle()
 			a.results.ScrollToBeginning()
 			// A new query may have a different shape from the previous grid.
 			a.results.Select(min(rowCount, 1), 0)
 			a.applyColumnWidths()
-			a.updateStatusBar(fmt.Sprintf("[teal]%s[-]", formatDuration(elapsed)), rowCount)
-			if truncated {
-				a.flashStatus(fmt.Sprintf("[yellow]%s Showing first %d rows (%s). Refine with LIMIT/OFFSET or use Alt+0 for auto max.[-]", iconInfo, rowCount, a.resultLimitReadable()), rowCount, 2200*time.Millisecond)
-			}
 			if page, _ := a.pages.GetFrontPage(); page == "main" {
 				a.setFocusWithColor(a.results)
+			}
+			if truncated {
+				a.flashStatus("[#f9e2af]Preview only · Adjust LIMIT/OFFSET or use Alt+0 and rerun[-]", rowCount, 2600*time.Millisecond)
 			}
 		}
 		return
@@ -188,9 +196,10 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 	rowsAffected, _ = res.RowsAffected()
 	writeSucceeded = true
 	elapsed := time.Since(startedAt)
-	a.recordQueryHistoryForConnection(connectionKey, query)
+	writeOutcome = fmt.Sprintf("%s Query executed successfully\n\nRows affected: %d\nTime: %s", iconSuccess, rowsAffected, formatDuration(elapsed))
+	a.recordQueryHistoryForConnection(target.historyKey, query)
 	update = func() {
-		a.ShowAlert(fmt.Sprintf("%s Query executed successfully\n\nRows affected: %d\nTime: %s", iconSuccess, rowsAffected, formatDuration(elapsed)), "main")
+		a.ShowAlert(writeOutcome, "main")
 		a.refreshDataAsync()
 	}
 }
@@ -234,7 +243,7 @@ func isReadSQLToken(firstToken string) bool {
 
 func readOnlyGuardBlockedMessage(connectionName, blockedToken string) string {
 	return fmt.Sprintf(
-		"%s Read-Only Guard on \"%s\" blocked a statement beginning with %s.\n\nThis convenience check inspects only the first SQL token. WITH, EXPLAIN, and PRAGMA can still have side effects; it is not database-enforced.\n\nUse database-enforced read-only credentials or grants for protection, or disable the guard to run this statement.",
+		"%s Read-Only Guard on \"%s\" blocked a statement beginning with %s.\n\nThe guard checks only the first SQL token. WITH, EXPLAIN, and PRAGMA can have side effects. This check is not database-enforced.\n\nSQLite also opens the main file read-only. For servers, use database-enforced read-only credentials or grants.",
 		iconWarn,
 		tview.Escape(connectionName),
 		blockedToken,
@@ -427,5 +436,9 @@ func (a *App) queryRunningStatus(width int, now time.Time) string {
 }
 
 func newResultTable() *tview.Table {
-	return tview.NewTable().SetBorders(true).SetSelectable(true, true).SetFixed(1, 0)
+	// One line per record. Keep a quiet vertical rule between fields, with a
+	// frozen header and a high-contrast cursor independent of the value type.
+	return tview.NewTable().SetSeparator('│').SetBordersColor(surface1).
+		SetSelectable(true, true).SetFixed(1, 0).
+		SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust).Bold(true))
 }

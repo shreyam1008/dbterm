@@ -38,7 +38,7 @@ func TestValidateImportTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("valid mysql target clones and trims", func(t *testing.T) {
+	t.Run("valid mysql target preserves the exact selected database", func(t *testing.T) {
 		cfg := &config.ConnectionConfig{
 			Type:     config.MySQL,
 			Host:     "  localhost  ",
@@ -54,7 +54,7 @@ func TestValidateImportTarget(t *testing.T) {
 		if got == cfg {
 			t.Fatal("validateImportTarget should return cloned config, got original pointer")
 		}
-		if got.Host != "localhost" || got.Port != "3306" || got.User != "root" || got.Database != "appdb" {
+		if got.Host != "localhost" || got.Port != "3306" || got.User != "root" || got.Database != cfg.Database {
 			t.Fatalf("validateImportTarget trim mismatch: got host=%q port=%q user=%q db=%q", got.Host, got.Port, got.User, got.Database)
 		}
 	})

@@ -68,7 +68,7 @@ func TestDeleteAnchorRemovesSavedValuesActivityAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordActivity(ctx, "delete", "test", "UPDATE private data", 1, time.Now()); err != nil {
+	if err := store.RecordActivity(ctx, Target{ConnectionKey: "delete"}, "test", "UPDATE private data", 1, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	execTestSQL(t, source, `UPDATE items SET value='private after value'`, `ALTER TABLE items ADD COLUMN extra TEXT`)

@@ -224,7 +224,7 @@ func runPostgresDump(ctx context.Context, cfg *config.ConnectionConfig, outputPa
 		"--no-owner",
 		"--no-privileges",
 		"--no-password",
-		cfg.Database,
+		"--dbname", postgresDatabaseArg(cfg.Database),
 	}
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Env = environmentWithout(os.Environ(), "PGPASSWORD", "PGPASSFILE", "PGSSLMODE")
@@ -816,7 +816,7 @@ ORDER BY CASE type WHEN 'view' THEN 0 WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 
 		if err := rows.Scan(&name, &ddl); err != nil {
 			return nil, err
 		}
-		if isSQLiteCheckpointTrigger(name) {
+		if database.IsSQLiteCheckpointTrigger(name) {
 			return nil, checkpointBackupError(name)
 		}
 		objects = append(objects, ddl)

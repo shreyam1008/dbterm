@@ -90,40 +90,6 @@ func parseBindingList(raw string) []string {
 	return result
 }
 
-func cloneSettings(settings *config.Settings) *config.Settings {
-	if settings == nil {
-		return config.DefaultSettings()
-	}
-
-	cloned := &config.Settings{
-		Keymap:                make(map[string][]string, len(settings.Keymap)),
-		DashboardHealthChecks: settings.DashboardHealthChecks,
-		AgentAccess:           settings.AgentAccess,
-		TableColumnWidths:     make(map[string]map[string]map[string]int, len(settings.TableColumnWidths)),
-		PinnedTables:          make(map[string][]string, len(settings.PinnedTables)),
-	}
-
-	for action, bindings := range settings.Keymap {
-		copied := make([]string, len(bindings))
-		copy(copied, bindings)
-		cloned.Keymap[action] = copied
-	}
-	for connection, tables := range settings.TableColumnWidths {
-		cloned.TableColumnWidths[connection] = make(map[string]map[string]int, len(tables))
-		for table, columns := range tables {
-			cloned.TableColumnWidths[connection][table] = make(map[string]int, len(columns))
-			for column, width := range columns {
-				cloned.TableColumnWidths[connection][table][column] = width
-			}
-		}
-	}
-	for connection, tables := range settings.PinnedTables {
-		cloned.PinnedTables[connection] = append([]string(nil), tables...)
-	}
-
-	return cloned
-}
-
 func agentConnectionScopeIndex(scope string) int {
 	if strings.EqualFold(strings.TrimSpace(scope), config.AgentConnectionScopeAll) {
 		return 1
@@ -213,9 +179,10 @@ func (a *App) showSettings() {
 		SetLabelColor(text).
 		SetFieldTextColor(text)
 
+	updatingForm := false
 	form.AddDropDown(settingsLabelAgentScope, agentConnectionScopeOptions, agentConnectionScopeIndex(settings.AgentAccess.ConnectionScope), nil)
 	form.AddCheckbox(settingsLabelAgentProfileWrites, settings.AgentAccess.AllowProfileWrites, func(allowed bool) {
-		if allowed {
+		if allowed && !updatingForm {
 			a.ShowAlert(fmt.Sprintf("%s Agent profile writes can create or update saved connection profiles.\n\nProfiles may contain credentials. Only enable this for an agent you trust; database queries remain read-only.", iconWarn), pageSettings)
 		}
 	})
@@ -263,11 +230,23 @@ func (a *App) showSettings() {
 		a.showDashboard()
 	}
 
-	saveFunc := func() {
-		updated := cloneSettings(settings)
-		if updated.Keymap == nil {
-			updated.Keymap = map[string][]string{}
+	fillForm := func(values *config.Settings) {
+		updatingForm = true
+		if dropdown, ok := form.GetFormItemByLabel(settingsLabelAgentScope).(*tview.DropDown); ok {
+			dropdown.SetCurrentOption(agentConnectionScopeIndex(values.AgentAccess.ConnectionScope))
 		}
+		if checkbox, ok := form.GetFormItemByLabel(settingsLabelAgentProfileWrites).(*tview.Checkbox); ok {
+			checkbox.SetChecked(values.AgentAccess.AllowProfileWrites)
+		}
+		healthChecksInput.SetText(values.DashboardHealthChecks)
+		for _, field := range fields {
+			setFormInputValueByLabel(form, field.Label, keymapFieldValue(values, field.Action))
+		}
+		updatingForm = false
+	}
+
+	saveFunc := func() {
+		updated := settings.Clone()
 
 		mode := strings.ToLower(strings.TrimSpace(healthChecksInput.GetText()))
 		switch mode {
@@ -292,19 +271,22 @@ func (a *App) showSettings() {
 			updated.Keymap[field.Action] = bindings
 		}
 
-		resolver, err := newActionKeymap(updated)
+		var resolver *actionKeymap
+		err := config.SaveValidatedSettings(updated, func(merged *config.Settings) error {
+			var err error
+			resolver, err = newActionKeymap(merged)
+			return err
+		})
 		if err != nil {
-			a.ShowAlert(fmt.Sprintf("%s Keymap validation failed:\n\n%v", iconWarn, err), pageSettings)
-			return
-		}
-
-		if err := config.SaveSettings(updated); err != nil {
 			a.ShowAlert(fmt.Sprintf("%s Could not save settings:\n\n%v", iconWarn, err), pageSettings)
 			return
 		}
 
 		settings = updated
-		a.settings = cloneSettings(updated)
+		// A concurrent edit may have changed the saved controls. Reflect the
+		// merged values so a second Save cannot undo that edit.
+		fillForm(updated)
+		a.settings = updated.Clone()
 		a.keymap = resolver
 		a.refreshWorkspaceShortcutLabels()
 		agentMode := "read-only"
@@ -315,21 +297,7 @@ func (a *App) showSettings() {
 	}
 
 	resetFunc := func() {
-		defaults := config.DefaultSettings()
-		if item := form.GetFormItemByLabel(settingsLabelAgentScope); item != nil {
-			if dropdown, ok := item.(*tview.DropDown); ok {
-				dropdown.SetCurrentOption(agentConnectionScopeIndex(defaults.AgentAccess.ConnectionScope))
-			}
-		}
-		if item := form.GetFormItemByLabel(settingsLabelAgentProfileWrites); item != nil {
-			if checkbox, ok := item.(*tview.Checkbox); ok {
-				checkbox.SetChecked(defaults.AgentAccess.AllowProfileWrites)
-			}
-		}
-		healthChecksInput.SetText(defaults.DashboardHealthChecks)
-		for _, field := range fields {
-			setFormInputValueByLabel(form, field.Label, keymapFieldValue(defaults, field.Action))
-		}
+		fillForm(config.DefaultSettings())
 		a.ShowAlert(fmt.Sprintf("%s Defaults restored in form.\n\nPress Save to persist them.", iconInfo), pageSettings)
 	}
 

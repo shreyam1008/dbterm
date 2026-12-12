@@ -49,6 +49,25 @@ func IsCheckpointJournalTable(dbType config.DBType, name string) bool {
 	return true
 }
 
+// IsSQLiteCheckpointTrigger also recognizes orphaned triggers whose journal
+// table is gone. Their namespace is reserved for both capture and backup.
+func IsSQLiteCheckpointTrigger(name string) bool {
+	const baseLength = len("__dbterm_cp_") + 24
+	if len(name) <= baseLength+1 || name[baseLength] != '_' || !IsCheckpointJournalTable(config.SQLite, name[:baseLength]) {
+		return false
+	}
+	index, action, ok := strings.Cut(name[baseLength+1:], "_")
+	if !ok || index == "" || strings.Trim(index, "0123456789") != "" {
+		return false
+	}
+	switch action {
+	case "insert", "update", "delete", "probe_insert", "probe_update":
+		return true
+	default:
+		return false
+	}
+}
+
 // ListTablesQuery returns the appropriate SQL to list user tables for a DB type
 func ListTablesQuery(dbType config.DBType) string {
 	switch dbType {

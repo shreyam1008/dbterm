@@ -17,6 +17,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/appdirs"
+	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/persist"
 )
 
@@ -100,7 +101,7 @@ func (a *App) showUpdates() {
 	}
 	recoveryVault := "OS-native dbterm state directory/profile-recovery/connections.json"
 	if stateDir, err := appdirs.StateDir(); err == nil {
-		recoveryVault = filepath.Join(stateDir, "profile-recovery", "connections.json")
+		recoveryVault = filepath.Join(config.ProfileRecoveryDir(filepath.Dir(connectionPath), stateDir), "connections.json")
 	}
 	var layout *tview.Flex
 

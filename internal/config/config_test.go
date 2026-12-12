@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	mysql "github.com/go-sql-driver/mysql"
+	"github.com/shreyam1008/dbterm/internal/appdirs"
 	"github.com/shreyam1008/dbterm/internal/persist"
 )
 
@@ -202,6 +204,15 @@ func TestConcurrentStoresUpdateByIDWithoutLosingProfiles(t *testing.T) {
 	}
 	if _, err := second.Update(stale, ConnectionConfig{Name: "stale edit", Type: SQLite}); err == nil {
 		t.Fatal("a stale editor overwrote the newer edit to the same profile")
+	}
+	if err := second.MarkUsed("edited"); !errors.Is(err, ErrStaleConnection) {
+		t.Fatalf("marking an edited login used: got %v, want stale connection", err)
+	}
+	if err := first.Delete("edited"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.MarkUsed("edited"); !errors.Is(err, ErrStaleConnection) {
+		t.Fatalf("marking a deleted login used: got %v, want stale connection", err)
 	}
 }
 
@@ -402,6 +413,108 @@ func TestLoadStoreRestoresAfterWholeConfigDirectoryDisappears(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "connections.json")); err != nil {
 		t.Fatalf("primary profile was not rebuilt: %v", err)
+	}
+}
+
+func TestRecoveryVaultIsolatedByConfigDirectory(t *testing.T) {
+	first := useTestConfigDir(t)
+	second := filepath.Join(t.TempDir(), "config") // same basename and state directory
+	for _, dir := range []string{first, second} {
+		t.Setenv("DBTERM_CONFIG_DIR", dir)
+		store, err := LoadStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(store.Connections) != 0 || store.RecoveryNotice() != "" {
+			t.Errorf("new config %s imported profiles from another directory", dir)
+		}
+		settings, err := LoadSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.AgentAccess != DefaultSettings().AgentAccess || len(settings.PinnedTables) != 0 {
+			t.Errorf("new config %s inherited agent permissions or pins", dir)
+		}
+
+		name := "secondary"
+		if dir == first {
+			name = "primary"
+			settings.AgentAccess = AgentAccessSettings{ConnectionScope: AgentConnectionScopeAll, AllowProfileWrites: true}
+		}
+		settings.PinnedTables[name] = []string{"orders"}
+		if err := SaveSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Add(ConnectionConfig{ID: name, Name: name, Type: PostgreSQL, Password: "fixture-" + name}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for dir, name := range map[string]string{first: "primary", second: "secondary"} {
+		t.Setenv("DBTERM_CONFIG_DIR", dir)
+		store, err := LoadStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(store.Connections) != 1 || store.Connections[0].ID != name || store.Connections[0].Password != "fixture-"+name {
+			t.Errorf("config %s did not recover only its own profile and credentials", dir)
+		}
+		settings, err := LoadSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.AgentAccess.AllowProfileWrites != (dir == first) || len(settings.PinnedTables) != 1 || len(settings.PinnedTables[name]) != 1 {
+			t.Errorf("config %s did not recover only its own permissions and pins", dir)
+		}
+	}
+}
+
+func TestLegacyVaultOnlyRestoresDefaultConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("DBTERM_STATE_DIR", "")
+	t.Setenv("DBTERM_CONFIG_DIR", t.TempDir())
+	state, err := appdirs.StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := filepath.Join(state, "profile-recovery")
+	if err := persist.SaveJSON(filepath.Join(vault, "connections.json.previous"), []ConnectionConfig{
+		{ID: "legacy", Name: "legacy", Type: Turso, AuthToken: "fixture-token"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := DefaultSettings()
+	legacy.AgentAccess = AgentAccessSettings{ConnectionScope: AgentConnectionScopeAll, AllowProfileWrites: true}
+	if err := persist.SaveJSON(filepath.Join(vault, settingsFileName), legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := LoadStore()
+	if err != nil || len(store.Connections) != 0 {
+		t.Errorf("custom config trusted an unscoped recovery generation: %v", err)
+	}
+	settings, err := LoadSettings()
+	if err != nil || settings.AgentAccess != DefaultSettings().AgentAccess {
+		t.Errorf("custom config trusted unscoped agent permissions: %v", err)
+	}
+
+	t.Setenv("DBTERM_CONFIG_DIR", "")
+	store, err = LoadStore()
+	if err != nil || len(store.Connections) != 1 || store.Connections[0].AuthToken != "fixture-token" {
+		t.Errorf("native config lost access to its legacy vault: %v", err)
+	}
+	settings, err = LoadSettings()
+	if err != nil || settings.AgentAccess != legacy.AgentAccess {
+		t.Errorf("native config lost access to its legacy settings: %v", err)
 	}
 }
 

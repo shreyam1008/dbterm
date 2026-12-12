@@ -3,9 +3,8 @@ package ui
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"fmt"
-	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 // showDashboard displays the saved connections landing page
@@ -21,18 +21,8 @@ func (a *App) showDashboard() {
 }
 
 func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
-	header := tview.NewTextView().
-		SetDynamicColors(true).
-		SetTextColor(text)
-	header.SetBackgroundColor(mantle)
-	header.SetBorderPadding(1, 0, 2, 2)
-
 	connCount := len(a.store.Connections)
 	connections := append([]config.ConnectionConfig(nil), a.store.Connections...)
-	header.SetText(fmt.Sprintf("[#cba6f7::b]dbterm[-:-:-]  [#a6adc8]v%s[-]\n"+
-		"Browse databases, run SQL, and inspect results.\n"+
-		"[#a6adc8]PostgreSQL · MySQL/MariaDB · SQLite · Turso · Cloudflare D1[-]",
-		tview.Escape(a.buildInfo.Version)))
 
 	openNew := func() { a.showConnectionForm(nil) }
 
@@ -44,22 +34,28 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 	connList.SetBackgroundColor(bg)
 	connList.SetMainTextColor(text)
 	connList.SetSecondaryTextColor(subtext0)
-	connList.SetSelectedBackgroundColor(surface0)
-	connList.SetSelectedTextColor(text)
+	connList.SetSelectedBackgroundColor(blue)
+	connList.SetSelectedTextColor(crust)
 	connList.SetHighlightFullLine(true)
 
 	baseDetails := make([]string, connCount)
 	if connCount > 0 {
-		connList.SetTitle(fmt.Sprintf(" %s Saved Connections (%d) ", iconDashboard, connCount))
+		connList.SetTitle(fmt.Sprintf(" Saved Connections (%d) ", connCount))
 
-		healthStatusText := "[#6c7086]" + iconRefresh + " checking[-]"
+		healthStatusText := "[#a6adc8]checking[-]"
 		if !forceHealthChecks && a.settings != nil && a.settings.DashboardHealthChecks == "manual" {
-			healthStatusText = "[#6c7086]press R to check[-]"
+			healthStatusText = "[#a6adc8]R to check[-]"
 		}
 
 		for i, conn := range connections {
+			// The persisted Active field is the last-used profile, not proof
+			// of a live connection in this process.
+			conn.Active = a.db != nil && a.activeConn != nil && conn.ID != "" && conn.ID == a.activeConn.ID
 			label := dashboardConnectionLabel(conn)
 			detail := dashboardConnectionDetail(conn)
+			if conn.Active && a.activeConn.Database != "" && conn.Database != a.activeConn.Database {
+				detail = "Open: " + tview.Escape(databaseLabel(a.activeConn.Database)) + "  │  " + strings.TrimSpace(detail)
+			}
 			baseDetails[i] = detail
 
 			// Shortcut key: 1-9 for first 9, then 0 for 10th, then none
@@ -70,25 +66,82 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 				shortcut = '0'
 			}
 
-			connList.AddItem(label, detail+"  │  "+healthStatusText, shortcut, nil)
+			status := healthStatusText
+			if !forceHealthChecks && i >= a.dashboardHealthCheckLimit(connCount) {
+				status = "[#a6adc8]R to check[-]"
+			}
+			connList.AddItem(label, "  "+status+"  │  "+detail, shortcut, nil)
+			if conn.ID != "" && conn.ID == a.dashboardSelection {
+				connList.SetCurrentItem(i)
+			}
 		}
+		connList.SetChangedFunc(func(index int, _, _ string, _ rune) {
+			if index >= 0 && index < len(connections) {
+				a.dashboardSelection = connections[index].ID
+			}
+		})
 		a.runDashboardConnectionChecks(connList, connections, baseDetails, forceHealthChecks)
 	} else {
 		connList.SetTitle(" Quick Start · No saved connections ")
 		connList.AddItem("New connection", "  Set up a server or cloud database", 'N', openNew)
-		connList.AddItem("Connect a SQLite file", "  Open an existing database or create a local file", 'O', a.showSQLiteConnectionForm)
+		connList.AddItem("Connect a SQLite file", "  Open a local database read-only by default", 'O', a.showSQLiteConnectionForm)
 		connList.AddItem("Read the offline guide", "  Learn the keyboard shortcuts and try your first query", 'H', a.showHelp)
 	}
 
-	actions := tview.NewTextView().
-		SetDynamicColors(true).
-		SetTextAlign(tview.AlignLeft).
-		SetWrap(false)
-	actions.SetBackgroundColor(crust)
+	run := func(id string) {
+		if page, _ := a.pages.GetFrontPage(); page != "dashboard" {
+			return
+		}
+		var key *tcell.EventKey
+		switch id {
+		case "palette":
+			a.showCommandPalette()
+			return
+		case "connect":
+			key = tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone)
+		default:
+			if len(id) != 1 {
+				return
+			}
+			key = tcell.NewEventKey(tcell.KeyRune, rune(id[0]), tcell.ModNone)
+		}
+		connList.InputHandler()(key, func(p tview.Primitive) { a.app.SetFocus(p) })
+	}
+	if connCount > 0 {
+		connList.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+			if action == tview.MouseLeftDoubleClick && connList.InInnerRect(event.Position()) {
+				_, y := event.Position()
+				_, start, _, _ := connList.GetInnerRect()
+				offset, _ := connList.GetOffset()
+				if index := offset + (y-start)/2; index < connCount && index == connList.GetCurrentItem() {
+					run("connect")
+				}
+				return tview.MouseConsumed, nil
+			}
+			return action, event
+		})
+	}
+	header := newActionBar(run)
+	actions := newActionBar(run)
+	description := tview.NewTextView().SetTextColor(subtext0).SetWrap(false)
+	description.SetBackgroundColor(mantle)
 
 	hasWorkspace := a.db != nil
-	paletteShortcut := tview.Escape(a.commandPaletteShortcutHint())
+	paletteShortcut := a.commandPaletteShortcutHint()
 	a.dashboardResize = func(width int) {
+		header.SetText(leftRightBar(" [#11111b:#cba6f7:b] dbterm [-:-:-] [#a6adc8]v"+tview.Escape(a.buildInfo.Version)+"[-]", width,
+			actionHint("palette", paletteShortcut, "Palette"), actionHint("h", "H", "Guide"), actionHint("g", "G", "Settings")))
+		help := "  Choose a connection with ↑/↓ or 1–9. Press Enter or double-click to open."
+		if connCount == 0 {
+			help = "  Start with a SQLite file or connect to PostgreSQL, MySQL, Turso or D1."
+		}
+		if width < 76 {
+			help = "  ↑/↓ Choose  ·  Enter or double-click to open"
+			if connCount == 0 {
+				help = "  Choose a local file or a server to get started."
+			}
+		}
+		description.SetText(help)
 		actions.SetText(dashboardFooterText(connCount > 0, hasWorkspace, width, paletteShortcut))
 	}
 	screenW, _ := a.getScreenSize()
@@ -96,7 +149,8 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 
 	layout := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(header, 5, 0, false).
+		AddItem(header, 1, 0, false).
+		AddItem(description, 2, 0, false).
 		AddItem(connList, 0, 1, true).
 		AddItem(actions, 1, 0, false)
 
@@ -228,6 +282,7 @@ func (a *App) showDashboardWithHealthChecks(forceHealthChecks bool) {
 					return nil
 				}
 				a.store = store
+				a.reconcileSavedConnection()
 				a.pages.RemovePage("dashboard")
 				a.showDashboardWithHealthChecks(true)
 				return nil
@@ -292,6 +347,7 @@ func (a *App) confirmDelete(conn config.ConnectionConfig) {
 					a.ShowAlert(fmt.Sprintf("Could not delete connection:\n\n%v", err), "dashboard")
 					return
 				}
+				a.reconcileSavedConnection()
 			}
 			a.pages.RemovePage("confirmDelete")
 			a.pages.RemovePage("dashboard")
@@ -335,25 +391,24 @@ func formatTimeAgo(t time.Time) string {
 }
 
 func dashboardConnectionLabel(conn config.ConnectionConfig) string {
-	statusIcon := "[#45475a]○[-]"
-	activity := "[#6c7086]idle[-]"
+	activity := ""
 	if conn.Active {
-		statusIcon = "[green]●[-]"
-		activity = "[green]ACTIVE[-]"
+		activity = "   ACTIVE"
 	}
-
-	_, typeTag := connectionEngineLabels(conn.Type)
-	return fmt.Sprintf(" %s  %s  %s %s  %s", statusIcon, typeTag, iconConnect, tview.Escape(conn.Name), activity)
+	if conn.ReadOnly {
+		activity += "   RO guard"
+	}
+	return "  " + tview.Escape(visibleResultText(conn.Name, false)) + "   ·   " + conn.TypeLabel() + activity
 }
 
 func connectionEngineLabels(engine config.DBType) (label, tag string) {
 	switch engine {
 	case config.PostgreSQL:
-		return "[#89b4fa]⬢ PostgreSQL[-]", "[#89b4fa]PG[-]"
+		return "[#89b4fa]PostgreSQL[-]", "[#89b4fa]PG[-]"
 	case config.MySQL:
-		return "[#f9e2af]⬡ MySQL[-]", "[#f9e2af]MY[-]"
+		return "[#f9e2af]MySQL[-]", "[#f9e2af]MY[-]"
 	case config.SQLite:
-		return "[#a6e3a1]◆ SQLite[-]", "[#a6e3a1]SL[-]"
+		return "[#a6e3a1]SQLite[-]", "[#a6e3a1]SQLite[-]"
 	case config.Turso:
 		return "[#94e2d5]Turso[-]", "[#94e2d5]TU[-]"
 	case config.CloudflareD1:
@@ -367,18 +422,22 @@ func dashboardConnectionDetail(conn config.ConnectionConfig) string {
 	var detail string
 	switch conn.Type {
 	case config.SQLite:
-		detail = fmt.Sprintf("       Local file  ›  %s", tview.Escape(conn.FilePath))
+		path := conn.FilePath
+		if len(path) > 48 {
+			path = filepath.Base(path) + "  ·  " + filepath.Dir(path)
+		}
+		detail = fmt.Sprintf("Local file  ›  %s", tview.Escape(visibleResultText(path, false)))
 	case config.Turso:
 		detail = fmt.Sprintf("       Turso cloud  ›  %s", tview.Escape(conn.Host))
 	case config.CloudflareD1:
 		detail = fmt.Sprintf("       Cloudflare account %s  ›  database %s", tview.Escape(conn.AccountID), tview.Escape(conn.DatabaseID))
 	default:
-		if strings.TrimSpace(conn.Database) == "" {
+		if conn.Database == "" {
 			detail = fmt.Sprintf("       %s server  %s:%s  ›  [#89b4fa]choose database on connect[-]  │  user %s",
 				conn.TypeLabel(), tview.Escape(conn.Host), tview.Escape(conn.Port), tview.Escape(conn.User))
 		} else {
 			detail = fmt.Sprintf("       %s server  %s:%s  ›  database %s [#89b4fa](default)[-]  │  user %s",
-				conn.TypeLabel(), tview.Escape(conn.Host), tview.Escape(conn.Port), tview.Escape(conn.Database), tview.Escape(conn.User))
+				conn.TypeLabel(), tview.Escape(conn.Host), tview.Escape(conn.Port), tview.Escape(databaseLabel(conn.Database)), tview.Escape(conn.User))
 		}
 	}
 
@@ -388,7 +447,7 @@ func dashboardConnectionDetail(conn config.ConnectionConfig) string {
 			detail += fmt.Sprintf("  │  %s", formatTimeAgo(t))
 		}
 	}
-	return detail
+	return strings.TrimSpace(detail)
 }
 
 type dashboardHealthCacheEntry struct {
@@ -427,6 +486,14 @@ func dashboardConnectionReachableCached(conn config.ConnectionConfig, timeout ti
 	return reachable
 }
 
+func (a *App) dashboardHealthCheckLimit(count int) int {
+	if count <= 50 {
+		return count
+	}
+	_, height := a.getScreenSize()
+	return min(count, max(1, (height-5)/2))
+}
+
 func (a *App) runDashboardConnectionChecks(connList *tview.List, conns []config.ConnectionConfig, baseDetails []string, force bool) {
 	if len(conns) == 0 {
 		return
@@ -437,15 +504,8 @@ func (a *App) runDashboardConnectionChecks(connList *tview.List, conns []config.
 	}
 
 	checkLimit := len(conns)
-	if !force && len(conns) > 50 {
-		_, screenH := a.getScreenSize()
-		visibleRows := screenH - 10
-		if visibleRows < 1 {
-			visibleRows = 1
-		}
-		if visibleRows < checkLimit {
-			checkLimit = visibleRows
-		}
+	if !force {
+		checkLimit = a.dashboardHealthCheckLimit(checkLimit)
 	}
 
 	type checkResult struct {
@@ -489,72 +549,57 @@ func (a *App) runDashboardConnectionChecks(connList *tview.List, conns []config.
 					return
 				}
 
-				status := "[red]○ offline[-]"
+				status := "[#f38ba8]○ offline[-]"
 				if res.reachable {
-					status = "[green]● online[-]"
+					status = "[#a6e3a1]● online[-]"
 				}
 
 				main, _ := connList.GetItemText(res.index)
-				connList.SetItemText(res.index, main, baseDetails[res.index]+"  │  "+status)
+				connList.SetItemText(res.index, main, "  "+status+"  │  "+baseDetails[res.index])
 			})
 		}
 	}()
 }
 
 func dashboardConnectionReachable(conn config.ConnectionConfig, timeout time.Duration) bool {
-	switch conn.Type {
-	case config.SQLite:
-		if conn.FilePath == "" {
+	if conn.Type == config.SQLite {
+		if !filepath.IsAbs(conn.FilePath) && !strings.HasPrefix(conn.FilePath, "file:") {
 			return false
 		}
-		if _, err := os.Stat(conn.FilePath); err != nil {
-			return false
-		}
-		return true
-	default:
-		driver := conn.DriverName()
-		dsn := conn.BuildConnString()
-		if driver == "" || dsn == "" {
-			return false
-		}
-
-		db, err := sql.Open(driver, dsn)
-		if err != nil {
-			return false
-		}
-		defer db.Close()
-
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		return db.PingContext(ctx) == nil
+		conn.ReadOnly = true
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	db, err := database.ConnectContext(ctx, &conn)
+	if err != nil {
+		return false
+	}
+	db.Close()
+	return true
 }
 
 func dashboardFooterText(hasConnections, hasWorkspace bool, width int, paletteShortcut string) string {
 	if paletteShortcut == "" {
 		paletteShortcut = "Ctrl+P"
 	}
-	minimal := "  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [yellow]Q[-] Quit"
+	hints := []string{actionHint("connect", "Enter", "Open")}
 	if hasConnections {
-		const more = "  │  [yellow]D[-] Delete  │  [yellow]I[-] Import  │  [yellow]Ctrl+B[-] Schedule  │  [yellow]S[-] Services  │  [yellow]U[-] Update"
-		short := "  [yellow]Enter[-] Connect  │  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [green]B[-] Backups  │  [yellow]Q[-] Quit"
-		if hasWorkspace {
-			short = "  [yellow]Enter[-] Connect  │  [yellow]N[-] New  │  [yellow]O[-] SQLite  │  [yellow]W/Esc[-] Workspace"
-			medium := fmt.Sprintf("%s  │  [blue]A[-] All DBs  │  [green]B[-] Backups  │  [yellow]%s[-] Palette", short, paletteShortcut)
-			full := medium + "  │  [yellow]G[-] Settings  │  [yellow]Q[-] Quit"
-			return footerTextThatFits(width, full+more, full, medium, short, minimal)
-		}
-		medium := short + "  │  [blue]A[-] All DBs  │  [teal]H[-] Guide"
-		full := fmt.Sprintf("%s  │  [yellow]%s[-] Palette  │  [yellow]E[-] Edit  │  [yellow]R[-] Recheck", medium, paletteShortcut)
-		return footerTextThatFits(width, full+more, full, medium, short, minimal)
+		hints[0] = actionHint("connect", "Enter", "Connect")
 	}
-
 	if hasWorkspace {
-		short := minimal + "  │  [yellow]W/Esc[-] Workspace"
-		full := fmt.Sprintf("%s  │  [green]B[-] Backups  │  [yellow]%s[-] Palette", short, paletteShortcut)
-		return footerTextThatFits(width, full, short, minimal)
+		hints = append(hints, actionHint("w", "W/Esc", "Workspace"))
 	}
-	short := "  [yellow]↑/↓[-] Choose  │  [yellow]Enter[-] Open  │  [green]B[-] Backups  │  [yellow]Q[-] Quit"
-	full := fmt.Sprintf("%s  │  [yellow]%s[-] Palette  │  [yellow]S[-] Services  │  [yellow]G[-] Settings", short, paletteShortcut)
-	return footerTextThatFits(width, full, short, minimal)
+	hints = append(hints, actionHint("n", "N", "New"), actionHint("o", "O", "SQLite"))
+	if hasConnections {
+		hints = append(hints, actionHint("e", "E", "Edit"))
+	}
+	hints = append(hints, actionHint("b", "B", "Backups"), actionHint("q", "Q", "Quit"))
+	if hasConnections {
+		hints = append(hints, actionHint("r", "R", "Recheck"), actionHint("a", "A", "All DBs"))
+	}
+	hints = append(hints, actionHint("s", "S", "Services"), actionHint("u", "U", "Update"))
+	if width < 58 {
+		hints = append(hints, actionHint("palette", paletteShortcut, "Palette"))
+	}
+	return " " + fitActions(width-2, hints...)
 }

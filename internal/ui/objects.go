@@ -85,7 +85,7 @@ func (a *App) loadDatabaseObjects() {
 				icon := objectTypeIcon(g.objType)
 				// Section header (non-selectable styled text)
 				a.tables.AddItem(
-					fmt.Sprintf("[#6c7086]── %s %s (%d) ──[-]", icon, g.objType, len(g.names)),
+					fmt.Sprintf("[#a6adc8]── %s (%d) ──[-]", g.objType, len(g.names)),
 					"", 0, nil,
 				)
 				for _, name := range g.names {
@@ -93,7 +93,7 @@ func (a *App) loadDatabaseObjects() {
 					objType := g.objType
 					itemIndex := a.tables.GetItemCount()
 					a.tables.AddItem(
-						fmt.Sprintf("  [#a6adc8]%s[-] %s", icon, objName),
+						fmt.Sprintf("  [#a6adc8]%s[-] %s", icon, tview.Escape(objName)),
 						"", 0, nil,
 					)
 					a.databaseObjects[itemIndex] = databaseObjectListItem{
@@ -314,15 +314,15 @@ func (a *App) showDatabaseObjectInfoModal(objType database.DBObjectType, name, s
 func objectTypeIcon(objType database.DBObjectType) string {
 	switch objType {
 	case database.ObjViews:
-		return "👁"
+		return "V"
 	case database.ObjFunctions:
-		return "ƒ"
+		return "f"
 	case database.ObjTriggers:
-		return "⚡"
+		return "!"
 	case database.ObjStoredProcedures:
-		return "⚙"
+		return "P"
 	case database.ObjExtensions:
-		return "🧩"
+		return "+"
 	default:
 		return "•"
 	}
@@ -359,7 +359,7 @@ func (a *App) defaultObjectNamespace(namespace string) string {
 		return "public"
 	case config.MySQL:
 		if cfg := a.currentConnectionConfig(); cfg != nil {
-			return strings.TrimSpace(cfg.Database)
+			return cfg.Database
 		}
 		return strings.TrimSpace(a.dbName)
 	default:

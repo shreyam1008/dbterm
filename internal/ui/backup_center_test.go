@@ -812,7 +812,7 @@ func TestBackupCenterRefreshPreservesWorkspaceReturnFocus(t *testing.T) {
 	application.SetRoot(pages, true).SetFocus(query)
 	app := &App{
 		app: application, pages: pages, store: &config.Store{}, backupStore: backupStore,
-		tables: tables, queryInput: query, results: results, statusBar: tview.NewTextView(),
+		tables: tables, queryInput: query, results: results, statusBar: newActionBar(nil),
 	}
 
 	app.showBackupCenter()

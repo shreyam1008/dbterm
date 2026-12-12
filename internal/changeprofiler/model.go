@@ -76,6 +76,7 @@ type Anchor struct {
 	ID              string        `json:"id"`
 	Name            string        `json:"name"`
 	ConnectionKey   string        `json:"connection_key"`
+	ExactKey        string        `json:"exact_key,omitempty"`
 	ConnectionLabel string        `json:"connection_label"`
 	Engine          config.DBType `json:"engine"`
 	TargetLabel     string        `json:"target_label"`
@@ -91,6 +92,22 @@ type Anchor struct {
 	Error           string        `json:"error,omitempty"`
 	CaptureMode     CaptureMode   `json:"capture_mode,omitempty"`
 	CleanupPending  bool          `json:"cleanup_pending,omitempty"`
+}
+
+// Target retains the original, case-folded lock key so older releases and
+// pending journals still exclude a second capture. New server checkpoints
+// additionally bind to an exact login. Legacy anchors stored the literal
+// database name separately, but did not store a separate user identifier.
+type Target struct {
+	ConnectionKey string
+	ExactKey      string
+	Database      string
+}
+
+func (t Target) Matches(anchor Anchor) bool {
+	return t.ConnectionKey != "" && t.ConnectionKey == anchor.ConnectionKey &&
+		(anchor.ExactKey == "" || t.ExactKey == anchor.ExactKey) &&
+		(t.Database == "" || t.Database == anchor.TargetLabel)
 }
 
 type TableSummary struct {
@@ -145,6 +162,7 @@ type ProgressFunc func(Progress)
 type StartRequest struct {
 	Name               string
 	ConnectionKey      string
+	ExactKey           string
 	ConnectionLabel    string
 	TargetLabel        string
 	Engine             config.DBType

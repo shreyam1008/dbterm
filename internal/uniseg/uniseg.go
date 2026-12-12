@@ -39,6 +39,11 @@ const (
 // characters. tcell changes this value when RUNEWIDTH_EASTASIAN is set.
 var EastAsianAmbiguousWidth = 1
 
+// VTECellWidths is set once before starting a VTE session. VTE advances
+// separately for spacing marks and consonants in Indic conjuncts. Keep the
+// grapheme intact for clipping, cursor movement and editing in both modes.
+var VTECellWidths bool
+
 // tview steps through the same cell text several times per frame (measurement,
 // clipping, and drawing). Cache exact steps for short strings so repainting
 // does not re-run the full Unicode segmentation on every suffix.
@@ -52,6 +57,7 @@ type stepCacheEntry struct {
 	end        int
 	boundaries int
 	widthMode  int
+	vte        bool
 }
 
 var stepCacheSeed = maphash.MakeSeed()
@@ -129,6 +135,18 @@ func clusterWidth(cluster string) int {
 	runes := []rune(cluster)
 	if emojiWidth := uts51.EmojiSequenceWidth(runes); emojiWidth >= 0 {
 		return emojiWidth
+	}
+
+	if VTECellWidths && len(runes) > 1 && runes[0] >= 0x0900 && runes[0] <= 0x0dff {
+		width := 0
+		for _, r := range runes {
+			if unicode.Is(unicode.Mc, r) {
+				width++
+			} else {
+				width += runeWidth(r)
+			}
+		}
+		return width
 	}
 
 	width := 0
@@ -239,7 +257,7 @@ func stepBoundaries(str string) (int, int) {
 	stepCache.RLock()
 	cached := stepCache.entries[index]
 	stepCache.RUnlock()
-	if cached.widthMode == widthMode && cached.text == str {
+	if cached.widthMode == widthMode && cached.vte == VTECellWidths && cached.text == str {
 		return cached.end, cached.boundaries
 	}
 
@@ -247,7 +265,7 @@ func stepBoundaries(str string) (int, int) {
 	boundaries := boundaryInfo(str, str[:end], end)
 	stepCache.Lock()
 	// A short suffix may point into a large value or help article.
-	stepCache.entries[index] = stepCacheEntry{strings.Clone(str), end, boundaries, widthMode}
+	stepCache.entries[index] = stepCacheEntry{strings.Clone(str), end, boundaries, widthMode, VTECellWidths}
 	stepCache.Unlock()
 	return end, boundaries
 }

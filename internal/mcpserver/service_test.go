@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 	_ "modernc.org/sqlite"
 )
 
@@ -159,7 +161,7 @@ func TestSQLiteDriverReadOnlyTransactionBlocksWrites(t *testing.T) {
 
 func TestSQLiteReadOnlyDSNUsesPortableFileURL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "folder with spaces", "db.sqlite3")
-	dsn, err := sqliteReadOnlyDSN(path)
+	dsn, err := database.SQLiteReadOnlyDSN(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,6 +386,23 @@ func TestSaveProfileDefaultsReadOnlyAndNeverEchoesSecrets(t *testing.T) {
 	}
 	if store.Connections[0].Password != "" || store.Connections[0].AuthToken != "" {
 		t.Fatalf("irrelevant secrets were persisted: %#v", store.Connections[0])
+	}
+}
+
+func TestSaveSQLiteProfileDoesNotCreateMissingDatabase(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "missing.sqlite")
+		store := &config.Store{}
+		service := newService(Options{
+			AllowProfileWrites: true, ConnectionScope: "all", AuditWriter: io.Discard,
+			StoreLoader: func() (*config.Store, error) { return store, nil },
+		})
+		_, err := service.saveProfile(t.Context(), saveProfileInput{
+			Name: "missing", Type: config.SQLite, FilePath: path, ReadOnly: &readOnly,
+		})
+		if _, statErr := os.Stat(path); err == nil || !os.IsNotExist(statErr) || len(store.Connections) != 0 {
+			t.Fatalf("validating profile (guard=%t): err=%v stat=%v profiles=%d", readOnly, err, statErr, len(store.Connections))
+		}
 	}
 }
 
