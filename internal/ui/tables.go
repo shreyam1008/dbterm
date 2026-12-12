@@ -339,7 +339,7 @@ func (a *App) toggleSelectedTablePin() {
 }
 
 func namespaceForTable(dbType config.DBType, tableName string) string {
-	if dbType == config.PostgreSQL || dbType == config.MySQL {
+	if dbType == config.PostgreSQL || dbType == config.MySQL || dbType == config.DuckDB {
 		if namespace, _, qualified := strings.Cut(tableName, "."); qualified {
 			return namespace
 		}
@@ -347,12 +347,15 @@ func namespaceForTable(dbType config.DBType, tableName string) string {
 	if dbType == config.PostgreSQL {
 		return "public"
 	}
+	if dbType == config.DuckDB {
+		return "main"
+	}
 	return ""
 }
 
 func namespaceKindLabel(dbType config.DBType) string {
 	switch dbType {
-	case config.PostgreSQL:
+	case config.PostgreSQL, config.DuckDB:
 		return "Schema"
 	case config.MySQL:
 		return "Database"

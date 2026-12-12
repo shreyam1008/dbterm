@@ -83,8 +83,8 @@ func inspectTable(ctx context.Context, db Queryer, engine config.DBType, name st
 	var plan TablePlan
 	var err error
 	switch engine {
-	case config.PostgreSQL:
-		plan, err = inspectPostgresTable(ctx, db, name)
+	case config.PostgreSQL, config.DuckDB:
+		plan, err = inspectSchemaTable(ctx, db, engine, name)
 	case config.MySQL:
 		plan, err = inspectMySQLTable(ctx, db, name)
 	case config.SQLite, config.Turso, config.CloudflareD1:
@@ -111,10 +111,14 @@ func inspectTable(ctx context.Context, db Queryer, engine config.DBType, name st
 }
 
 func inspectPostgresTable(ctx context.Context, db Queryer, table string) (TablePlan, error) {
+	return inspectSchemaTable(ctx, db, config.PostgreSQL, table)
+}
+
+func inspectSchemaTable(ctx context.Context, db Queryer, engine config.DBType, table string) (TablePlan, error) {
 	schema, name := splitQualified(table, "public")
 	plan := TablePlan{Name: table, KeyKind: KeyFullRow}
 	rows, err := db.QueryContext(ctx, `SELECT column_name, data_type, is_nullable, COALESCE(column_default, '')
-FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`, schema, name)
+FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND table_catalog = current_database() ORDER BY ordinal_position`, schema, name)
 	if err != nil {
 		return plan, err
 	}
@@ -132,6 +136,27 @@ FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDE
 		return plan, err
 	}
 	if err := rows.Err(); err != nil {
+		return plan, err
+	}
+	if engine == config.DuckDB {
+		if len(plan.Columns) == 0 {
+			return plan, fmt.Errorf("no visible columns in %s", table)
+		}
+		rows, err := db.QueryContext(ctx, `SELECT constraint_type, constraint_index::VARCHAR,
+unnest(constraint_column_names), generate_subscripts(constraint_column_names, 1)
+FROM duckdb_constraints() WHERE database_name = current_database() AND schema_name = ? AND table_name = ?
+AND constraint_type IN ('PRIMARY KEY','UNIQUE') ORDER BY 1, 2, 4`, schema, name)
+		if err != nil {
+			return plan, err
+		}
+		keys, err := scanKeyCandidates(rows)
+		rows.Close()
+		if err != nil {
+			return plan, err
+		}
+		chooseKey(&plan, keys)
+		err = db.QueryRowContext(ctx, `SELECT estimated_size FROM duckdb_tables()
+WHERE database_name = current_database() AND schema_name = ? AND table_name = ?`, schema, name).Scan(&plan.EstimatedRows)
 		return plan, err
 	}
 	constraints, err := postgresKeys(ctx, db, schema, name)
@@ -459,7 +484,7 @@ func splitQualified(value, fallbackSchema string) (string, string) {
 
 func quoteIdentifier(engine config.DBType, identifier string) string {
 	parts := []string{identifier}
-	if engine == config.PostgreSQL {
+	if engine == config.PostgreSQL || engine == config.DuckDB {
 		parts = strings.SplitN(identifier, ".", 2)
 	}
 	quoted := make([]string, 0, len(parts))

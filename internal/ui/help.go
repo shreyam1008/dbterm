@@ -56,6 +56,7 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]Shift+C (headers)[-] Copy the complete selected column name
   [yellow]Tab / Shift+Tab[-]  Hop between column search and table search while both retain their position/text
   [yellow]C[-]                Copy only the selected cell (full value, even if preview is shortened)
+  [yellow]Y[-]                Preview and copy marked rows or the current row as JSON, CSV or Markdown
   [yellow]V[-]                Apply/update equality from the clipboard (real NULL uses IS NULL)
   [yellow]/[-]                Open filters; Enter applies, Add AND composes, Tab / Shift+Tab moves; remembered per table
   [yellow]F[-]                Explore declared relationships in both directions; Enter opens related rows
@@ -63,6 +64,8 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]Backspace[-]        Return one step through a Person → Visit → Payment-style chain
   [yellow]Esc[-]              Clear filters/reset position first; press again for Dashboard
   [yellow]Enter[-]            Inspect the row, starting at the selected column
+  [yellow]Ctrl+F[-]           Find literal text in full loaded values; [yellow]n / N[-] next / previous match
+  [yellow]Space[-] then [yellow]D[-]     Mark a row, move to another and compare values side by side
   [yellow]Double-click[-]     Inspect a cell or sort a header; right-click to copy its value or name
   [yellow]P / N[-]            Previous / next loaded row in Row Inspector, keeping the same column
   [yellow]F (Inspector)[-]    Format a small JSON object or array / return to raw; C always copies the original
@@ -88,7 +91,11 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]{{fullscreen}}[-]            Toggle fullscreen results
 
 [#a6e3a1]QUERY[-]
-  [yellow]Enter[-]            Execute SQL             [yellow]Shift+Enter[-] Insert newline
+  [yellow]Enter[-]            Run the full draft      [yellow]Shift+Enter[-] Insert newline
+  [yellow]F6[-]               Run one selected read query only (Shift+arrows to select)
+  [yellow]F7[-]               Explain the selection or one read draft, without ANALYZE
+  [yellow]F8[-]               Save/remove the entire draft in local SQL favorites
+  [yellow]F2 / F3 / F4[-]     New tab / next / close  [yellow]Shift+F3[-] Previous tab
   [yellow]Ctrl+Space[-]        Smart local suggestions plus ready read-only queries for the selected table
   [yellow]↑ / ↓, Tab/Enter[-]  Choose / insert; context ranks typo fixes, tables, columns, clauses, functions, and routines
   [yellow]Esc[-]               Close suggestions without leaving Query; Enter runs when suggestions are closed
@@ -140,6 +147,7 @@ func keyboardHelpTextFor(a *App) string {
   [yellow]Snapshot comparison[-] Trigger-free full reads; [yellow]S[-] scans without finishing
   [yellow]F[-]               Stop a journal or finish a snapshot, and build the report
   [yellow]Enter[-]           Inspect changed tables, rows, columns, and complete before/after values
+  [yellow]B[-]               Compare standalone backups and keep the report locally
   [yellow]Tab[-]             Switch between anchors and scrollable details
   [yellow]E / D[-]           Rename / delete; discarding an active journal also removes its source objects
   [#a6adc8]Attribution[-]     Observed connection and dbterm writes are evidence; writer remains Unknown without an audit trail

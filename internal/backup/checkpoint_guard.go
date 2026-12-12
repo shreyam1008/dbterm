@@ -65,8 +65,8 @@ func checkBackupSourceJournals(ctx context.Context, source logicalDumpQueryer, e
 	return nil
 }
 
-func createServerBackupWithoutJournals(ctx context.Context, cfg *config.ConnectionConfig, create func() error) error {
-	source, err := database.Connect(cfg)
+func createServerBackupWithoutJournals(ctx context.Context, cfg *config.ConnectionConfig, create func(*sql.DB) error) error {
+	source, err := database.ConnectContext(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("connect for backup checkpoint preflight: %w", err)
 	}
@@ -74,7 +74,7 @@ func createServerBackupWithoutJournals(ctx context.Context, cfg *config.Connecti
 	if err := checkBackupSourceJournals(ctx, source, cfg.Type); err != nil {
 		return err
 	}
-	if err := create(); err != nil {
+	if err := create(source); err != nil {
 		return err
 	}
 	return checkBackupSourceJournals(ctx, source, cfg.Type)

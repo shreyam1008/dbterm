@@ -64,7 +64,7 @@ func executeMySQLRestore(ctx context.Context, plan *RestorePlan, payloadPath str
 	}
 	defer cleanup()
 
-	emitRestore(emit, "Running mysql with the verified staged SQL file")
+	emitRestore(emit, "Running "+filepath.Base(invocation.toolPath)+" with the verified staged SQL file")
 	return runRestoreInvocation(ctx, invocation)
 }
 
@@ -83,7 +83,16 @@ func preparePostgresInvocation(target *config.ConnectionConfig, client string, a
 }
 
 func prepareMySQLInvocation(plan *RestorePlan, payloadPath, credentialDir string) (restoreInvocation, func(), error) {
-	tool, err := requireClientTool("mysql")
+	// New MariaDB dumps start with a sandbox directive older mysql clients
+	// cannot parse. Check the staged header, not the filename.
+	maria := false
+	if file, err := os.Open(payloadPath); err == nil {
+		var header [512]byte
+		n, _ := file.Read(header[:])
+		_ = file.Close()
+		maria = bytes.HasPrefix(header[:n], []byte("/*M!999999\\-")) || bytes.HasPrefix(header[:n], []byte("-- MariaDB dump"))
+	}
+	tool, err := mysqlFamilyTool("mysql", "mariadb", maria)
 	if err != nil {
 		return restoreInvocation{}, nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/readsql"
 )
 
 func TestValidateReadOnlySQL(t *testing.T) {
@@ -35,7 +36,7 @@ func TestValidateReadOnlySQL(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := validateReadOnlySQL(test.query, defaultMaxQueryBytes, config.SQLite, false)
+			err := readsql.Validate(test.query, defaultMaxQueryBytes, config.SQLite, false)
 			if test.want == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -48,7 +49,7 @@ func TestValidateReadOnlySQL(t *testing.T) {
 
 func TestValidateExplainableSQLRejectsNonSelect(t *testing.T) {
 	t.Parallel()
-	if err := validateReadOnlySQL("SHOW TABLES", defaultMaxQueryBytes, config.MySQL, true); err == nil {
+	if err := readsql.Validate("SHOW TABLES", defaultMaxQueryBytes, config.MySQL, true); err == nil {
 		t.Fatal("expected SHOW to be rejected for EXPLAIN")
 	}
 }
@@ -71,7 +72,7 @@ func TestReadOnlySQLUsesConnectionDialect(t *testing.T) {
 		{config.Turso, `SELECT 'folder\';`, false},
 		{config.SQLite, `SELECT 1; SELECT 2`, true},
 	} {
-		err := validateReadOnlySQL(test.query, defaultMaxQueryBytes, test.engine, false)
+		err := readsql.Validate(test.query, defaultMaxQueryBytes, test.engine, false)
 		if (err != nil) != test.denied {
 			t.Errorf("%s %q: error = %v, denied = %t", test.engine, test.query, err, test.denied)
 		}

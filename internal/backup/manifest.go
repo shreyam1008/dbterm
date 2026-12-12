@@ -155,7 +155,7 @@ func (manifest ArtifactManifest) Validate() error {
 func validateManifestEngineFormat(engine config.DBType, format string) error {
 	if format == string(FormatDBTermBundle) {
 		switch engine {
-		case config.PostgreSQL, config.MySQL, config.SQLite, config.Turso, config.CloudflareD1:
+		case config.PostgreSQL, config.MySQL, config.SQLite, config.Turso, config.CloudflareD1, config.DuckDB:
 			return nil
 		default:
 			return fmt.Errorf("artifact manifest has unsupported database engine %q", engine)
@@ -169,6 +169,8 @@ func validateManifestEngineFormat(engine config.DBType, format string) error {
 		expected = string(FormatMySQLSQL)
 	case config.SQLite:
 		expected = string(FormatSQLiteDatabase)
+	case config.DuckDB:
+		expected = string(FormatDuckDB)
 	case config.Turso, config.CloudflareD1:
 		expected = string(FormatSQLiteSQL)
 	default:

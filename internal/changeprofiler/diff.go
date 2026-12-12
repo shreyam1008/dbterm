@@ -13,7 +13,7 @@ import (
 	"github.com/shreyam1008/dbterm/internal/config"
 )
 
-func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finish bool, progress ProgressFunc) (_ Anchor, returnErr error) {
+func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finish bool, progress ProgressFunc) (Anchor, error) {
 	anchor, err := s.GetAnchor(ctx, anchorID)
 	if err != nil {
 		return Anchor{}, err
@@ -21,6 +21,23 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	if anchor.CaptureMode == CaptureJournal {
 		return s.scanJournal(ctx, source, anchor, finish, progress)
 	}
+	release, err := s.lockJournalOperation()
+	if err != nil {
+		return Anchor{}, err
+	}
+	defer release()
+	anchor, err = s.GetAnchor(ctx, anchorID)
+	if err != nil {
+		return Anchor{}, err
+	}
+	if isBackupPair(anchor.ConnectionKey) {
+		return Anchor{}, fmt.Errorf("backup reports cannot be scanned against a live connection")
+	}
+	return s.scanSnapshotLocked(ctx, source, anchor, finish, progress)
+}
+
+func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor Anchor, finish bool, progress ProgressFunc) (_ Anchor, returnErr error) {
+	anchorID := anchor.ID
 	if anchor.Status != StatusActive {
 		return Anchor{}, fmt.Errorf("anchor %q is %s, not active", anchor.Name, anchor.Status)
 	}
@@ -53,6 +70,9 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	}
 	currentByName := make(map[string]TablePlan, len(currentPlans))
 	for _, plan := range currentPlans {
+		if isBackupPair(anchor.ConnectionKey) {
+			usePortableIdentity(&plan)
+		}
 		currentByName[plan.Name] = plan
 	}
 	excluded, err := s.excludedTables(ctx, anchorID)
@@ -216,7 +236,9 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	if finish {
 		_, _ = s.db.ExecContext(context.Background(), `PRAGMA incremental_vacuum(2000)`)
 	}
-	return s.GetAnchor(ctx, anchorID)
+	// A cancel arriving after commit cannot undo the report. Return the
+	// durable outcome rather than reporting a cancellation and deleting it.
+	return s.GetAnchor(context.WithoutCancel(ctx), anchorID)
 }
 
 func (s *Store) loadPlans(ctx context.Context, anchorID string) ([]TablePlan, error) {

@@ -4,15 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/database"
+	"github.com/shreyam1008/dbterm/internal/readsql"
 )
-
-var safeIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
 
 func (s *service) inspectDatabase(ctx context.Context, input inspectDatabaseInput) (inspectDatabaseOutput, error) {
 	cfg, err := s.resolveConnection(input.ConnectionID)
@@ -227,7 +225,7 @@ func loadForeignKeys(ctx context.Context, db *sql.DB, cfg config.ConnectionConfi
 	return loadForeignKeysWith(ctx, db, cfg, table)
 }
 
-func loadForeignKeysWith(ctx context.Context, db queryContext, cfg config.ConnectionConfig, table string) ([]foreignKeyInfo, error) {
+func loadForeignKeysWith(ctx context.Context, db readsql.Queryer, cfg config.ConnectionConfig, table string) ([]foreignKeyInfo, error) {
 	schema, tableOnly, err := splitTableName(table)
 	if err != nil {
 		return nil, err
@@ -317,7 +315,7 @@ func splitTableName(value string) (string, string, error) {
 		return "", "", fmt.Errorf("table must be an unquoted name or schema.table")
 	}
 	for _, part := range parts {
-		if !safeIdentifier.MatchString(part) {
+		if !readsql.SimpleIdentifier(part) {
 			return "", "", fmt.Errorf("unsafe or unsupported identifier %q", part)
 		}
 	}

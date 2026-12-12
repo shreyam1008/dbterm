@@ -464,7 +464,7 @@ func newConnectionInSameScope(base config.ConnectionConfig) config.ConnectionCon
 	connection.LastUsed = ""
 	connection.Active = false
 	switch connection.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		if directory := filepath.Dir(connection.FilePath); directory != "." {
 			connection.FilePath = directory + string(filepath.Separator)
 		} else {

@@ -1114,7 +1114,7 @@ func (c *sqlCompletionCollector) addRelationColumns(relationName, qualifier, par
 }
 
 func (c *sqlCompletionCollector) addSchemaRelations(schema, partial string, catalog sqlCompletionCatalog, priority int) {
-	if c.dbType != config.PostgreSQL && c.dbType != config.MySQL {
+	if c.dbType != config.PostgreSQL && c.dbType != config.MySQL && c.dbType != config.DuckDB {
 		return
 	}
 	originalPrefix, originalFolded := c.prefix, c.prefixFolded
@@ -1305,7 +1305,7 @@ func sqlCompletionIdentifier(dbType config.DBType, identifier string) string {
 }
 
 func sqlCompletionRelationIdentifier(dbType config.DBType, identifier string) string {
-	if dbType == config.PostgreSQL || dbType == config.MySQL {
+	if dbType == config.PostgreSQL || dbType == config.MySQL || dbType == config.DuckDB {
 		if namespace, name := splitQualifiedIdentifier(identifier); namespace != "" {
 			return sqlCompletionIdentifier(dbType, namespace) + "." + sqlCompletionIdentifier(dbType, name)
 		}
@@ -1374,7 +1374,7 @@ func (b *sqlCompletionCatalogBuilder) addRelation(name string, kind sqlCompletio
 	} else if kind == sqlCompletionView {
 		relation.kind = kind
 	}
-	if b.dbType == config.PostgreSQL || b.dbType == config.MySQL {
+	if b.dbType == config.PostgreSQL || b.dbType == config.MySQL || b.dbType == config.DuckDB {
 		if namespace, _ := splitQualifiedIdentifier(name); namespace != "" {
 			b.schemas[strings.ToLower(namespace)] = namespace
 		}
@@ -1506,13 +1506,19 @@ func loadSQLCompletionCatalog(ctx context.Context, db *sql.DB, dbType config.DBT
 	}
 
 	switch dbType {
-	case config.PostgreSQL:
-		rows, err := db.QueryContext(ctx, `SELECT c.table_schema, c.table_name, t.table_type, c.column_name
+	case config.PostgreSQL, config.DuckDB:
+		query := `SELECT c.table_schema, c.table_name, t.table_type, c.column_name
 FROM information_schema.columns c
 JOIN information_schema.tables t
   ON t.table_schema = c.table_schema AND t.table_name = c.table_name
 WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema')
-ORDER BY c.table_schema, c.table_name, c.ordinal_position`)
+ORDER BY c.table_schema, c.table_name, c.ordinal_position`
+		if dbType == config.DuckDB {
+			query = `SELECT c.table_schema, c.table_name, t.table_type, c.column_name
+FROM information_schema.columns c JOIN information_schema.tables t USING (table_catalog,table_schema,table_name)
+WHERE c.table_catalog = current_database() ORDER BY c.table_schema, c.table_name, c.ordinal_position`
+		}
+		rows, err := db.QueryContext(ctx, query)
 		if err == nil {
 			for rows.Next() {
 				var schema, table, tableType, column string

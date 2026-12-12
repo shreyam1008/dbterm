@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 	"github.com/shreyam1008/dbterm/internal/privatefile"
 )
 
@@ -35,6 +36,12 @@ func verifyNativeBackup(ctx context.Context, cfg *config.ConnectionConfig, path 
 	n, _ := io.ReadFull(file, prefix)
 	prefix = prefix[:n]
 	switch cfg.Type {
+	case config.DuckDB:
+		db, err := database.ConnectContext(ctx, &config.ConnectionConfig{Type: config.DuckDB, FilePath: path, ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("DuckDB backup validation failed: %w", err)
+		}
+		return db.Close()
 	case config.PostgreSQL:
 		if !bytes.HasPrefix(prefix, []byte("PGDMP")) {
 			return fmt.Errorf("PostgreSQL backup validation failed: pg_dump output is not a custom archive")

@@ -45,6 +45,7 @@ const (
 	FormatPostgresSQL    Format = "postgres_sql"
 	FormatMySQLSQL       Format = "mysql_sql"
 	FormatSQLiteDatabase Format = "sqlite_database"
+	FormatDuckDB         Format = "duckdb_database"
 	FormatSQLiteSQL      Format = "sqlite_sql"
 	FormatGenericSQL     Format = "generic_sql"
 	FormatDBTermBundle   Format = "dbterm_bundle"
@@ -613,6 +614,10 @@ func detectPayload(ctx context.Context, source *payloadSource) (Format, config.D
 			[]string{"SQLite format 3 header"}, nil, nil
 	}
 
+	if hasDuckDBHeader(prefix, source.size) {
+		return FormatDuckDB, config.DuckDB, ConfidenceStrong, []string{"DuckDB header magic at offset 8"},
+			[]string{"Open the standalone image read-only with a DuckDB build. Automated DuckDB restore is unsupported."}, nil
+	}
 	isPGTar, tarWarning, err := detectPostgresTar(ctx, source, prefix)
 	if err != nil {
 		return FormatUnknown, "", ConfidenceUnknown, nil, nil, err
@@ -627,6 +632,10 @@ func detectPayload(ctx context.Context, source *payloadSource) (Format, config.D
 		warnings = append(warnings, tarWarning)
 	}
 	return format, engine, confidence, evidence, warnings, nil
+}
+
+func hasDuckDBHeader(prefix []byte, size int64) bool {
+	return size >= 12288 && len(prefix) >= 12 && string(prefix[8:12]) == "DUCK"
 }
 
 func validateSQLiteHeader(prefix []byte, size int64) error {
@@ -864,6 +873,8 @@ func extensionMatchesFormat(ext string, format Format) bool {
 		return ext == ".sql"
 	case FormatSQLiteDatabase:
 		return ext == ".sqlite" || ext == ".sqlite3" || ext == ".db" || ext == ".db3"
+	case FormatDuckDB:
+		return ext == ".duckdb" || ext == ".db"
 	case FormatDBTermBundle:
 		return ext == ".dbterm"
 	default:

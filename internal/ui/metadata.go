@@ -108,6 +108,8 @@ func (a *App) metadataSource() metadataSource {
 
 func (a metadataSource) buildSelectedTableMetadata(ctx context.Context, tableName string) (string, error) {
 	switch a.dbType {
+	case config.DuckDB:
+		return a.buildDuckDBTableMetadata(ctx, tableName)
 	case config.PostgreSQL:
 		return a.buildPostgresTableMetadata(ctx, tableName)
 	case config.MySQL:
@@ -117,6 +119,43 @@ func (a metadataSource) buildSelectedTableMetadata(ctx context.Context, tableNam
 	default:
 		return "", fmt.Errorf("schema inspection is not supported for %s", a.dbType)
 	}
+}
+
+func (a metadataSource) buildDuckDBTableMetadata(ctx context.Context, table string) (string, error) {
+	schema, name := splitQualifiedIdentifier(table)
+	if schema == "" {
+		schema = "main"
+	}
+	var out strings.Builder
+	for _, section := range []struct{ title, query string }{
+		{"Columns", `SELECT column_name || '  ' || data_type || IF(is_nullable, '', ' NOT NULL') ||
+COALESCE(' DEFAULT ' || column_default, '') FROM duckdb_columns()
+WHERE database_name = current_database() AND schema_name = ? AND table_name = ? ORDER BY column_index`},
+		{"Constraints", `SELECT constraint_text FROM duckdb_constraints()
+WHERE database_name = current_database() AND schema_name = ? AND table_name = ? ORDER BY constraint_index`},
+		{"Indexes", `SELECT sql FROM duckdb_indexes()
+WHERE database_name = current_database() AND schema_name = ? AND table_name = ? ORDER BY index_name`},
+	} {
+		rows, err := a.db.QueryContext(ctx, section.query, schema, name)
+		if err != nil {
+			return "", err
+		}
+		appendSectionTitle(&out, section.title)
+		for rows.Next() {
+			var item string
+			if err := rows.Scan(&item); err != nil {
+				rows.Close()
+				return "", err
+			}
+			appendMetadataItem(&out, item)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		out.WriteByte('\n')
+	}
+	return out.String(), nil
 }
 
 func (a metadataSource) buildPostgresTableMetadata(ctx context.Context, tableName string) (string, error) {

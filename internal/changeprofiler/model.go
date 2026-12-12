@@ -111,30 +111,30 @@ func (t Target) Matches(anchor Anchor) bool {
 }
 
 type TableSummary struct {
-	Name          string
-	Inserted      int64
-	Updated       int64
-	Deleted       int64
-	SchemaChanged bool
-	KeyKind       KeyKind
-	KeyColumns    []string
-	Risk          string
+	Name          string   `json:"name"`
+	Inserted      int64    `json:"inserted"`
+	Updated       int64    `json:"updated"`
+	Deleted       int64    `json:"deleted"`
+	SchemaChanged bool     `json:"schema_changed"`
+	KeyKind       KeyKind  `json:"key_kind"`
+	KeyColumns    []string `json:"key_columns"`
+	Risk          string   `json:"risk,omitempty"`
 }
 
 type Value struct {
-	Kind string
-	Type string
-	Text string
-	Null bool
+	Kind string `json:"kind"`
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Null bool   `json:"null"`
 }
 
 type DiffRow struct {
-	Table          string
-	Kind           DiffKind
-	Key            string
-	Before         map[string]Value
-	After          map[string]Value
-	ChangedColumns []string
+	Table          string           `json:"table"`
+	Kind           DiffKind         `json:"kind"`
+	Key            string           `json:"key"`
+	Before         map[string]Value `json:"before"`
+	After          map[string]Value `json:"after"`
+	ChangedColumns []string         `json:"changed_columns"`
 }
 
 type Activity struct {

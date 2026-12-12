@@ -25,6 +25,13 @@ const (
 	paletteActionConnectSQLite        keymapAction = "palette_connect_sqlite"
 	paletteActionNewConnection        keymapAction = "palette_new_connection"
 	paletteActionRunQuery             keymapAction = "palette_run_query"
+	paletteActionRunSelection         keymapAction = "palette_run_selection"
+	paletteActionPlan                 keymapAction = "palette_query_plan"
+	paletteActionFavorite             keymapAction = "palette_favorite_sql"
+	paletteActionNewTab               keymapAction = "palette_new_tab"
+	paletteActionNextTab              keymapAction = "palette_next_tab"
+	paletteActionPreviousTab          keymapAction = "palette_previous_tab"
+	paletteActionCloseTab             keymapAction = "palette_close_tab"
 	paletteActionSQLSuggestions       keymapAction = "palette_sql_suggestions"
 	paletteActionRefreshTable         keymapAction = "palette_refresh_table"
 	paletteActionRefreshDatabase      keymapAction = "palette_refresh_database"
@@ -32,7 +39,10 @@ const (
 	paletteActionFilterClipboard      keymapAction = "palette_filter_clipboard"
 	paletteActionClearFilters         keymapAction = "palette_clear_filters"
 	paletteActionCopyCell             keymapAction = "palette_copy_cell"
+	paletteActionCopyRows             keymapAction = "palette_copy_rows"
 	paletteActionFindResultColumn     keymapAction = "palette_find_result_column"
+	paletteActionFindCell             keymapAction = "palette_find_cell"
+	paletteActionCompareRows          keymapAction = "palette_compare_rows"
 	paletteActionCopyColumnName       keymapAction = "palette_copy_column_name"
 	paletteActionExploreRelationships keymapAction = "palette_explore_relationships"
 	paletteActionSortColumn           keymapAction = "palette_sort_column"
@@ -58,6 +68,7 @@ const (
 	commandPaletteProcedure commandPaletteItemKind = "procedure"
 	commandPaletteTrigger   commandPaletteItemKind = "trigger"
 	commandPaletteQuery     commandPaletteItemKind = "recent query"
+	commandPaletteFavorite  commandPaletteItemKind = "favorite query"
 	commandPaletteBackupJob commandPaletteItemKind = "backup job"
 )
 
@@ -114,6 +125,13 @@ var commandPaletteActionSpecs = []commandPaletteActionSpec{
 	{paletteActionUpdates, "Version & Update", "Show the current build, check the latest GitHub release, and install it with checksum verification while preserving the user profile.", "about upgrade latest release current version", "U (Dashboard)"},
 	{paletteActionSQLSuggestions, "Open Smart SQL Suggestions", "Focus Query and show context-ranked SQL, typo-tolerant tables, selected-table columns, and ready read-only query templates.", "autocomplete completion template preview count columns typo", "Ctrl+Space"},
 	{paletteActionRunQuery, "Run Current SQL", "Execute the SQL currently in the Query editor against the active connection.", "execute statement editor", "Enter"},
+	{paletteActionRunSelection, "Run Selected SQL", "Run one highlighted read query. The rest of the draft is never sent.", "execute statement selection editor", "F6"},
+	{paletteActionPlan, "Explain Query Plan", "Show a plan for the selection or a single read draft, without ANALYZE.", "index scan explain sql performance", "F7"},
+	{paletteActionFavorite, "Save / Remove SQL Favorite", "Save the full draft locally for this connection, or remove the matching favorite. Does not run SQL.", "bookmark favourite snippet pin saved query", "F8"},
+	{paletteActionNewTab, "New SQL Tab", "Open a blank draft on this database. Results stay visible.", "query buffer editor", "F2"},
+	{paletteActionNextTab, "Next SQL Tab", "Switch to the next draft without running it.", "query buffer editor", "F3"},
+	{paletteActionPreviousTab, "Previous SQL Tab", "Switch to the previous draft without running it.", "query buffer editor", "Shift+F3"},
+	{paletteActionCloseTab, "Close SQL Tab", "Close the current draft. Nonempty tabs ask before discarding.", "query buffer editor", "F4"},
 	{paletteActionRefreshTable, "Refresh Current Table", "Reload the active table page without blocking the interface; Esc cancels safely.", "reload data rows", "F5"},
 	{paletteActionRefreshDatabase, "Refresh Database Objects and Data", "Reload tables and objects, then reload the active table with cancellable progress.", "full reload schema sidebar", "Ctrl+F5"},
 	{paletteActionToggleTablePin, "Pin / Unpin Selected Table", "Move the selected sidebar table into or out of the persistent pinned section for this database connection.", "favorite favourite top sidebar table", "Space (Tables)"},
@@ -124,9 +142,12 @@ var commandPaletteActionSpecs = []commandPaletteActionSpec{
 	{paletteActionFilterClipboard, "Filter Column by Clipboard", "Apply or update equality on the selected column using the copied value; SQL NULL becomes IS NULL.", "paste value cross table lookup", "V"},
 	{paletteActionClearFilters, "Clear All Active Filters", "Remove every active table predicate and reload the first page.", "reset where predicates", "Esc"},
 	{paletteActionCopyCell, "Copy Selected Cell", "Copy the complete selected cell value, even when its visible preview is shortened.", "clipboard full raw value", "C"},
+	{paletteActionCopyRows, "Copy Rows as JSON, CSV or Markdown", "Preview and copy marked rows, or the current record when none are marked.", "clipboard yank table records", "Y (Results)"},
 	{paletteActionExploreRelationships, "Explore Related Rows", "Open parent or child rows using every component of a declared key; repeat across a chain and use Backspace to return.", "relationship parent child join reference navigation composite chain", "F"},
 	{paletteActionSortColumn, "Sort by Selected Column", "Toggle the sort order. Table browsing sorts on the server; manual SQL results sort the loaded rows.", "order ascending descending", "S"},
 	{paletteActionOpenRowDetail, "Open Row Inspector", "Read and copy full values from the selected row, including multiline text, SQL NULL, and binary data.", "details inspect record full json blob", "Enter"},
+	{paletteActionFindCell, "Find in Loaded Results", "Search complete values across this grid. Use n and N to jump between matches.", "search data page cell text value", "Ctrl+F"},
+	{paletteActionCompareRows, "Compare Two Rows", "Mark one row with Space and move to another, or mark both. Compare every column side by side.", "diff results values selection", "D (Results)"},
 	{paletteActionFitResultColumns, "Fit Result Columns", "Size columns to the loaded page with a cap for long values. Table widths are remembered.", "fit resize width compact columns data grid", "A (Results)"},
 	{paletteActionNextPage, "Go to Next Result Page", "Load the next bounded page of the active table with cancellable progress.", "pagination forward", "PgDn / ]"},
 	{paletteActionPreviousPage, "Go to Previous Result Page", "Return to the previous bounded page of the active table.", "pagination back", "PgUp / ["},
@@ -380,6 +401,9 @@ func (a *App) buildCommandPaletteItems() []commandPaletteItem {
 	items := make([]commandPaletteItem, 0, len(commandPaletteActionSpecs)+connectionCount+len(a.tableIdentifiers)+len(a.databaseObjects)+commandPaletteQueryLimit)
 	for index, spec := range commandPaletteActionSpecs {
 		shortcut := spec.shortcut
+		if a.keymap != nil && a.keymap.actionByBinding[strings.ToLower(shortcut)] != "" {
+			shortcut = ""
+		}
 		if shortcut == "" {
 			shortcut = a.effectiveActionShortcut(spec.action)
 		}
@@ -476,6 +500,17 @@ func (a *App) buildCommandPaletteItems() []commandPaletteItem {
 
 	if a.historyMgr != nil {
 		if connectionKey, ok := a.activeConnectionKey(); ok {
+			favorites, _ := a.historyMgr.Favorites(connectionKey)
+			for i, entry := range favorites {
+				items = append(items, commandPaletteItem{
+					id:          fmt.Sprintf("favorite:%d", i),
+					kind:        commandPaletteFavorite,
+					title:       truncateForDisplay(compactSQL(entry.SQL), 100),
+					description: "Load this saved draft without running it:\n\n" + entry.SQL,
+					keywords:    "favorite favourite saved sql snippet bookmark",
+					query:       entry.SQL,
+				})
+			}
 			entries := a.historyMgr.Entries(connectionKey)
 			sort.SliceStable(entries, func(i, j int) bool {
 				return entries[i].Timestamp.After(entries[j].Timestamp)
@@ -754,7 +789,7 @@ func (a *App) commandPaletteStartMatches(items []commandPaletteItem, limit int) 
 		if hasSelectedRow {
 			suggested = append(suggested, paletteActionOpenRowDetail)
 		}
-		suggested = append(suggested, paletteActionFindResultColumn, paletteActionFitResultColumns)
+		suggested = append(suggested, paletteActionFindResultColumn, paletteActionFitResultColumns, paletteActionFindCell, paletteActionCompareRows)
 		if a.isTableResultActive() {
 			suggested = append(suggested, paletteActionFilterColumn)
 			if hasSelectedRow {
@@ -762,7 +797,7 @@ func (a *App) commandPaletteStartMatches(items []commandPaletteItem, limit int) 
 			}
 		}
 	case a.queryInput != nil && a.paletteReturnFocus == a.queryInput:
-		suggested = []keymapAction{paletteActionSQLSuggestions, actionHistory}
+		suggested = []keymapAction{paletteActionSQLSuggestions, actionHistory, paletteActionNewTab}
 		if strings.TrimSpace(a.queryInput.GetText()) != "" {
 			suggested = append(suggested, paletteActionRunQuery)
 		}
@@ -1101,6 +1136,8 @@ func commandPaletteCategoryTag(kind commandPaletteItemKind) string {
 		return "[#ffb496]TRIGGER[-]"
 	case commandPaletteQuery:
 		return "[#a6adc8]RECENT SQL[-]"
+	case commandPaletteFavorite:
+		return "[#f9e2af]FAVORITE[-]"
 	case commandPaletteBackupJob:
 		return "[#a6e3a1]BACKUP[-]"
 	default:
@@ -1118,7 +1155,7 @@ func (a *App) executeCommandPaletteItem(item commandPaletteItem) {
 		a.openCommandPaletteColumn(item.objectName, item.columnName)
 	case commandPaletteView, commandPaletteFunction, commandPaletteProcedure, commandPaletteTrigger:
 		a.openCommandPaletteDatabaseObject(item.objectType, item.objectName)
-	case commandPaletteQuery:
+	case commandPaletteQuery, commandPaletteFavorite:
 		a.loadCommandPaletteQuery(item.query)
 	case commandPaletteBackupJob:
 		a.showBackupCenter()
@@ -1187,8 +1224,19 @@ func (a *App) executeCommandPaletteAction(action keymapAction, title string) {
 		a.pages.SwitchToPage("main")
 		a.clearResultRowSelection()
 		a.setFocusWithColor(a.results)
+	case paletteActionNewTab, paletteActionNextTab, paletteActionPreviousTab, paletteActionCloseTab:
+		a.showCommandPaletteWorkspace(a.queryInput)
+		a.runQueryTabAction(map[keymapAction]string{
+			paletteActionNewTab: "new", paletteActionNextTab: "next",
+			paletteActionPreviousTab: "previous", paletteActionCloseTab: "close",
+		}[action])
+	case paletteActionRunSelection, paletteActionPlan, paletteActionFavorite:
+		a.showCommandPaletteWorkspace(a.queryInput)
+		a.runQueryTabAction(map[keymapAction]string{
+			paletteActionRunSelection: "selection", paletteActionPlan: "plan", paletteActionFavorite: "favorite",
+		}[action])
 	case paletteActionRunQuery:
-		a.pages.SwitchToPage("main")
+		a.showCommandPaletteWorkspace(a.queryInput)
 		query := strings.TrimSpace(a.queryInput.GetText())
 		if query == "" {
 			a.ShowAlert(fmt.Sprintf("%s No query to execute.\n\nType SQL in the Query panel first.", iconInfo), "main")
@@ -1213,6 +1261,12 @@ func (a *App) executeCommandPaletteAction(action keymapAction, title string) {
 	case paletteActionFindResultColumn:
 		a.showCommandPaletteWorkspace(a.results)
 		a.focusResultColumnHeader()
+	case paletteActionFindCell:
+		a.showCommandPaletteWorkspace(a.results)
+		a.showResultFind()
+	case paletteActionCompareRows:
+		a.showCommandPaletteWorkspace(a.results)
+		a.compareLoadedRows()
 	case paletteActionCopyColumnName:
 		a.showCommandPaletteWorkspace(a.results)
 		a.copySelectedResultColumnName()
@@ -1225,6 +1279,9 @@ func (a *App) executeCommandPaletteAction(action keymapAction, title string) {
 	case paletteActionClearFilters:
 		a.showCommandPaletteWorkspace(a.results)
 		a.clearResultFilterAndReload()
+	case paletteActionCopyRows:
+		a.showCommandPaletteWorkspace(a.results)
+		a.showRowCopy()
 	case paletteActionCopyCell:
 		a.showCommandPaletteWorkspace(a.results)
 		a.copyCurrentResultCell()
@@ -1266,11 +1323,13 @@ func commandPaletteActionNeedsConnection(action keymapAction) bool {
 	case actionFocusTables, actionFocusQuery, actionFocusResults, actionFullscreen,
 		actionBackup, actionExportCSV, actionHistory, actionImportDump,
 		actionInspectSchema, actionSelectAll, actionClearSelection,
-		paletteActionRunQuery, paletteActionSQLSuggestions, paletteActionRefreshTable, paletteActionRefreshDatabase,
+		paletteActionNewTab, paletteActionNextTab, paletteActionPreviousTab, paletteActionCloseTab,
+		paletteActionRunQuery, paletteActionRunSelection, paletteActionPlan, paletteActionFavorite,
+		paletteActionSQLSuggestions, paletteActionRefreshTable, paletteActionRefreshDatabase,
 		paletteActionToggleTablePin, paletteActionCopyTableName,
-		paletteActionFindResultColumn, paletteActionCopyColumnName,
+		paletteActionFindResultColumn, paletteActionCopyColumnName, paletteActionFindCell, paletteActionCompareRows,
 		paletteActionFilterColumn, paletteActionFilterClipboard, paletteActionClearFilters,
-		paletteActionCopyCell, paletteActionExploreRelationships, paletteActionSortColumn,
+		paletteActionCopyCell, paletteActionCopyRows, paletteActionExploreRelationships, paletteActionSortColumn,
 		paletteActionOpenRowDetail, paletteActionFitResultColumns, paletteActionNextPage, paletteActionPreviousPage,
 		paletteActionFirstPage, paletteActionLastPage:
 		return true
@@ -1339,8 +1398,5 @@ func (a *App) loadCommandPaletteQuery(query string) {
 	if strings.TrimSpace(query) == "" || !a.commandPaletteRequireConnection("Loading a recent query") {
 		return
 	}
-	a.pages.SwitchToPage("main")
-	a.queryInput.SetText(query, true)
-	a.setFocusWithColor(a.queryInput)
-	a.flashStatus(fmt.Sprintf("[green]%s Recent query loaded[-]", iconSuccess), a.currentResultRowCount(), 1400*time.Millisecond)
+	a.openSavedSQL(query)
 }

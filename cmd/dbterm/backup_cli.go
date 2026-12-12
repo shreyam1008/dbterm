@@ -17,6 +17,7 @@ import (
 
 	"github.com/shreyam1008/dbterm/internal/appdirs"
 	backupcore "github.com/shreyam1008/dbterm/internal/backup"
+	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/osservice"
 	"github.com/shreyam1008/dbterm/internal/processinfo"
@@ -48,6 +49,8 @@ func runBackupCommand(args []string) error {
 		return backupStatusCommand(args[1:])
 	case "inspect":
 		return backupInspectCommand(args[1:])
+	case "compare":
+		return backupCompareCommand(args[1:])
 	case "restore":
 		return backupRestoreCommand(args[1:])
 	case "keygen":
@@ -438,6 +441,69 @@ func backupInspectCommand(args []string) error {
 	}
 	for _, warning := range inspection.Warnings {
 		fmt.Printf("Warning: %s\n", warning)
+	}
+	return nil
+}
+
+func backupCompareCommand(args []string) error {
+	fs := flag.NewFlagSet("backup compare", flag.ContinueOnError)
+	identity := fs.String("identity", "", "age identity file for both backups")
+	maxGiB := fs.Uint64("max-decoded-gib", 1, "maximum decoded size in GiB per layer")
+	jsonOutput := fs.Bool("json", false, "print summary as JSON")
+	rows := fs.Bool("rows", false, "stream changed row values as JSON Lines after the JSON summary")
+	if err := fs.Parse(args); err != nil {
+		return ignoreFlagHelp(err)
+	}
+	if fs.NArg() != 2 || (*rows && *jsonOutput) {
+		return fmt.Errorf("usage: dbterm backup compare [--json | --rows] <before> <after>")
+	}
+	limit, err := maxDecodedBytesFromGiB(*maxGiB)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "dbterm-compare-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	store, err := profiler.OpenStore(filepath.Join(dir, "report.db"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	report, err := backupcore.CompareImages(ctx, store, fs.Arg(0), fs.Arg(1),
+		backupcore.InspectOptions{AgeIdentityPath: *identity, MaxDecodedBytes: limit}, nil)
+	if err != nil {
+		return err
+	}
+	tables, err := store.TableSummaries(ctx, report.ID)
+	if err != nil {
+		return err
+	}
+	if *jsonOutput || *rows {
+		enc := json.NewEncoder(os.Stdout)
+		if err := enc.Encode(map[string]any{"engine": report.Engine, "before_after": report.Name, "evidence": report.ConnectionLabel,
+			"inserted": report.Inserted, "updated": report.Updated, "deleted": report.Deleted,
+			"schema_changes": report.SchemaChanges, "tables": tables}); err != nil {
+			return err
+		}
+		if *rows {
+			for _, table := range tables {
+				if err := store.WalkDiffRows(ctx, report.ID, table.Name, func(row profiler.DiffRow) error {
+					return enc.Encode(row)
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	fmt.Printf("%s\n%s\n%d inserted · %d updated · %d deleted · %d schema changes\n",
+		report.Name, report.ConnectionLabel, report.Inserted, report.Updated, report.Deleted, report.SchemaChanges)
+	for _, table := range tables {
+		fmt.Printf("  %q  +%d  ~%d  -%d  schema=%t  key=%s\n", table.Name, table.Inserted, table.Updated, table.Deleted, table.SchemaChanged, table.KeyKind)
 	}
 	return nil
 }
@@ -1171,6 +1237,7 @@ func printBackupHelp() {
     dbterm backup files <list|add|remove>
     dbterm backup prune --yes <job-id|name>
     dbterm backup inspect [--identity key.txt] [--max-decoded-gib N] <backup-file>
+    dbterm backup compare [--identity key.txt] [--max-decoded-gib N] [--json | --rows] <before-image> <after-image>
     dbterm backup restore --connection <id|name> [--identity key.txt] [--mode merge|clean] [--restore-files LABEL=PATH] --yes <backup-file>
     dbterm backup status [--json]
     dbterm backup service <install|uninstall|start|stop|restart|enable|disable|status> [--user|--system]

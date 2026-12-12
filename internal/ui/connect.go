@@ -23,12 +23,15 @@ func (a *App) activateConnection(db *sql.DB, cfg *config.ConnectionConfig) {
 	a.dbType = cfg.Type
 	a.dbName = cfg.Name
 	a.activeConn = cloneConnectionConfig(cfg)
+	if cfg.Type == config.DuckDB {
+		a.activeConn.ReadOnly = true
+	}
 	if a.store != nil {
 		if index := a.store.ConnectionIndex(cfg.ID); index >= 0 {
 			a.activeProfile = cloneConnectionConfig(&a.store.Connections[index])
 		}
 	}
-	a.setQueryDraft(a.queryDrafts[draftKey(cfg)])
+	a.restoreQueryDraft(cfg)
 }
 
 // Every store mutation reloads the whole file. Compare with the login captured
@@ -88,6 +91,7 @@ const (
 	connLabelDatabase    = "Default Database (optional)"
 	connLabelSSLMode     = "SSL Mode (PostgreSQL)"
 	connLabelFilePath    = "File Path (SQLite)"
+	connLabelDuckPath    = "File Path (DuckDB)"
 	connLabelAuthToken   = "Auth Token"
 	connLabelAccountID   = "Account ID"
 	connLabelDatabaseID  = "Database ID (UUID)"
@@ -193,6 +197,9 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, c
 	form := tview.NewForm()
 
 	dbTypes := []string{"PostgreSQL", "MySQL", "SQLite", "Turso", "Cloudflare D1"}
+	if database.DuckDBAvailable || (initialConn != nil && initialConn.Type == config.DuckDB) {
+		dbTypes = append(dbTypes, "DuckDB")
+	}
 	initialType := 0
 	nameDefault := ""
 	hostDefault, portDefault, userDefault, passDefault, dbDefault, fileDefault := "localhost", "5432", "", "", "", ""
@@ -210,6 +217,8 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, c
 			initialType = 3
 		case config.CloudflareD1:
 			initialType = 4
+		case config.DuckDB:
+			initialType = 5
 		}
 		hostDefault = initialConn.Host
 		portDefault = initialConn.Port
@@ -243,6 +252,10 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, c
 	}
 
 	removeDynamicFields := func() {
+		if idx := form.GetFormItemIndex(connLabelDuckPath); idx >= 0 {
+			fieldValues[connFieldFilePath] = formInputValueByLabel(form, connLabelDuckPath)
+			form.RemoveFormItem(idx)
+		}
 		// Preserve latest typed values before rebuilding type-specific fields.
 		for _, key := range dynamicConnectFields {
 			if form.GetFormItemIndex(connectFieldLabel(key)) >= 0 {
@@ -306,12 +319,16 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, c
 		previousType := currentTypeName
 		if previousType == "SQLite" {
 			sqliteGuard = guard.IsChecked()
-		} else {
+		} else if previousType != "DuckDB" {
 			otherGuard = guard.IsChecked()
 		}
 		currentTypeName = typeName
 		guard.SetLabel(connLabelReadOnly).SetChecked(otherGuard)
+		guard.SetDisabled(typeName == "DuckDB")
 		switch typeName {
+		case "DuckDB":
+			guard.SetLabel(connLabelSQLiteGuard).SetChecked(true)
+			form.AddInputField(connLabelDuckPath, fieldValues[connFieldFilePath], 0, nil, nil)
 		case "SQLite":
 			guard.SetLabel(connLabelSQLiteGuard).SetChecked(sqliteGuard)
 			addSQLiteFields()
@@ -590,6 +607,15 @@ func (a *App) buildConfigFromForm(form *tview.Form) *config.ConnectionConfig {
 
 	// ── Validation ──
 	switch dbType {
+	case config.DuckDB:
+		path := formInputValueByLabel(form, connLabelDuckPath)
+		absolute, err := filepath.Abs(path)
+		if err != nil || path == "" || path == ":memory:" || strings.ContainsAny(path, "?#%") {
+			a.ShowAlert("Choose an existing local DuckDB file without ?, # or % in its path.", "connectModal")
+			return nil
+		}
+		cfg.FilePath, cfg.ReadOnly = absolute, true
+		setFormInputValueByLabel(form, connLabelDuckPath, absolute)
 	case config.SQLite:
 		if cfg.FilePath == "" {
 			a.ShowAlert(fmt.Sprintf("%s Enter the path of a SQLite file.\n\nExample: /home/user/data.db", iconInfo), "connectModal")
@@ -652,6 +678,8 @@ func dbTypeFromName(typeName string) config.DBType {
 		return config.MySQL
 	case "SQLite":
 		return config.SQLite
+	case "DuckDB":
+		return config.DuckDB
 	case "Turso":
 		return config.Turso
 	case "Cloudflare D1":
@@ -663,6 +691,8 @@ func dbTypeFromName(typeName string) config.DBType {
 
 func connectFooterText(width int, dbType config.DBType) string {
 	switch dbType {
+	case config.DuckDB:
+		return footerTextThatFits(width, " [yellow]Esc[-] Back · DuckDB · Close writers first · External access disabled", " [yellow]Esc[-] Back · Read-only · Close writers first")
 	case config.SQLite:
 		return footerTextThatFits(width, "[yellow]Tab[-] Next  │  [yellow]Esc[-] Back  │  Test never creates a file",
 			"[yellow]Esc[-] Back  ·  Test never creates a file", "[yellow]Esc[-] Back")

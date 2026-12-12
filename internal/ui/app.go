@@ -109,8 +109,11 @@ type App struct {
 	loadingReturns        map[uint64]loadingReturnState
 	results               *tview.Table
 	resultCaption         resultCaption
+	resultFind            string
 	queryInput            *tview.TextArea
-	queryDrafts           map[queryDraftKey]string
+	queryDrafts           map[queryDraftKey]queryNotebook
+	notebook              queryNotebook
+	queryTabBar           *actionBar
 	sqlCompletionView     *tview.Table
 	sqlCompletionState    sqlCompletionState
 	sqlCompletionCatalog  sqlCompletionCatalog
@@ -278,16 +281,9 @@ func (a *App) setupUI() {
 	a.app.SetMouseCapture(a.handleWorkspaceMouse)
 
 	// ── Query Input ──
-	a.queryInput = tview.NewTextArea().
-		SetPlaceholder(" Write SQL here  ·  Enter to run  ·  Ctrl+Space for ideas").
-		SetTextStyle(tcell.StyleDefault.Foreground(text).Background(mantle)).
-		SetSelectedStyle(tcell.StyleDefault.Foreground(crust).Background(blue)).
-		SetPlaceholderStyle(tcell.StyleDefault.Foreground(subtext0).Background(mantle))
-	a.queryInput.SetBorder(true).
-		SetTitle(a.workspacePanelTitle(iconQuery, "Query", actionFocusQuery, "")).
-		SetBorderColor(surface1).
-		SetTitleColor(blue).
-		SetBackgroundColor(mantle)
+	a.queryTabBar = newActionBar(a.runQueryTabAction)
+	a.queryInput = a.newQueryEditor()
+	a.notebook.appendEditor(a.queryInput)
 	a.sqlCompletionView = newSQLCompletionView()
 	a.sqlCompletionView.SetMouseCapture(a.handleCompletionMouse)
 
@@ -318,12 +314,25 @@ func (a *App) setupUI() {
 
 	// ── Results table input: sort on 's', key navigation, column width ──
 	a.results.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if event.Key() == tcell.KeyCtrlF {
+			a.showResultFind()
+			return nil
+		}
 		if a.handleResultColumnInput(event) {
 			return nil
 		}
 
 		if shortcut, ok := plainShortcutRune(event); ok {
 			switch shortcut {
+			case 'n':
+				a.findLoadedCell(event.Rune() == 'N')
+				return nil
+			case 'd':
+				a.compareLoadedRows()
+				return nil
+			case 'y':
+				a.showRowCopy()
+				return nil
 			case 'c':
 				a.copyCurrentResultCell()
 				return nil
@@ -417,8 +426,20 @@ func (a *App) setupUI() {
 		}
 	})
 
-	// Execute query on Enter; Shift+Enter or Alt+Enter inserts newline
-	a.queryInput.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+}
+
+func (a *App) newQueryEditor() *tview.TextArea {
+	editor := tview.NewTextArea().
+		SetPlaceholder(" Write SQL here  ·  Enter to run  ·  Ctrl+Space for ideas").
+		SetTextStyle(tcell.StyleDefault.Foreground(text).Background(mantle)).
+		SetSelectedStyle(tcell.StyleDefault.Foreground(crust).Background(blue)).
+		SetPlaceholderStyle(tcell.StyleDefault.Foreground(subtext0).Background(mantle))
+	editor.SetBorder(true).
+		SetTitle(a.workspacePanelTitle(iconQuery, "Query", actionFocusQuery, "")).
+		SetBorderColor(surface1).
+		SetTitleColor(blue).
+		SetBackgroundColor(mantle)
+	editor.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEnter {
 			// Alt+Enter or Shift+Enter = insert newline (let tview handle it)
 			if event.Modifiers()&tcell.ModAlt != 0 || event.Modifiers()&tcell.ModShift != 0 {
@@ -426,7 +447,7 @@ func (a *App) setupUI() {
 			}
 			// Plain Enter = execute query
 			a.hideSQLCompletions()
-			query := a.queryInput.GetText()
+			query := editor.GetText()
 			if query == "" {
 				a.ShowAlert(fmt.Sprintf("%s No query to execute.\n\nType a SQL query and press Enter.", iconInfo), "main")
 				return nil
@@ -436,8 +457,9 @@ func (a *App) setupUI() {
 		}
 		return event
 	})
-	a.queryInput.SetChangedFunc(func() { a.refreshSQLCompletions(false) })
-	a.queryInput.SetMovedFunc(func() { a.refreshSQLCompletions(false) })
+	editor.SetChangedFunc(func() { a.refreshSQLCompletions(false) })
+	editor.SetMovedFunc(func() { a.refreshSQLCompletions(false) })
+	return editor
 }
 
 // updateStatusBar refreshes the bottom status bar with current state
@@ -910,7 +932,7 @@ func (a *App) setupKeyBindings() {
 		// Keep commands scoped to their visible owner. In particular Ctrl+F5
 		// must not replace a form, inspector or pending confirmation.
 		switch page {
-		case pageResultFilter, pageRowDetails, "confirmDelete", "alert":
+		case pageResultFilter, pageRowDetails, pageCloseQueryTab, pageResultFind, pageRowCopy, pageProfilerDiffDetail, pageProfilerCellDetail, pageBackupComparison, "confirmDelete", "alert":
 			return event
 		case pageCommandPalette:
 			if !hasAction || action != actionCommandPalette {
@@ -976,6 +998,10 @@ func (a *App) setupKeyBindings() {
 
 		if page != "main" {
 			return event
+		}
+
+		if !hasAction && a.handleQueryTabKey(event) {
+			return nil
 		}
 
 		// Tab — cycle focus between panels
@@ -1363,6 +1389,7 @@ func (a *App) cleanup() {
 	if a.results != nil {
 		a.results.Clear()
 		a.resultCaption = resultCaption{}
+		a.resultFind = ""
 		a.results.ScrollToBeginning()
 		a.results.Select(0, 0)
 		a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
@@ -1503,6 +1530,11 @@ func (a *App) applyResponsiveLayout(width, height int) {
 	}
 
 	a.rightFlex.SetDirection(tview.FlexRow)
+	if len(a.notebook.tabs) > 1 {
+		a.renderQueryTabs(width)
+		a.rightFlex.AddItem(a.queryTabBar, 1, 0, false)
+		queryHeight = max(3, queryHeight-1)
+	}
 	a.rightFlex.AddItem(a.queryInput, queryHeight, 0, false)
 	completionHeight := 0
 	if a.sqlCompletionState.visible && a.sqlCompletionView != nil {
@@ -1516,6 +1548,9 @@ func (a *App) applyResponsiveLayout(width, height int) {
 		tablesHeight := clamp(height/5, 4, 10)
 		minResultsHeight := 8
 		usedHeight := tablesHeight + queryHeight + completionHeight
+		if len(a.notebook.tabs) > 1 {
+			usedHeight++
+		}
 		if remaining := (height - 2) - usedHeight; remaining < minResultsHeight {
 			reduceBy := min(minResultsHeight-remaining, tablesHeight-3)
 			if reduceBy > 0 {
@@ -1557,7 +1592,9 @@ func (a *App) statusActionText(width int) string {
 		if a.sqlCompletionState.visible {
 			return fitActions(available, "↑/↓ Choose", actionHint("insert", "Tab/Enter", "Insert"), actionHint("close", "Esc", "Close"))
 		}
-		return fitActions(available, "[#f9e2af]Enter[-] Run", actionHint("suggest", "Ctrl+Space", "Suggest"),
+		return fitActions(available, "[#f9e2af]Enter[-] Run all", a.tabHint("selection", "F6", "Run selection"), a.tabHint("new", "F2", "New tab"),
+			a.tabHint("next", "F3", "Next"), a.tabHint("close", "F4", "Close"), a.tabHint("plan", "F7", "Plan"),
+			a.tabHint("favorite", "F8", "Favorite"), actionHint("suggest", "Ctrl+Space", "Suggest"),
 			actionHint("tables", "Esc", "Tables"), "[#f9e2af]Shift+Enter[-] New line",
 			actionHint("history", a.effectiveActionShortcut(actionHistory), "History"))
 	}
@@ -1613,8 +1650,18 @@ func (a *App) statusActionText(width int) string {
 		return fitActions(available, find, actionHint("data", "↓/Enter", "Data"), filter,
 			actionHint("column", "Shift+C", "Copy name"), tables, "Double-click to sort")
 	}
+	compare := ""
+	if marks := a.selectedResultRowCount(); marks == 1 || marks == 2 {
+		compare = actionHint("compare", "D", "Compare")
+	}
+	find := actionHint("find", "Ctrl+F", "Find")
+	if a.resultFind != "" {
+		find = actionHint("find-next", "n/N", "Match")
+	} else if a.keymap != nil && a.keymap.actionByBinding["ctrl+f"] != "" {
+		find = ""
+	}
 	return fitActions(available, actionHint("inspect", "Enter", "Inspect row"), actionHint("copy", "C", "Copy"),
-		filter, clear, prev, next, actionHint("sort", "S", "Sort"), actionHint("fit", "A", "Fit"),
+		compare, filter, clear, prev, next, find, actionHint("sort", "S", "Sort"), actionHint("copy-rows", "Y", "Copy rows"), actionHint("fit", "A", "Fit"),
 		actionHint("export", a.effectiveActionShortcut(actionExportCSV), "CSV"), related, expand,
 		actionHint("select", "Space", "Select"))
 }

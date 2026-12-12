@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/shreyam1008/dbterm/internal/appdirs"
 )
@@ -26,6 +27,43 @@ func DefaultConfigFile(name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, name), nil
+}
+
+// LockConfigFile serializes a read-modify-write of a private JSON file across
+// processes. Keep the lock file in place so they always lock the same inode.
+func LockConfigFile(configPath string) (func(), error) {
+	path := configPath + ".lock"
+	name := filepath.Base(configPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("prepare directory for %s: %w", name, err)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open %s lock: %w", name, err)
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, fmt.Errorf("%s lock must be a regular file", name)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		locked, err := TryLockFile(file)
+		if err != nil {
+			_ = file.Close()
+			return nil, fmt.Errorf("lock %s: %w", name, err)
+		}
+		if locked {
+			return func() {
+				_ = UnlockFile(file)
+				_ = file.Close()
+			}, nil
+		}
+		if time.Now().After(deadline) {
+			_ = file.Close()
+			return nil, fmt.Errorf("another process is updating %s; retry when it finishes", name)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // LoadJSON loads JSON from path into target.

@@ -24,6 +24,9 @@ func Connect(cfg *config.ConnectionConfig) (*sql.DB, error) {
 // ConnectContext bounds the connection check by both the caller's context and
 // the normal connection timeout.
 func ConnectContext(ctx context.Context, cfg *config.ConnectionConfig) (*sql.DB, error) {
+	if cfg.Type == config.DuckDB {
+		return openDuckDB(ctx, cfg.FilePath)
+	}
 	driver := cfg.DriverName()
 	connStr := cfg.BuildConnString()
 	if cfg.Type == config.SQLite && cfg.ReadOnly {

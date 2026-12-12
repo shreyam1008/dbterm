@@ -2,10 +2,50 @@ package history
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 )
+
+func TestFavoriteSurvivesRotationConcurrentSavesAndFailedRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	open := func() *Manager {
+		m, err := NewManagerAt(path, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	first, second := open(), open()
+	const query = "  SELECT '東京';\n"
+	for i, m := range []*Manager{first, second} {
+		if saved, err := m.ToggleFavorite(fmt.Sprint(i), query); err != nil || !saved {
+			t.Fatalf("favorite %d: saved=%t, %v", i, saved, err)
+		}
+	}
+	for _, sql := range []string{query, "SELECT 2;"} {
+		if err := first.Append("0", sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if saved, err := second.ToggleFavorite("1", query); err != nil || saved {
+		t.Fatalf("remove: saved=%t, %v", saved, err)
+	}
+	reopened := open()
+	if got, err := reopened.Favorites("0"); err != nil || len(got) != 1 || got[0].SQL != query {
+		t.Fatalf("saved SQL lost: %#v, %v", got, err)
+	}
+	if got, err := reopened.Favorites("1"); err != nil || len(got) != 0 {
+		t.Fatalf("removed SQL visible: %#v, %v", got, err)
+	}
+	if err := os.WriteFile(first.favoritesPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.ToggleFavorite("0", "select 2"); err == nil {
+		t.Fatal("overwrote damaged favorites")
+	}
+}
 
 func TestManagerAppendCapAndPersistence(t *testing.T) {
 	t.Parallel()

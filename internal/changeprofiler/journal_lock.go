@@ -10,7 +10,7 @@ import (
 	"github.com/shreyam1008/dbterm/internal/persist"
 )
 
-// lockJournalOperation serializes source-object ownership transitions for every
+// lockJournalOperation serializes capture, recovery and ownership transitions for every
 // handle/process using this local catalog. The file remains in place forever:
 // unlinking an advisory lock lets another process lock a different inode while
 // an existing operation still holds the old one. Kernel locks disappear on exit.

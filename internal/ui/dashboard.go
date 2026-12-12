@@ -409,6 +409,8 @@ func connectionEngineLabels(engine config.DBType) (label, tag string) {
 		return "[#f9e2af]MySQL[-]", "[#f9e2af]MY[-]"
 	case config.SQLite:
 		return "[#a6e3a1]SQLite[-]", "[#a6e3a1]SQLite[-]"
+	case config.DuckDB:
+		return "[#f9e2af]DuckDB[-]", "[#f9e2af]DuckDB[-]"
 	case config.Turso:
 		return "[#94e2d5]Turso[-]", "[#94e2d5]TU[-]"
 	case config.CloudflareD1:
@@ -421,7 +423,7 @@ func connectionEngineLabels(engine config.DBType) (label, tag string) {
 func dashboardConnectionDetail(conn config.ConnectionConfig) string {
 	var detail string
 	switch conn.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		path := conn.FilePath
 		if len(path) > 48 {
 			path = filepath.Base(path) + "  ·  " + filepath.Dir(path)
@@ -562,7 +564,7 @@ func (a *App) runDashboardConnectionChecks(connList *tview.List, conns []config.
 }
 
 func dashboardConnectionReachable(conn config.ConnectionConfig, timeout time.Duration) bool {
-	if conn.Type == config.SQLite {
+	if conn.Type == config.SQLite || conn.Type == config.DuckDB {
 		if !filepath.IsAbs(conn.FilePath) && !strings.HasPrefix(conn.FilePath, "file:") {
 			return false
 		}

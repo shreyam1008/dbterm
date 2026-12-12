@@ -21,13 +21,15 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 	if source == nil {
 		return Anchor{}, fmt.Errorf("source database is required")
 	}
-	if request.Mode == CaptureJournal {
-		release, err := s.lockJournalOperation()
-		if err != nil {
-			return Anchor{}, err
-		}
-		defer release()
+	release, err := s.lockJournalOperation()
+	if err != nil {
+		return Anchor{}, err
 	}
+	defer release()
+	return s.startLocked(ctx, source, request, progress)
+}
+
+func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc) (Anchor, error) {
 	// A second spelling of the same SQLite file (including pre-upgrade
 	// relative paths) must not bypass the catalog's per-connection lock.
 	if request.Engine == config.SQLite {
@@ -51,7 +53,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 			selected = append(selected, plan)
 		}
 	}
-	if len(selected) == 0 {
+	if len(selected) == 0 && !isBackupPair(request.ConnectionKey) {
 		return Anchor{}, fmt.Errorf("select at least one table")
 	}
 	id, err := newID()
@@ -83,6 +85,9 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 			return Anchor{}, fmt.Errorf("revalidate table %s: %w", reviewed.Name, inspectErr)
 		}
 		plan.Included = true
+		if isBackupPair(request.ConnectionKey) {
+			usePortableIdentity(&plan)
+		}
 		fresh = append(fresh, plan)
 		if progress != nil {
 			progress(Progress{Phase: "validating", Table: reviewed.Name, TableIndex: index + 1, TableCount: len(selected), Percent: (index + 1) * 100 / len(selected)})
@@ -106,7 +111,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 
 	for _, plan := range selected {
 		if err := ctx.Err(); err != nil {
-			_ = s.DeleteAnchor(context.Background(), id)
+			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, err
 		}
 		if progress != nil {
@@ -118,11 +123,11 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		}
 		count, err := s.captureBaselineTable(ctx, queryer, anchor, plan, tableProgress)
 		if err != nil {
-			_ = s.DeleteAnchor(context.Background(), id)
+			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, fmt.Errorf("capture %s: %w", plan.Name, err)
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE profiler_tables SET baseline_rows = ? WHERE anchor_id = ? AND table_name = ?`, count, id, plan.Name); err != nil {
-			_ = s.DeleteAnchor(context.Background(), id)
+			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, err
 		}
 		if progress != nil {
@@ -130,7 +135,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		}
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET status = 'active' WHERE id = ? AND status = 'capturing'`, id); err != nil {
-		_ = s.DeleteAnchor(context.Background(), id)
+		_ = s.deleteAnchorLocked(context.Background(), id)
 		return Anchor{}, err
 	}
 	anchor.Status = StatusActive
@@ -184,7 +189,7 @@ func beginSnapshot(ctx context.Context, db *sql.DB, engine config.DBType) (Query
 	case config.PostgreSQL, config.MySQL:
 		options.Isolation = sql.LevelRepeatableRead
 		options.ReadOnly = true
-	case config.SQLite, config.Turso:
+	case config.SQLite, config.Turso, config.DuckDB:
 		options = nil
 	}
 	tx, err := db.BeginTx(ctx, options)
@@ -259,7 +264,20 @@ func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, p
 		selectColumns = append(selectColumns, sqliteRowIDAlias(plan.Columns)+` AS "__dbterm_rowid"`)
 	}
 	for _, column := range plan.Columns {
-		selectColumns = append(selectColumns, quoteName(engine, column.Name))
+		name := quoteName(engine, column.Name)
+		expr := name
+		if engine == config.DuckDB {
+			// Keep exact decimals, UUIDs and timestamp precision, and avoid
+			// lossy formatting of driver-specific nested values (e.g. [a b]).
+			switch {
+			case strings.HasPrefix(column.Type, "STRUCT("), strings.HasPrefix(column.Type, "MAP("),
+				strings.HasPrefix(column.Type, "UNION("), strings.HasSuffix(column.Type, "]"):
+				expr = "CAST(to_json(" + name + ") AS VARCHAR) AS " + name
+			case column.Type != "BLOB" && column.Type != "DOUBLE" && column.Type != "FLOAT":
+				expr = "CAST(" + name + " AS VARCHAR) AS " + name
+			}
+		}
+		selectColumns = append(selectColumns, expr)
 	}
 	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selectColumns, ", "), quoteIdentifier(engine, plan.Name))
 	if plan.KeyKind != KeyFullRow && len(plan.KeyColumns) > 0 {

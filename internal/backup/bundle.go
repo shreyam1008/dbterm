@@ -400,6 +400,8 @@ func validateBundleDatabaseEngineFormat(engine config.DBType, format string) err
 		valid = format == string(FormatMySQLSQL)
 	case config.SQLite:
 		valid = format == string(FormatSQLiteDatabase) || format == string(FormatSQLiteSQL)
+	case config.DuckDB:
+		valid = format == string(FormatDuckDB)
 	case config.Turso, config.CloudflareD1:
 		valid = format == string(FormatSQLiteSQL)
 	default:

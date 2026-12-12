@@ -61,7 +61,10 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	t.Cleanup(screen.Fini)
 	a.showProfilerReport(anchor)
 	container := a.pages.GetPage(pageProfilerReport).(*tview.Flex)
-	body := container.GetItem(0).(*tview.Flex)
+	if heading := container.GetItem(0).(*tview.TextView).GetText(true); !strings.Contains(heading, "~426") || !strings.Contains(heading, "Report review") {
+		t.Fatalf("missing all-table totals or checkpoint name: %s", heading)
+	}
+	body := container.GetItem(1).(*tview.Flex)
 	list, grid := body.GetItem(0).(*tview.List), body.GetItem(1).(*tview.Table)
 	if grid.GetRowCount() != profilerReportPageSize+1 || !strings.Contains(grid.GetTitle(), "1–200 of 425") {
 		t.Fatalf("first page: rows=%d title=%s", grid.GetRowCount(), grid.GetTitle())

@@ -757,6 +757,10 @@ func verifyUnwrappedCopyFormat(prefix []byte, manifest ArtifactManifest) error {
 		if err := validateSQLiteHeader(prefix, manifest.SizeBytes); err != nil {
 			return fmt.Errorf("copied artifact is not the SQLite database recorded by its manifest: %w", err)
 		}
+	case config.DuckDB:
+		if !hasDuckDBHeader(prefix, manifest.SizeBytes) {
+			return fmt.Errorf("copied artifact is not the DuckDB database recorded by its manifest")
+		}
 	case config.MySQL:
 		format, engine, _, _, _ := detectSQL(prefix)
 		if format != FormatMySQLSQL || engine != config.MySQL {

@@ -70,8 +70,10 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("protect change profiler store: %w", err)
 	}
+	// A backup pair has no live connection to resume. A crash between its
+	// baseline and scan must not advertise the baseline as an active capture.
 	if _, err := db.Exec(`UPDATE profiler_anchors SET status = 'failed', error = 'dbterm stopped before this operation completed'
-		WHERE status IN ('capturing', 'comparing')`); err != nil {
+		WHERE status IN ('capturing', 'comparing') OR (status = 'active' AND connection_key GLOB ?)`, backupPairPrefix+"*"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("recover interrupted change profiler operations: %w", err)
 	}
@@ -336,6 +338,10 @@ func (s *Store) DeleteAnchor(ctx context.Context, id string) error {
 		return err
 	}
 	defer release()
+	return s.deleteAnchorLocked(ctx, id)
+}
+
+func (s *Store) deleteAnchorLocked(ctx context.Context, id string) error {
 	var pending bool
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions WHERE anchor_id=?),0)`, id).Scan(&pending); err != nil {
 		return err
@@ -409,21 +415,37 @@ func (s *Store) ListDiffRowsPage(ctx context.Context, anchorID, table string, of
 	if limit <= 0 || limit > 5000 {
 		limit = 1000
 	}
+	var result []DiffRow
+	err := s.walkDiffRows(ctx, anchorID, table, offset, limit, func(row DiffRow) error {
+		result = append(result, row)
+		return nil
+	})
+	return result, err
+}
+
+// WalkDiffRows uses a single cursor rather than progressively deeper OFFSET
+// queries. The visitor must not reenter this single-connection store.
+func (s *Store) WalkDiffRows(ctx context.Context, anchorID, table string, visit func(DiffRow) error) error {
+	return s.walkDiffRows(ctx, anchorID, table, 0, -1, visit)
+}
+
+func (s *Store) walkDiffRows(ctx context.Context, anchorID, table string, offset, limit int, visit func(DiffRow) error) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT kind, key_blob, before_blob, after_blob, changed_columns_json
 		FROM profiler_diff_rows WHERE anchor_id = ? AND table_name = ? ORDER BY kind, key_hash, key_blob LIMIT ? OFFSET ?`, anchorID, table, limit, offset)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	var result []DiffRow
 	for rows.Next() {
 		row, err := scanDiffRow(rows, table)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		result = append(result, row)
+		if err := visit(row); err != nil {
+			return err
+		}
 	}
-	return result, rows.Err()
+	return rows.Err()
 }
 
 func scanDiffRow(scanner rowScanner, table string) (DiffRow, error) {

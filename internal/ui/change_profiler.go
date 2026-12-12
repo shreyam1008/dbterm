@@ -68,7 +68,7 @@ func (a *App) showChangeProfiler() {
 			active++
 		}
 	}
-	header.SetText(fmt.Sprintf("\n[::b][#cba6f7]Change Profiler · Checkpoints[-][-]\n[#a6adc8]%d saved  │  %d active  │  incremental journals or explicit snapshots[-]", len(anchors), active))
+	header.SetText(fmt.Sprintf("\n[::b][#cba6f7]Change Profiler · Checkpoints[-][-]\n[#a6adc8]%d saved  │  %d active  │  [yellow]B[-] Compare backups", len(anchors), active))
 
 	list := tview.NewList().ShowSecondaryText(true).SetSelectedFocusOnly(true)
 	list.SetBorder(true).SetTitle(fmt.Sprintf(" Anchors (%d) ", len(anchors))).SetTitleColor(mauve).SetBorderColor(surface1)
@@ -106,7 +106,7 @@ func (a *App) showChangeProfiler() {
 	updateDetail := func(index int) {
 		detail.ScrollToBeginning()
 		if index < 0 || index >= len(anchors) {
-			detail.SetText(" [#89b4fa]N[-] starts a named anchor on the current database.\n [#a6adc8]Risky or keyless tables require explicit selection before capture.[-]")
+			detail.SetText(" [#89b4fa]N[-] starts a named anchor on the current database.\n [#a6adc8]Risky or keyless tables require explicit selection before capture.[-]\n\n [#89b4fa]B[-] compares two " + comparableEngines() + " backups without connecting or restoring.")
 			return
 		}
 		anchor := anchors[index]
@@ -207,6 +207,9 @@ func (a *App) showChangeProfiler() {
 			return event
 		}
 		switch shortcut {
+		case 'b':
+			a.showBackupComparison()
+			return nil
 		case 'n':
 			for _, anchor := range anchors {
 				if anchor.Status == profiler.StatusActive && anchor.CaptureMode == profiler.CaptureSnapshot && a.legacySQLiteCheckpoint(anchor) {
@@ -277,16 +280,14 @@ func (a *App) showProfilerNameForm(anchorID string) {
 	form.SetBackgroundColor(bg)
 	form.SetFieldBackgroundColor(mantle).SetFieldTextColor(text).SetLabelColor(text)
 	form.AddInputField("Name", defaultName, 48, nil, nil)
+	cfg := a.currentConnectionConfig()
+	canJournal := profiler.SupportsJournal(a.dbType) && (cfg == nil || !cfg.ReadOnly)
 	if anchorID == "" {
 		options := []string{"Snapshot comparison (full reads)"}
-		initialOption := 0
-		if profiler.SupportsJournal(a.dbType) {
+		if canJournal {
 			options = []string{"Incremental journal (source objects)", "Snapshot comparison (full reads)"}
-			if cfg := a.currentConnectionConfig(); cfg != nil && cfg.ReadOnly {
-				initialOption = 1
-			}
 		}
-		form.AddDropDown("Capture", options, initialOption, nil)
+		form.AddDropDown("Capture", options, 0, nil)
 	}
 	submitLabel := "Save"
 	if anchorID == "" {
@@ -309,7 +310,7 @@ func (a *App) showProfilerNameForm(anchorID string) {
 		}
 		a.pages.RemovePage(pageProfilerName)
 		mode := profiler.CaptureSnapshot
-		if profiler.SupportsJournal(a.dbType) {
+		if canJournal {
 			index, _ := form.GetFormItemByLabel("Capture").(*tview.DropDown).GetCurrentOption()
 			if index == 0 {
 				mode = profiler.CaptureJournal
@@ -634,6 +635,10 @@ func (a *App) runProfilerStart(name string, plans []profiler.TablePlan, modes ..
 	if len(modes) > 0 {
 		mode = modes[0]
 	}
+	if cfg := a.currentConnectionConfig(); mode == profiler.CaptureJournal && cfg != nil && cfg.ReadOnly {
+		a.ShowAlert("Read-only connections support snapshot comparison only.", pageChangeProfiler)
+		return
+	}
 	target := a.checkpointTarget()
 	if target.ConnectionKey == "" || a.db == nil {
 		a.ShowAlert(fmt.Sprintf("%s The active database connection is unavailable.", iconWarn), pageChangeProfiler)
@@ -830,7 +835,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	if len(summaries) == 0 {
 		list.AddItem("  [green]No changes[-]", "  The latest comparison matches the anchor baseline.", 0, nil)
 	}
-	grid := tview.NewTable().SetBorders(true).SetSelectable(true, false).SetFixed(1, 0)
+	grid := tview.NewTable().SetBorders(false).SetSelectable(true, false).SetFixed(1, 0).SetSeparator(tview.Borders.Vertical)
 	grid.SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
 	grid.SetBorder(true).SetTitle(" Row and Cell Changes ").SetTitleColor(mauve).SetBorderColor(surface1)
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
@@ -879,7 +884,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			values := []string{label, profilerReportKey(row, summary.KeyColumns), truncateForDisplay(changed, 80), preview}
 			for col, value := range values {
 				cell := tview.NewTableCell(tview.Escape(value)).SetTextColor(color).SetBackgroundColor(background)
-				cell.SetMaxWidth([]int{9, 28, 26, 80}[col])
+				cell.SetMaxWidth([]int{10, 28, 26, 80}[col])
 				if col == 3 {
 					cell.SetExpansion(1)
 				}
@@ -949,7 +954,11 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		footer.SetText(profilerReportFooterText(width))
 		return x, y, width, height
 	})
+	heading := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextAlign(tview.AlignCenter)
+	heading.SetText(fmt.Sprintf("[green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]   %s",
+		anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges, tview.Escape(resultValuePreview(anchor.Name, 100))))
 	container := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(heading, 1, 0, false).
 		AddItem(body, 0, 1, true).
 		AddItem(footer, 1, 0, false)
 	a.pages.AddPage(pageProfilerReport, container, true, true)
@@ -957,6 +966,10 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 }
 
 func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
+	a.showDiffDetail(row, "BEFORE", "AFTER", string(row.Kind)+" row")
+}
+
+func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 	columns := map[string]bool{}
 	for name := range row.Before {
 		columns[name] = true
@@ -981,7 +994,7 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 	table := tview.NewTable().SetBorders(true).SetSelectable(true, true).SetFixed(1, 0)
 	table.SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
 	table.SetBackgroundColor(mantle)
-	for col, title := range []string{"COLUMN", "BEFORE", "AFTER"} {
+	for col, title := range []string{"COLUMN", left, right} {
 		table.SetCell(0, col, tview.NewTableCell(title).SetTextColor(peach).SetSelectable(false).SetBackgroundColor(mantle))
 	}
 	for index, name := range names {
@@ -991,6 +1004,10 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 			_, background, _ = profilerDiffStyle(row.Kind)
 		}
 		values := []string{name, profilerDetailValue(before, row.Before, name), profilerDetailValue(after, row.After, name)}
+		if !before.Null && !after.Null && before.Text == after.Text && before.Kind != after.Kind && before.Kind != "" && after.Kind != "" {
+			values[1] += " (" + before.Kind + ")"
+			values[2] += " (" + after.Kind + ")"
+		}
 		for column, value := range values {
 			color := text
 			var reference any = value
@@ -1006,7 +1023,7 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 					reference = original.Text
 				}
 			}
-			cell := tview.NewTableCell(tview.Escape(truncateForDisplay(value, maxCellPreviewRunes))).
+			cell := tview.NewTableCell(tview.Escape(resultValuePreview(value, maxCellPreviewRunes))).
 				SetReference(reference).SetTextColor(color).SetBackgroundColor(background)
 			if column > 0 {
 				cell.SetExpansion(1).SetMaxWidth(valueWidth)
@@ -1016,7 +1033,7 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 			table.SetCell(index+1, column, cell)
 		}
 	}
-	table.SetBorder(true).SetTitle(fmt.Sprintf(" %s row · Enter full cell · Esc back ", row.Kind)).SetTitleColor(mauve).SetBorderColor(surface1)
+	table.SetBorder(true).SetTitle(fmt.Sprintf(" %s · Enter full cell · Esc back ", title)).SetTitleColor(mauve).SetBorderColor(surface1)
 	table.Select(1, 1)
 	grid := tview.NewGrid().SetColumns(0, modalW, 0).SetRows(0, modalH, 0).AddItem(table, 1, 1, 1, 1, 0, 0, true)
 	returnFocus := a.app.GetFocus()
@@ -1157,7 +1174,7 @@ func (a *App) profilerConnectionLabel() string {
 
 func (a *App) profilerTargetLabel() string {
 	if cfg := a.currentConnectionConfig(); cfg != nil {
-		if cfg.Type == "sqlite" && strings.TrimSpace(cfg.FilePath) != "" {
+		if (cfg.Type == config.SQLite || cfg.Type == config.DuckDB) && strings.TrimSpace(cfg.FilePath) != "" {
 			return cfg.FilePath
 		}
 		if cfg.Database != "" {

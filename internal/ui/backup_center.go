@@ -582,7 +582,7 @@ func (a *App) showBackupConnectionPicker() {
 func backupConnectionSummary(connection config.ConnectionConfig) string {
 	typeLabel := connection.TypeLabel()
 	switch connection.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		return fmt.Sprintf("%s · %s", typeLabel, nonEmptyOr(connection.FilePath, "path not set"))
 	case config.Turso:
 		return fmt.Sprintf("%s · %s", typeLabel, nonEmptyOr(connection.Host, "URL not set"))

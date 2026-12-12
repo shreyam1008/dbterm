@@ -677,7 +677,7 @@ func quoteIdentifier(dbType config.DBType, identifier string) string {
 }
 
 func quoteRelationIdentifier(dbType config.DBType, identifier string) string {
-	if dbType == config.PostgreSQL || dbType == config.MySQL {
+	if dbType == config.PostgreSQL || dbType == config.MySQL || dbType == config.DuckDB {
 		namespace, name := splitQualifiedIdentifier(identifier)
 		if namespace != "" {
 			return quoteIdentifier(dbType, namespace) + "." + quoteIdentifier(dbType, name)

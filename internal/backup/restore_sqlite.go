@@ -311,7 +311,7 @@ func ensureNoSQLiteSidecars(path string) error {
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		sidecar := path + suffix
 		if _, err := os.Lstat(sidecar); err == nil {
-			return fmt.Errorf("SQLite restore stopped because %s exists; close every connection to the target and checkpoint its journal before retrying", sidecar)
+			return fmt.Errorf("SQLite file is not standalone because %s exists; close every connection and checkpoint its journal before retrying", sidecar)
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("inspect SQLite sidecar %q: %w", sidecar, err)
 		}

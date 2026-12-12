@@ -55,9 +55,14 @@ func PlanFor(cfg *config.ConnectionConfig) (NativePlan, error) {
 		if strings.TrimSpace(cfg.Database) == "" {
 			return NativePlan{}, fmt.Errorf("choose and save a specific MySQL database before creating a backup")
 		}
-		return NativePlan{Format: "mysql_sql", FormatLabel: "mysqldump SQL", ToolLabel: "mysqldump / mysql", Extension: ".sql"}, nil
+		return NativePlan{Format: "mysql_sql", FormatLabel: "MySQL / MariaDB SQL", ToolLabel: "mysqldump or mariadb-dump", Extension: ".sql"}, nil
 	case config.SQLite:
 		return NativePlan{Format: "sqlite_database", FormatLabel: "SQLite snapshot", ToolLabel: "VACUUM INTO", Extension: ".sqlite3"}, nil
+	case config.DuckDB:
+		if !database.DuckDBAvailable {
+			return NativePlan{}, fmt.Errorf("DuckDB backups require a build with -tags duckdb")
+		}
+		return NativePlan{Format: string(FormatDuckDB), FormatLabel: "DuckDB snapshot", ToolLabel: "Read-locked file copy", Extension: ".duckdb"}, nil
 	case config.Turso:
 		return NativePlan{Format: "sqlite_sql", FormatLabel: "SQLite-compatible SQL dump", ToolLabel: "dbterm logical exporter", Extension: ".sql"}, nil
 	case config.CloudflareD1:
@@ -144,15 +149,21 @@ func createNativeAtPath(ctx context.Context, cfg *config.ConnectionConfig, outpu
 		if _, err := requireClientTool("pg_restore"); err != nil {
 			return fmt.Errorf("PostgreSQL backup checkpoint validation requires pg_restore: %w", err)
 		}
-		return createServerBackupWithoutJournals(ctx, cfg, func() error {
+		return createServerBackupWithoutJournals(ctx, cfg, func(_ *sql.DB) error {
 			return runPostgresDump(ctx, cfg, outputPath, options.PostgresCompression)
 		})
 	case config.MySQL:
-		return createServerBackupWithoutJournals(ctx, cfg, func() error {
-			return runMySQLDump(ctx, cfg, outputPath)
+		return createServerBackupWithoutJournals(ctx, cfg, func(source *sql.DB) error {
+			var version string
+			if err := source.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
+				return fmt.Errorf("identify MySQL or MariaDB server: %w", err)
+			}
+			return runMySQLDump(ctx, cfg, outputPath, strings.Contains(strings.ToLower(version), "mariadb"))
 		})
 	case config.SQLite:
 		return runSQLiteSnapshot(ctx, cfg, outputPath)
+	case config.DuckDB:
+		return runDuckDBSnapshot(ctx, cfg, outputPath)
 	case config.Turso:
 		return runSQLiteCompatibleDump(ctx, cfg, outputPath)
 	case config.CloudflareD1:
@@ -238,10 +249,10 @@ func runPostgresDump(ctx context.Context, cfg *config.ConnectionConfig, outputPa
 	return runNativeCommandToFile(ctx, "pg_dump", cmd, outputPath)
 }
 
-func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath string) error {
-	tool, err := requireClientTool("mysqldump")
+func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath string, maria bool) error {
+	tool, err := mysqlFamilyTool("mysqldump", "mariadb-dump", maria)
 	if err != nil {
-		return fmt.Errorf("MySQL backup requires mysqldump: %w", err)
+		return fmt.Errorf("MySQL/MariaDB backup: %w", err)
 	}
 	defaultsFile, cleanup, err := writeMySQLDefaultsFile(filepath.Dir(outputPath), cfg.Password)
 	if err != nil {
@@ -257,6 +268,9 @@ func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath 
 	args = append(args,
 		"--single-transaction",
 		"--quick",
+		"--protocol=TCP",
+		"--hex-blob",
+		"--default-character-set=utf8mb4",
 		"--routines",
 		"--events",
 		"--triggers",
@@ -268,7 +282,7 @@ func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath 
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Env = environmentWithout(os.Environ(), "MYSQL_PWD")
 	cmd.Env = append(cmd.Env, "LC_ALL=C")
-	return runNativeCommandToFile(ctx, "mysqldump", cmd, outputPath)
+	return runNativeCommandToFile(ctx, filepath.Base(tool), cmd, outputPath)
 }
 
 func runNativeCommandToFile(ctx context.Context, label string, cmd *exec.Cmd, outputPath string) error {
@@ -297,6 +311,28 @@ func runNativeCommandToFile(ctx context.Context, label string, cmd *exec.Cmd, ou
 	}
 	cleanup = false
 	return nil
+}
+
+func runDuckDBSnapshot(ctx context.Context, cfg *config.ConnectionConfig, outputPath string) error {
+	// Verify the copied database with the engine before publication. Hold
+	// the original descriptor and its reader lock through the last read.
+	source, info, err := database.LockDuckDBFile(cfg.FilePath)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	out, err := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, &contextReader{ctx: ctx, reader: source})
+	if err = errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	if n != info.Size() {
+		return fmt.Errorf("DuckDB snapshot size changed during copy")
+	}
+	return database.CheckDuckDBFile(cfg.FilePath, info)
 }
 
 func runSQLiteSnapshot(ctx context.Context, cfg *config.ConnectionConfig, outputPath string) error {
