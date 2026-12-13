@@ -86,7 +86,7 @@ func TestD1ProjectionSurvivesJSONNumbers(t *testing.T) {
 	query := `WITH "p.q"("k""1") AS (VALUES (-9223372036854775808),(9223372036854775807),
 		(9007199254740992),(9007199254740993),(42),(42.0),(1.0000000000000002),
 		(NULL),(''),('i123'),('t'),('नेपाल'||char(0)||'x'),(CAST(X'80' AS TEXT)),
-		(CAST(X'61FF' AS TEXT)),(1e999),(-1e999),('+'),('x61')) SELECT ` +
+		(CAST(X'61FF' AS TEXT)),(1e999),(-1e999),('+'),('x61'),('z'),(0.0),(-0.0)) SELECT ` +
 		SQLiteValueSQL(config.CloudflareD1, "p.q", `k"1`) + ` FROM "p.q"`
 	rows, err := db.QueryContext(t.Context(), query)
 	if err != nil {
@@ -98,6 +98,10 @@ func TestD1ProjectionSurvivesJSONNumbers(t *testing.T) {
 		var v any
 		if err := rows.Scan(&v); err != nil {
 			t.Fatal(err)
+		}
+		if n, ok := v.(float64); ok && n == 0 {
+			// The D1 binding serializes a numeric -0 as JSON 0.
+			v = float64(0)
 		}
 		raw = append(raw, v)
 	}
@@ -114,9 +118,12 @@ func TestD1ProjectionSurvivesJSONNumbers(t *testing.T) {
 	}
 	want := []any{int64(math.MinInt64), int64(math.MaxInt64), int64(9007199254740992), int64(9007199254740993),
 		int64(42), 42.0, math.Nextafter(1, 2), nil, "", "i123", "t", "नेपाल\x00x",
-		"\x80", "a\xff", math.Inf(1), math.Inf(-1), "+", "x61"}
+		"\x80", "a\xff", math.Inf(1), math.Inf(-1), "+", "x61", "z", 0.0, math.Copysign(0, -1)}
 	if err := DecodeRemoteSQLiteValues(config.CloudflareD1, got); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("decoded %#v; want %#v (%v)", got, want, err)
+	}
+	if math.Signbit(got[len(got)-2].(float64)) || !math.Signbit(got[len(got)-1].(float64)) {
+		t.Fatalf("lost the sign of REAL zero: %v", got[len(got)-2:])
 	}
 	for _, bad := range []any{"i9223372036854775808", "i-9223372036854775809", "xAB0", "xGG", "b0", "bgg", []byte{}, []byte("unknown"), "untagged", "", true, int64(23)} {
 		if err := DecodeRemoteSQLiteValues(config.CloudflareD1, []any{nil, bad}); err == nil || !strings.Contains(err.Error(), "column 2") {

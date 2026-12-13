@@ -40,18 +40,22 @@ func SQLiteValueSQL(engine config.DBType, table, column string) string {
 	}
 	// D1 decodes all JSON numbers as float64. Both HTTP transports can lose
 	// infinities and reject or replace malformed text. Tag integers, leave
-	// finite REALs numeric (SQLite's text conversion rounds them) and escape
+	// ordinary REALs numeric (SQLite's text conversion rounds them) and escape
 	// all strings, including "i123". GLOB stops at NUL; check it separately.
 	const scalar = `CASE typeof(%[1]s)
 WHEN 'integer' THEN 'i'||%[1]s
-WHEN 'real' THEN CASE %[1]s WHEN 1e999 THEN '+' WHEN -1e999 THEN '-' ELSE %[1]s END
+WHEN 'real' THEN CASE %[1]s WHEN 1e999 THEN '+' WHEN -1e999 THEN '-' `
+	const endReal = `ELSE %[1]s END
 `
 	const binaryText = `instr(%[1]s,char(0)) OR %[1]s GLOB ('*[^'||char(1)||'-~]*')`
 	if engine == config.CloudflareD1 {
+		// D1 serializes -0.0 as JSON 0. Its math extension distinguishes
+		// atan2(±0, -1) = ±π before the sign is lost in transit.
+		const zero = `WHEN 0 THEN iif(atan2(%[1]s,-1)<0,'z',0.0) `
 		// Hex avoids expanding every byte into a JSON number in cfd1. At
 		// one million bytes hex plus a tag exceeds D1's 2 MB value limit.
 		// Return a tagged byte array instead, including for malformed TEXT.
-		return fmt.Sprintf(scalar+`WHEN 'text' THEN CASE
+		return fmt.Sprintf(scalar+zero+endReal+`WHEN 'text' THEN CASE
  WHEN NOT (`+binaryText+`) THEN 't'||%[1]s
  WHEN octet_length(%[1]s)<1000000 THEN 'x'||hex(%[1]s)
  ELSE CAST('t'||%[1]s AS BLOB) END
@@ -60,7 +64,7 @@ WHEN 'blob' THEN CASE WHEN length(%[1]s)<1000000 THEN 'b'||hex(%[1]s)
 	}
 	// A UTF-16 libSQL file: connection must let the local driver convert
 	// text instead of treating its on-disk bytes as UTF-8.
-	return fmt.Sprintf(scalar+`WHEN 'text' THEN CASE WHEN hex('a')='61' AND (`+binaryText+`)
+	return fmt.Sprintf(scalar+endReal+`WHEN 'text' THEN CASE WHEN hex('a')='61' AND (`+binaryText+`)
  THEN 'x'||hex(%[1]s) ELSE 't'||%[1]s END
 ELSE %[1]s END`, ref)
 }
@@ -139,6 +143,9 @@ func DecodeRemoteSQLiteValues(engine config.DBType, values []any) error {
 				continue
 			case v == "-":
 				values[i] = math.Inf(-1)
+				continue
+			case v == "z" && engine == config.CloudflareD1:
+				values[i] = math.Copysign(0, -1)
 				continue
 			case strings.HasPrefix(v, "t"):
 				values[i] = v[1:]
