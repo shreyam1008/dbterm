@@ -34,6 +34,8 @@ For visual comparison, hide the foreground and fix both renderers at `setFrame(1
 
 ## Loading the SQLite demo
 
+The original numbers below use the earlier users-and-orders sample. See the [Trailhead playground checks](sqlite-playground.md#recheck) for the current data and regression tests.
+
 The demo heading was close enough to trigger an early download even when the terminal was below the fold. Scrolling to the screenshot tour also crossed the trigger. The preview waits for at least 5% of the **workspace** to be visible and 120 ms of scroll inactivity. A direct `#playground` visit skips the delay once the workspace is in view. Explicit table or SQL requests take precedence over the default sample.
 
 At 1440×900, 1920×1080 and 1920×1200, initial subresources fell from **1,450,677 to 355,550 bytes** before interaction or the five-second timer. Of those savings, 1,075,956 bytes are deferred SQLite JavaScript and WASM (462,407 bytes compressed separately with gzip level 9). These are sums of `PerformanceResourceTiming.decodedBodySize` at network idle, excluding the HTML, not CDN transfer sizes. At 2560×1440 the workspace was already visible and both builds opened it.

@@ -85,6 +85,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: site/package.json
@@ -93,6 +96,9 @@ jobs:
         run: |
           bun ci
           bun run verify
+      - name: Exercise the built SQLite playground in Chrome
+        working-directory: site
+        run: bun run verify:browser
 
   windows:
     name: Windows tests and vet
