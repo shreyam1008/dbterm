@@ -543,6 +543,9 @@ func buildArtifactManifestWithFileSets(job Job, cfg *config.ConnectionConfig, ru
 	if manifest.Warnings == nil {
 		manifest.Warnings = []string{}
 	}
+	if cfg.Type == config.CloudflareD1 {
+		manifest.Warnings = withD1ExportWarning(manifest.Warnings)
+	}
 	if job.Encryption == EncryptionAge {
 		manifest.Encryption = EncryptionSchemeAgeX25519V1
 		manifest.Encrypted = true
@@ -746,6 +749,9 @@ func verifyInspectionManifestDescription(inspection *Inspection) error {
 		}
 	}
 	if inspection.Confidence != ConfidenceLocked && inspection.Format != FormatUnknown && manifest.Format != string(inspection.Format) {
+		if manifest.Engine == config.CloudflareD1 && inspection.Format == FormatGenericSQL {
+			return fmt.Errorf("artifact completion manifest format %q does not match detected format %q: D1 export is empty or ambiguous; restore is blocked", manifest.Format, inspection.Format)
+		}
 		return fmt.Errorf("artifact completion manifest format %q does not match detected format %q", manifest.Format, inspection.Format)
 	}
 	if !manifestEngineMatchesInspection(manifest.Engine, inspection.Engine) {

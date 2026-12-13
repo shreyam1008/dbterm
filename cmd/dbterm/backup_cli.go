@@ -432,13 +432,8 @@ func backupInspectCommand(args []string) error {
 	if len(inspection.Wrappers) > 0 {
 		fmt.Printf("Wrappers: %v\n", inspection.Wrappers)
 	}
-	if inspection.Locked {
-		fmt.Println("Restore tools: unknown until the age backup is unlocked")
-	} else if len(inspection.RequiredTools) > 0 {
-		fmt.Printf("Restore tools: %s\n", strings.Join(inspection.RequiredTools, ", "))
-	} else {
-		fmt.Println("Restore tools: built into dbterm")
-	}
+	tools, _ := inspection.RestoreToolSummary()
+	fmt.Printf("Restore tools: %s\n", tools)
 	for _, warning := range inspection.Warnings {
 		fmt.Printf("Warning: %s\n", warning)
 	}
@@ -696,14 +691,13 @@ func printRestorePlan(plan *backupcore.RestorePlan) {
 	if plan == nil || plan.Inspection == nil {
 		return
 	}
-	fmt.Printf("Restore plan\nSource: %q\nFormat: %s (%s confidence)\nTarget: %s\nMode: %s\nStop on error: %t\nSingle transaction: %t\n",
+	fmt.Printf("Restore plan\nSource: %q\nFormat: %s (%s confidence)\nTarget: %s\nMode: %s\n%s\n",
 		plan.Inspection.Path,
 		plan.Inspection.Format,
 		plan.Inspection.Confidence,
 		restoreTargetSummary(&plan.Target),
 		plan.Options.Mode,
-		plan.Options.StopOnError,
-		plan.Options.SingleTransaction,
+		plan.ExecutionSummary(),
 	)
 	if plan.Inspection.Format == backupcore.FormatDBTermBundle {
 		fmt.Printf("Database format: %s\nIncluded file sets: %d\n", plan.Inspection.DatabaseFormat, len(plan.IncludedFileSets))
@@ -715,6 +709,9 @@ func printRestorePlan(plan *backupcore.RestorePlan) {
 			}
 			fmt.Printf("Overwrite existing regular files: %t\n", plan.Options.OverwriteFileSetFiles)
 		}
+	}
+	for _, warning := range plan.Inspection.Warnings {
+		fmt.Printf("Warning: %s\n", warning)
 	}
 	for _, warning := range plan.Warnings {
 		fmt.Printf("Warning: %s\n", warning)

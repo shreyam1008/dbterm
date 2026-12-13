@@ -473,7 +473,8 @@ func runCloudflareD1Export(ctx context.Context, cfg *config.ConnectionConfig, ou
 		exportURL = requestCloudflareD1ExportURL
 	}
 	if options.Progress != nil {
-		options.Progress(ProgressEvent{Phase: "dump", Message: "requesting a consistent native export from Cloudflare D1"})
+		options.Progress(ProgressEvent{Phase: "warning", Message: D1ExportWarning})
+		options.Progress(ProgressEvent{Phase: "dump", Message: "requesting a native export from Cloudflare D1"})
 	}
 	signedURL, err := exportURL(ctx, accountID, authToken, databaseID)
 	if err != nil {

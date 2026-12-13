@@ -376,7 +376,7 @@ func (a *App) runDatabaseBackup(cfg *config.ConnectionConfig, output instantBack
 						event.Elapsed = time.Since(started)
 					}
 					lastProgress.Store(event)
-					a.updateBackupProgress(loadingToken, loadingTitle, event, cancelText)
+					a.updateBackupProgress(ctx, loadingToken, loadingTitle, event, cancelText)
 				}}).Run(ctx, job, cfg, runID)
 			}
 		}
@@ -406,7 +406,12 @@ func (a *App) runDatabaseBackup(cfg *config.ConnectionConfig, output instantBack
 				return
 			}
 
-			a.showBackupOutcome(fmt.Sprintf("%s Backup created\n\n%s · verified\nArtifact and manifest saved.", iconSuccess, format.FormatBytes(uint64(artifact.Size))), fmt.Sprintf("%s Backup created\n\nType: %s\nFormat: %s\nPath: %s\nManifest: %s\nSize: %s\nSHA-256: %s\nPublication: %s", iconSuccess, cfg.TypeLabel(), plan.formatLabel, tview.Escape(artifact.Path), tview.Escape(artifact.ManifestPath), format.FormatBytes(uint64(artifact.Size)), artifact.SHA256, tview.Escape(backupArtifactPublicationLabel(artifact))), returnPage)
+			details := fmt.Sprintf("%s Backup created\n\nType: %s\nFormat: %s\nPath: %s\nManifest: %s\nSize: %s\nSHA-256: %s\nPublication: %s", iconSuccess, cfg.TypeLabel(), plan.formatLabel, tview.Escape(artifact.Path), tview.Escape(artifact.ManifestPath), format.FormatBytes(uint64(artifact.Size)), artifact.SHA256, tview.Escape(backupArtifactPublicationLabel(artifact)))
+			if cfg.Type == config.CloudflareD1 {
+				a.showBackupNotice("Backup created", backupcore.D1ExportWarning+"\n\n"+details, returnPage)
+				return
+			}
+			a.showBackupOutcome(fmt.Sprintf("%s Backup created\n\n%s · verified\nArtifact and manifest saved.", iconSuccess, format.FormatBytes(uint64(artifact.Size))), details, returnPage)
 		})
 	}()
 }

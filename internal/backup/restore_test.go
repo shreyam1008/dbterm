@@ -727,6 +727,8 @@ func TestExecuteExternalRestoreUsesPrivateCredentialsAndRedactsSecrets(t *testin
 	findRestoreTool = func(name string) (string, error) { return "/fake/" + name, nil }
 
 	t.Run("PostgreSQL archive", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 		secret := "postgres-secret-value"
 		artifact := writeInspectionFixture(t, "backup.dump", append([]byte("PGDMP"), 1, 15, 0, 4))
 		inspection, err := Inspect(context.Background(), artifact, InspectOptions{})
@@ -760,10 +762,13 @@ func TestExecuteExternalRestoreUsesPrivateCredentialsAndRedactsSecrets(t *testin
 			if !strings.Contains(credential, secret) {
 				t.Fatal("private pgpass file did not contain expected credential")
 			}
+			// Cancellation after the client's own failure must not replace
+			// the diagnostic or bypass normal credential redaction.
+			cancel()
 			return fmt.Errorf("client repeated %s", secret)
 		}
 		var progress []string
-		err = ExecuteRestore(context.Background(), plan, func(message string) { progress = append(progress, message) })
+		err = ExecuteRestore(ctx, plan, func(message string) { progress = append(progress, message) })
 		if err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[redacted]") {
 			t.Fatalf("redacted restore error = %v", err)
 		}

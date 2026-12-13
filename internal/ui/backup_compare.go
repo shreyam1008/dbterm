@@ -41,7 +41,7 @@ func (a *App) showBackupComparison() {
 		field := func(i int) string { return form.GetFormItem(i).(*tview.InputField).GetText() }
 		before, after, key := field(0), field(1), field(2)
 		if strings.TrimSpace(before) == "" || strings.TrimSpace(after) == "" {
-			a.ShowAlert("Enter both backup paths.", pageBackupComparison)
+			a.showBackupNotice("Compare backups", "Enter both backup paths.", pageBackupComparison)
 			return
 		}
 		// Preserve literal filenames, including leading and trailing spaces.
@@ -49,10 +49,7 @@ func (a *App) showBackupComparison() {
 			key = ""
 		}
 		const title = "Comparing backups"
-		hint := "Esc cancels comparison. Both backups stay unchanged."
-		if w, h := a.getScreenSize(); w < 60 || h < 16 {
-			hint = "Esc cancels"
-		}
+		const hint = "Esc cancels comparison. Both backups stay unchanged."
 		ctx, cancel := context.WithCancel(context.Background())
 		token := a.showLoadingModal(title, withLoadingCancelOutcome(hint, cancel))
 		store := a.profilerStore
@@ -66,7 +63,7 @@ func (a *App) showBackupComparison() {
 				}
 				if err != nil {
 					if !errors.Is(err, context.Canceled) {
-						a.ShowAlert("Could not compare backups:\n\n"+tview.Escape(err.Error()), pageBackupComparison)
+						a.showBackupNotice("Could not compare backups", tview.Escape(err.Error()), pageBackupComparison)
 					}
 					return
 				}
@@ -90,18 +87,7 @@ func (a *App) showBackupComparison() {
 		scope := footerTextThatFits(width-8, "Reads all tables. Saves changed values locally.", "All tables. Diffs saved locally.")
 		method := footerTextThatFits(width-8, "Keyless rows compare by value. No restore.", "Keyless by value. No restore.")
 		notice.SetText("[::b][#89b4fa]" + scope + "[-][-]\n[#a6adc8]" + method + "[-]")
-		padding := 1
-		if height < backupFormContentHeight(form, 1)+2 {
-			padding = 0
-		}
-		form.SetItemPadding(padding)
-		preferred := backupFormContentHeight(form, padding)
-		if height < preferred+2 {
-			form.SetBorderPadding(0, 0, 1, 1)
-		} else {
-			form.SetBorderPadding(1, 1, 1, 1)
-		}
-		return preferred
+		return fitBackupFormHeight(form, height)
 	}
 	a.pages.AddPage(pageBackupComparison, modal, true, true)
 	a.app.SetFocus(form)

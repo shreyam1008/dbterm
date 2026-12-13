@@ -146,9 +146,17 @@ func TestBackupComparisonFitsSmallTerminal(t *testing.T) {
 		a.applyResponsiveLayout(size[0], size[1])
 		a.app.ForceDraw()
 		text := backupSimulationScreenText(screen)
-		for _, want := range []string{"before.db", "after.db", "locally", "No restore", "Compare     Cancel", "Esc Cancel"} {
+		for _, want := range []string{"before.db", "after.db", "For encrypted files", "locally", "No restore", "Compare     Cancel", "Esc Cancel"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("missing %q at the point of confirmation:\n%s", want, text)
+			}
+		}
+		for y, line := range strings.Split(text, "\n") {
+			if x := strings.Index(line, "For encrypted files"); x >= 0 {
+				_, _, style, _ := screen.GetContent(tview.TaggedStringWidth(line[:x]), y)
+				if _, background, _ := style.Decompose(); background != mantle {
+					t.Errorf("age placeholder lost its input field background at %v", size)
+				}
 			}
 		}
 	}
@@ -211,10 +219,12 @@ func TestProfilerProgressCoalescesBurstsAndPreservesCancel(t *testing.T) {
 				t.Fatalf("missing %q after resize:\n%s", want, text)
 			}
 		}
-		a.app.QueueUpdateDraw(func() {
-			screen.SetSize(80, 24)
-			a.lastScreenW, a.lastScreenH = screen.Size()
-		})
+		publish(profiler.Progress{Phase: "recording committed changes", TableCount: 50, Percent: 100, Complete: true})
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "100%") || !strings.Contains(text, "50 tables") || !strings.Contains(text, "Esc cancels") {
+			t.Errorf("long checkpoint phase hid progress:\n%s", text)
+		}
 
 		// A slow terminal can have a paint queued while Esc is being handled.
 		release := make(chan struct{})
@@ -228,13 +238,15 @@ func TestProfilerProgressCoalescesBurstsAndPreservesCancel(t *testing.T) {
 		synctest.Wait()
 		close(release)
 		synctest.Wait()
-		if text := backupSimulationScreenText(screen); !strings.Contains(text, "Cancel requested") || strings.Contains(text, "stale") {
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "Cancel") || !strings.Contains(text, "requested") || strings.Contains(text, "stale") {
 			t.Fatalf("late progress replaced the cancellation notice:\n%s", text)
 		}
 
 		// A replacement owns the overlay even if the previous worker is still running.
 		var old profiler.ProgressFunc
 		a.app.QueueUpdateDraw(func() {
+			screen.SetSize(80, 24)
+			a.lastScreenW, a.lastScreenH = screen.Size()
 			token := a.showLoadingModal("First operation")
 			old = a.profilerLoadingProgress(t.Context(), token, "First operation", "Esc cancels")
 		})

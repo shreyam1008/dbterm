@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"filippo.io/age"
@@ -189,6 +190,11 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 		}
 		result.Manifest = manifest
 		result.Warnings = append(result.Warnings, manifest.Warnings...)
+		if manifest.Engine == config.CloudflareD1 {
+			// Existing manifests predate the warning. A declared source can
+			// add a caution, but never establishes a restore dialect.
+			result.Warnings = withD1ExportWarning(result.Warnings)
+		}
 		for _, fileSet := range manifest.FileSets {
 			if fileSet.Consistency == FileSetConsistencyBestEffort {
 				result.FileSets = append(result.FileSets, fileSet)
@@ -254,6 +260,9 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 	var confidence string
 	var evidence, warnings []string
 	if isBundle {
+		if result.Manifest != nil && result.Manifest.Engine != bundle.sourceEngine {
+			return nil, fmt.Errorf("artifact completion manifest engine %q does not match dbterm bundle source engine %q", result.Manifest.Engine, bundle.sourceEngine)
+		}
 		format = FormatDBTermBundle
 		databaseFormat = bundle.databaseFormat
 		engine = bundle.engine
@@ -278,7 +287,11 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 	result.Engine = engine
 	result.Confidence = confidence
 	result.Evidence = append(result.Evidence, evidence...)
-	result.Warnings = append(result.Warnings, warnings...)
+	for _, warning := range warnings {
+		if !slices.Contains(result.Warnings, warning) {
+			result.Warnings = append(result.Warnings, warning)
+		}
+	}
 	result.RequiredTools = requiredToolsFor(databaseFormat)
 	if err := verifyInspectionManifestDescription(result); err != nil {
 		return nil, err
@@ -693,6 +706,22 @@ func detectPostgresTar(ctx context.Context, source *payloadSource, prefix []byte
 }
 
 var genericSQLStatement = regexp.MustCompile(`(?im)^\s*(SELECT|WITH|CREATE|INSERT|REPLACE|UPDATE|DELETE|DROP|ALTER|BEGIN|COMMIT|SET|COPY|PRAGMA)\b`)
+var d1ExportBody = regexp.MustCompile(`^\s*(create\s+(table|view)|insert\s+into)\s+`)
+var d1QuotedOrComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?(?:\*/|$)|` +
+	`'[^']*(?:'|$)|"[^"]*(?:"|$)|\x60[^\x60]*(?:\x60|$)|\[[^\]]*(?:\]|$)`)
+var d1DialectConflict = regexp.MustCompile(`(?m)(?:^|;)\s*delimiter\s+|\bengine\s*=|\b(?:un)?lock\s+tables\b|/\*m?!|` +
+	`-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump|\bset\s+(?:client_encoding|standard_conforming_strings)\b|` +
+	`\bselect\s+pg_catalog\.set_config|\bfrom\s+stdin\s*;`)
+
+// D1ExportWarning applies to the provider's SQL, before dbterm hashes it.
+const D1ExportWarning = `D1 native exports can change large integers and text mixing literal \n or \r with line breaks. Check restored values against the source.`
+
+func withD1ExportWarning(warnings []string) []string {
+	if slices.Contains(warnings, D1ExportWarning) {
+		return warnings
+	}
+	return append(warnings, D1ExportWarning)
+}
 
 func detectSQL(prefix []byte) (Format, config.DBType, string, []string, []string) {
 	if !looksTextual(prefix) {
@@ -719,6 +748,35 @@ func detectSQL(prefix []byte) (Format, config.DBType, string, []string, []string
 			[]string{"SQLite dump PRAGMA and transaction header"}, nil
 	}
 
+	// Cloudflare's exporter does not use SQLite's transaction header. Only
+	// consider the exact leading PRAGMA, never a match in a comment or cell.
+	// A PRAGMA alone (an empty D1 export) cannot create a SQLite database.
+	if body, ok := strings.CutPrefix(lower, "pragma defer_foreign_keys=true;"); ok {
+		if !d1ExportBody.MatchString(body) {
+			return FormatGenericSQL, "", ConfidenceAmbiguous, []string{"SQLite defer_foreign_keys header without a recognized export body"},
+				[]string{"No recognizable D1 schema or data follows the header; restore is blocked."}
+		}
+		// A column called delimiter and SQL snippets stored in string values
+		// aren't commands. Ignore quoted tokens (doubled quotes are adjacent
+		// matches) and ordinary comments but keep executable MySQL directives.
+		code := d1QuotedOrComment.ReplaceAllStringFunc(body, func(token string) string {
+			switch {
+			case strings.HasPrefix(token, "/*!"), strings.HasPrefix(token, "/*m!"),
+				strings.HasPrefix(token, "-- mysql dump"), strings.HasPrefix(token, "-- mariadb dump"), strings.HasPrefix(token, "-- postgresql database"):
+				return token
+			case token[0] == '-' || token[0] == '/':
+				return " "
+			default:
+				return "?"
+			}
+		})
+		evidence := []string{"SQLite PRAGMA defer_foreign_keys and D1-style SQL body"}
+		if d1DialectConflict.MatchString(code) {
+			return FormatGenericSQL, "", ConfidenceAmbiguous, evidence,
+				[]string{"SQL contains conflicting database-specific markers; restore is blocked because choosing an engine would be unsafe."}
+		}
+		return FormatSQLiteSQL, config.SQLite, ConfidenceStrong, evidence, []string{D1ExportWarning}
+	}
 	pgEvidence := matchingEvidence(lower, []marker{
 		{"set client_encoding", "PostgreSQL SET client_encoding"},
 		{"set standard_conforming_strings", "PostgreSQL SET standard_conforming_strings"},

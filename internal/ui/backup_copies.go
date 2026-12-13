@@ -1109,7 +1109,7 @@ func (a *App) runBackupCopyNow(jobID string) {
 				event.Elapsed = time.Since(started)
 			}
 			lastProgress.Store(event)
-			a.updateBackupProgress(token, title, event, cancelText)
+			a.updateBackupProgress(ctx, token, title, event, cancelText)
 		})
 		cancel()
 		a.app.QueueUpdateDraw(func() {

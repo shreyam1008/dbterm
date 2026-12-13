@@ -183,13 +183,8 @@ func printCopyInspection(job backupcore.CopyJob, artifact backupcore.CopyArtifac
 	if len(inspection.Wrappers) > 0 {
 		fmt.Printf("Wrappers: %v\n", inspection.Wrappers)
 	}
-	if inspection.Locked {
-		fmt.Println("Restore tools: unknown until the age backup is unlocked")
-	} else if len(inspection.RequiredTools) > 0 {
-		fmt.Printf("Restore tools: %s\n", strings.Join(inspection.RequiredTools, ", "))
-	} else {
-		fmt.Println("Restore tools: built into dbterm")
-	}
+	tools, _ := inspection.RestoreToolSummary()
+	fmt.Printf("Restore tools: %s\n", tools)
 	for _, warning := range inspection.Warnings {
 		fmt.Printf("Warning: %s\n", warning)
 	}

@@ -766,15 +766,10 @@ func verifyUnwrappedCopyFormat(prefix []byte, manifest ArtifactManifest) error {
 		if format != FormatMySQLSQL || engine != config.MySQL {
 			return fmt.Errorf("copied artifact is not the MySQL SQL dump recorded by its manifest")
 		}
-	case config.Turso:
+	case config.Turso, config.CloudflareD1:
 		format, engine, _, _, _ := detectSQL(prefix)
 		if format != FormatSQLiteSQL || engine != config.SQLite {
 			return fmt.Errorf("copied artifact is not the SQLite-compatible SQL dump recorded by its manifest")
-		}
-	case config.CloudflareD1:
-		format, _, _, _, _ := detectSQL(prefix)
-		if format != FormatSQLiteSQL && format != FormatGenericSQL {
-			return fmt.Errorf("copied artifact is not the D1 SQL export recorded by its manifest")
 		}
 	default:
 		return fmt.Errorf("copied artifact manifest uses unsupported engine %q", manifest.Engine)

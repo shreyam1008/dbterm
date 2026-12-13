@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,10 @@ import (
 )
 
 type RestoreMode string
+
+// ErrRestoreFilesIncomplete means the database succeeded before publication
+// of the requested files stopped. Retrying the database may duplicate changes.
+var ErrRestoreFilesIncomplete = errors.New("database restore succeeded, but bundled file publication failed")
 
 const (
 	RestoreModeMerge RestoreMode = "merge"
@@ -77,12 +82,81 @@ type RestorePlan struct {
 	Warnings         []string
 }
 
+// restorableFormat checks the detected payload independently of any target.
+// Comparing a supported image and restoring it are separate capabilities.
+func (inspection *Inspection) restorableFormat() (Format, error) {
+	if inspection == nil {
+		return FormatUnknown, fmt.Errorf("backup inspection is required before restore")
+	}
+	if inspection.Locked || inspection.Confidence == ConfidenceLocked {
+		return FormatUnknown, fmt.Errorf("backup is encrypted and locked; inspect it with the age identity before planning a restore")
+	}
+	if inspection.Format == FormatUnknown {
+		return FormatUnknown, fmt.Errorf("backup format is unknown; restore was not planned")
+	}
+	if inspection.Format == FormatGenericSQL || inspection.Confidence == ConfidenceAmbiguous {
+		return FormatUnknown, fmt.Errorf("SQL dialect is ambiguous; select and verify a database-specific backup before restore")
+	}
+	if inspection.Confidence != ConfidenceExact && inspection.Confidence != ConfidenceStrong {
+		return FormatUnknown, fmt.Errorf("backup inspection confidence %q is not sufficient for restore", inspection.Confidence)
+	}
+
+	databaseFormat, err := databaseRestoreFormat(inspection)
+	if err != nil {
+		return FormatUnknown, err
+	}
+	expectedEngine, err := engineForRestoreFormat(databaseFormat)
+	if err != nil {
+		return FormatUnknown, err
+	}
+	if inspection.Engine != expectedEngine {
+		return FormatUnknown, fmt.Errorf("backup inspection is inconsistent: format %s requires engine %s, not %s", inspection.Format, expectedEngine, inspection.Engine)
+	}
+	return databaseFormat, nil
+}
+
+// RestoreToolSummary describes the client for this payload and whether to
+// offer target selection. BuildRestorePlan still validates the chosen target.
+func (inspection *Inspection) RestoreToolSummary() (string, bool) {
+	if inspection != nil && (inspection.Locked || inspection.Confidence == ConfidenceLocked) {
+		return "unknown until the age backup is unlocked", false
+	}
+	format, err := inspection.restorableFormat()
+	if err != nil {
+		return "unavailable", false
+	}
+	if format == FormatSQLiteDatabase {
+		return "built into dbterm", true
+	}
+	if format == FormatMySQLSQL {
+		return "mysql or mariadb", true
+	}
+	return strings.Join(requiredToolsFor(format), ", "), true
+}
+
+// ExecutionSummary reports what the selected client actually does. Only
+// PostgreSQL honors both CLI switches. SQLite always uses a private stage.
+func (plan *RestorePlan) ExecutionSummary() string {
+	switch plan.Target.Type {
+	case config.SQLite:
+		if plan.Inspection.Format == FormatSQLiteDatabase || plan.Inspection.DatabaseFormat == FormatSQLiteDatabase {
+			return "SQLite: stage and check the image before atomic replacement."
+		}
+		return "SQLite: stop on first SQL error; check the stage before atomic replacement."
+	case config.MySQL:
+		return fmt.Sprintf("Stop on error: %t\nTransactions: controlled by the dump", plan.Options.StopOnError)
+	default:
+		return fmt.Sprintf("Stop on error: %t\nSingle transaction: %t", plan.Options.StopOnError, plan.Options.SingleTransaction)
+	}
+}
+
 // BuildRestorePlan performs every check that does not require opening the
 // artifact or connecting to the target. ExecuteRestore repeats this validation
 // so a caller cannot bypass it by mutating or hand-building a plan.
 func BuildRestorePlan(inspection *Inspection, target *config.ConnectionConfig, options RestoreOptions) (*RestorePlan, error) {
-	if inspection == nil {
-		return nil, fmt.Errorf("backup inspection is required before restore")
+	databaseFormat, err := inspection.restorableFormat()
+	if err != nil {
+		return nil, err
 	}
 	if target == nil {
 		return nil, fmt.Errorf("restore target connection is required")
@@ -90,32 +164,8 @@ func BuildRestorePlan(inspection *Inspection, target *config.ConnectionConfig, o
 	if _, err := configuredMaxDecodedBytes(options.MaxDecodedBytes); err != nil {
 		return nil, err
 	}
-	if inspection.Locked || inspection.Confidence == ConfidenceLocked {
-		return nil, fmt.Errorf("backup is encrypted and locked; inspect it with the age identity before planning a restore")
-	}
-	if inspection.Format == FormatUnknown {
-		return nil, fmt.Errorf("backup format is unknown; restore was not planned")
-	}
-	if inspection.Format == FormatGenericSQL || inspection.Confidence == ConfidenceAmbiguous {
-		return nil, fmt.Errorf("SQL dialect is ambiguous; select and verify a database-specific backup before restore")
-	}
-	if inspection.Confidence != ConfidenceExact && inspection.Confidence != ConfidenceStrong {
-		return nil, fmt.Errorf("backup inspection confidence %q is not sufficient for restore", inspection.Confidence)
-	}
-
-	databaseFormat, err := databaseRestoreFormat(inspection)
-	if err != nil {
-		return nil, err
-	}
-	expectedEngine, err := engineForRestoreFormat(databaseFormat)
-	if err != nil {
-		return nil, err
-	}
-	if inspection.Engine != expectedEngine {
-		return nil, fmt.Errorf("backup inspection is inconsistent: format %s requires engine %s, not %s", inspection.Format, expectedEngine, inspection.Engine)
-	}
-	if target.Type != expectedEngine {
-		return nil, fmt.Errorf("restore engine mismatch: %s backup cannot be restored into %s", expectedEngine, target.Type)
+	if target.Type != inspection.Engine {
+		return nil, fmt.Errorf("restore engine mismatch: %s backup cannot be restored into %s", inspection.Engine, target.Type)
 	}
 	if len(inspection.Wrappers) > maxWrapperDepth {
 		return nil, fmt.Errorf("backup has %d wrappers; at most %d are supported", len(inspection.Wrappers), maxWrapperDepth)
@@ -226,15 +276,14 @@ func ExecuteRestore(ctx context.Context, plan *RestorePlan, emit func(string)) e
 		err = fmt.Errorf("restore is not implemented for format %s", validated.Inspection.Format)
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("restore stopped: %w", ctx.Err())
-		}
-		return redactRestoreError(err, &validated.Target)
+		// The context may have been canceled *after* the client's own
+		// failure. Keep the error and its actual cause through redaction.
+		return redactConnectionError(err, &validated.Target)
 	}
 	if len(payload.restoreFiles) > 0 {
 		emitRestore(emit, "Database restore completed; publishing explicitly selected file sets")
 		if err := publishRestoredFileSets(ctx, payload.restoreFiles, validated.Options.OverwriteFileSetFiles, emit); err != nil {
-			return fmt.Errorf("database restore succeeded, but bundled file publication failed: %w", err)
+			return fmt.Errorf("%w: %w", ErrRestoreFilesIncomplete, err)
 		}
 	}
 	emitRestore(emit, "Restore completed successfully")
@@ -541,17 +590,4 @@ func emitRestore(emit func(string), message string) {
 	if emit != nil {
 		emit(message)
 	}
-}
-
-func redactRestoreError(err error, target *config.ConnectionConfig) error {
-	if err == nil || target == nil {
-		return err
-	}
-	message := err.Error()
-	for _, secret := range []string{target.Password, target.AuthToken} {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "[redacted]")
-		}
-	}
-	return fmt.Errorf("%s", message)
 }

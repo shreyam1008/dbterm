@@ -111,8 +111,9 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 		screen.SetSize(size[0], size[1])
 		a.app.ForceDraw()
 		lines := strings.Split(backupSimulationScreenText(screen), "\n")
-		if !strings.Contains(lines[0], "+0  ~426  -0  Δ0") || !strings.Contains(lines[len(lines)-1], "Esc") {
-			t.Fatalf("report clipped the totals or exit key at %v:\n%s", size, strings.Join(lines, "\n"))
+		if !strings.Contains(lines[0], "+0  ~426  -0  Δ0") || !strings.Contains(lines[0], "Report review") ||
+			!strings.Contains(lines[len(lines)-1], "Esc") || !strings.Contains(lines[len(lines)-1], "[ / ]") {
+			t.Fatalf("report clipped the totals, name or navigation at %v:\n%s", size, strings.Join(lines, "\n"))
 		}
 		if size[0] >= 80 && !strings.Contains(lines[0], anchor.Name) {
 			t.Fatalf("report name missing after resize: %s", lines[0])
@@ -250,6 +251,10 @@ func TestProfilerRecordsActivityBeforeOpeningCheckpointsAfterRestart(t *testing.
 
 func TestProfilerDiffDetailKeepsLiteralValuesAndRestoresFocus(t *testing.T) {
 	a := backupRoundTestApp(t)
+	screen := tcell.NewSimulationScreen("UTF-8")
+	a.app.SetScreen(screen)
+	t.Cleanup(screen.Fini)
+	screen.SetSize(120, 34)
 	origin := a.app.GetFocus()
 	full := "[red]literal[-]" + strings.Repeat("long value ", 50)
 	diff := profiler.DiffRow{Kind: profiler.DiffUpdated,
@@ -257,6 +262,7 @@ func TestProfilerDiffDetailKeepsLiteralValuesAndRestoresFocus(t *testing.T) {
 		After:          map[string]profiler.Value{"[blue]column": {Text: full}},
 		ChangedColumns: []string{"[blue]column"}}
 	a.showProfilerDiffDetail(diff)
+	a.app.ForceDraw()
 	table := a.app.GetFocus().(*tview.Table)
 	if table.GetCell(1, 0).Text != tview.Escape("[blue]column") {
 		t.Fatal("database column name interpreted as color markup")
@@ -280,6 +286,12 @@ func TestProfilerDiffDetailKeepsLiteralValuesAndRestoresFocus(t *testing.T) {
 		t.Fatal("cell view lost literal data or rendered the entire large value")
 	}
 	first := view.GetText(false)
+	a.app.ForceDraw()
+	screen.SetSize(40, 12)
+	a.app.ForceDraw()
+	if line := strings.Split(backupSimulationScreenText(screen), "\n")[0]; !strings.Contains(line, "C copy all") || !strings.Contains(line, "Esc back") {
+		t.Errorf("cell navigation clipped after resize: %q", line)
+	}
 	backupRoundKey(a, tcell.KeyRune, ']')
 	second := view.GetText(false)
 	backupRoundKey(a, tcell.KeyRune, ']')
@@ -294,9 +306,23 @@ func TestProfilerDiffDetailKeepsLiteralValuesAndRestoresFocus(t *testing.T) {
 	if a.app.GetFocus() != table {
 		t.Fatal("cell view did not return focus to the selected row")
 	}
+	a.app.ForceDraw()
+	if text := backupSimulationScreenText(screen); !strings.Contains(text, "Esc") || !strings.Contains(text, "AFTER") || !strings.Contains(text, "BEFORE") {
+		t.Errorf("comparison did not refit after resize:\n%s", text)
+	}
 	backupRoundKey(a, tcell.KeyEscape, 0)
 	if a.app.GetFocus() != origin {
 		t.Fatal("row view did not restore its caller")
+	}
+}
+
+func TestProfilerReportNameKeepsBothFilesAtNarrowWidths(t *testing.T) {
+	const name = `"before-नेपाल-2026.sqlite3" → "after-नेपाल-2026.sqlite3" · 12345678`
+	for _, width := range []int{19, 34, 41, 80} {
+		got := profilerReportName(name, width)
+		if !strings.Contains(got, "before") || !strings.Contains(got, "after") || tview.TaggedStringWidth(got) > width || width == 80 && got != name {
+			t.Fatalf("%d cells: %q", width, got)
+		}
 	}
 }
 

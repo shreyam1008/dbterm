@@ -16,6 +16,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
 	appformat "github.com/shreyam1008/dbterm/internal/format"
@@ -339,45 +340,7 @@ func profilerJournalConsentText(engine config.DBType) string {
 }
 
 func (a *App) showProfilerJournalConsent(message string, start, cancel func()) {
-	body := tview.NewTextView().SetWrap(true).SetWordWrap(true).SetScrollable(true).SetText(message)
-	body.SetBackgroundColor(bg)
-	body.SetTextColor(text)
-	buttons := tview.NewForm().SetButtonsAlign(tview.AlignCenter)
-	buttons.SetBackgroundColor(bg)
-	buttons.SetButtonBackgroundColor(surface1).SetButtonTextColor(green)
-	closeWith := func(action func()) {
-		a.pages.RemovePage("profilerJournalConsent")
-		action()
-	}
-	buttons.AddButton("Start journal", func() { closeWith(start) })
-	buttons.AddButton("Cancel", func() { closeWith(cancel) })
-	buttons.SetCancelFunc(func() { closeWith(cancel) })
-	footer := tview.NewTextView().SetTextAlign(tview.AlignCenter).SetText("↑/↓ scroll · Tab actions · Esc cancel")
-	footer.SetBackgroundColor(bg)
-	footer.SetTextColor(subtext0)
-	panel := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(body, 0, 1, true).AddItem(buttons, 3, 0, false).AddItem(footer, 1, 0, false)
-	panel.SetBorder(true).SetTitle(" Start incremental checkpoint ").SetTitleColor(mauve).SetBorderColor(surface1)
-	panel.SetBorderPadding(1, 0, 1, 1).SetBackgroundColor(bg)
-	panel.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyEscape {
-			closeWith(cancel)
-			return nil
-		}
-		if event.Key() == tcell.KeyBacktab || event.Key() == tcell.KeyTab && body.HasFocus() {
-			if body.HasFocus() {
-				a.app.SetFocus(buttons)
-			} else {
-				a.app.SetFocus(body)
-			}
-			return nil
-		}
-		return event
-	})
-	width, height := a.modalSize(60, 90, 16, 24)
-	grid := tview.NewGrid().SetColumns(0, width, 0).SetRows(0, height, 0).AddItem(panel, 1, 1, 1, 1, 0, 0, true)
-	a.pages.AddPage("profilerJournalConsent", grid, true, true)
-	a.app.SetFocus(body)
+	a.showBackupReview("profilerJournalConsent", "Start incremental checkpoint", tview.Escape(message), "Start journal", "Cancel", start, cancel)
 }
 
 func (a *App) runProfilerPreflight(name string, modes ...profiler.CaptureMode) {
@@ -841,9 +804,9 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	heading := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextAlign(tview.AlignCenter)
 	totals := fmt.Sprintf("[green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]",
 		anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges)
-	named := totals + "   " + tview.Escape(resultValuePreview(anchor.Name, 100))
 	setLabels := func(width int) {
-		heading.SetText(footerTextThatFits(width, named, totals))
+		name := profilerReportName(anchor.Name, width-tview.TaggedStringWidth(totals)-3)
+		heading.SetText(footerTextThatFits(width, totals+"   "+tview.Escape(name), totals))
 		footer.SetText(profilerReportFooterText(width))
 	}
 	setLabels(screenW)
@@ -989,9 +952,6 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 		}
 	}
 	sort.Strings(names)
-	modalW, modalH := a.modalSize(82, 130, 18, 38)
-	labelWidth := min(20, max(10, modalW/4))
-	valueWidth := max(6, (modalW-labelWidth-6)/2)
 	changed := make(map[string]bool, len(row.ChangedColumns))
 	for _, name := range row.ChangedColumns {
 		changed[name] = true
@@ -1034,18 +994,32 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 			cell := tview.NewTableCell(tview.Escape(resultValuePreview(value, maxCellPreviewRunes))).
 				SetReference(reference).SetTextColor(color).SetBackgroundColor(background)
 			if column > 0 {
-				cell.SetExpansion(1).SetMaxWidth(valueWidth)
-			} else {
-				cell.SetMaxWidth(labelWidth)
+				cell.SetExpansion(1)
 			}
 			table.SetCell(index+1, column, cell)
 		}
 	}
-	caption := footerTextThatFits(modalW-2, " "+title+" · Enter full cell · Esc back ",
-		" "+title+" · Enter cell · Esc ", " Enter full cell · Esc back ")
-	table.SetBorder(true).SetTitle(caption).SetTitleColor(mauve).SetBorderColor(surface1)
+	table.SetBorder(true).SetTitleColor(mauve).SetBorderColor(surface1)
 	table.Select(1, 1)
-	grid := tview.NewGrid().SetColumns(0, modalW, 0).SetRows(0, modalH, 0).AddItem(table, 1, 1, 1, 1, 0, 0, true)
+	grid := tview.NewGrid().AddItem(table, 1, 1, 1, 1, 0, 0, true)
+	var lastWidth int
+	grid.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		modalW := clamp(width-4, 1, 130)
+		grid.SetColumns(0, modalW, 0).SetRows(0, clamp(height-2, 1, 38), 0)
+		if modalW != lastWidth {
+			lastWidth = modalW
+			table.SetTitle(footerTextThatFits(modalW-2, " "+title+" · Enter full cell · Esc back ",
+				" "+title+" · Enter cell · Esc ", " Enter full cell · Esc back "))
+			labelWidth := clamp(modalW/4, 10, 20)
+			valueWidth := max(6, (modalW-labelWidth-6)/2)
+			for row := 0; row < table.GetRowCount(); row++ {
+				table.GetCell(row, 0).SetMaxWidth(labelWidth)
+				table.GetCell(row, 1).SetMaxWidth(valueWidth)
+				table.GetCell(row, 2).SetMaxWidth(valueWidth)
+			}
+		}
+		return x, y, width, height
+	})
 	returnFocus := a.app.GetFocus()
 	a.pages.AddPage(pageProfilerDiffDetail, grid, true, true)
 	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -1082,6 +1056,7 @@ func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tvie
 	view.SetBorder(true).
 		SetTitleColor(mauve).SetBorderColor(surface1).SetBackgroundColor(mantle)
 	starts, page, end := []int{0}, 0, 0
+	var caption, shortCaption string
 	loadPage := func() {
 		start := starts[page]
 		var content string
@@ -1097,10 +1072,8 @@ func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tvie
 			first = 0
 		}
 		view.SetText(content).ScrollToBeginning()
-		width, _ := a.getScreenSize()
-		view.SetTitle(footerTextThatFits(width-2,
-			fmt.Sprintf(" Value %d–%d/%d B · [/] page · C copy all · Esc back ", first, end, len(value)),
-			" [/] page · C copy all · Esc back "))
+		caption = fmt.Sprintf(" Value %d–%d/%d B · [/] page · C copy all · Esc back ", first, end, len(value))
+		shortCaption = " [/] page · C copy all · Esc back "
 	}
 	loadPage()
 	view.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -1128,13 +1101,17 @@ func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tvie
 		}
 		if matchesPlainShortcut(event, 'c') {
 			a.copyValueAsync(value, nil)
-			width, _ := a.getScreenSize()
-			view.SetTitle(footerTextThatFits(width-2, " Full value copied in dbterm · [/] page · Esc back ", " Copied · [/] page · Esc back "))
+			caption, shortCaption = " Full value copied in dbterm · [/] page · Esc back ", " Copied · [/] page · Esc back "
 			return nil
 		}
 		return event
 	})
-	a.pages.AddPage(pageProfilerCellDetail, view, true, true)
+	panel := tview.NewFlex().AddItem(view, 0, 1, true)
+	panel.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		view.SetTitle(footerTextThatFits(width-2, caption, shortCaption))
+		return x, y, width, height
+	})
+	a.pages.AddPage(pageProfilerCellDetail, panel, true, true)
 	a.app.SetFocus(view)
 }
 
@@ -1231,11 +1208,43 @@ func profilerTableReviewFooterText(width int) string {
 	return footerTextThatFits(width, full, medium, short)
 }
 
+func profilerReportName(name string, width int) string {
+	if width < 5 {
+		return ""
+	}
+	name = visibleResultText(name, false)
+	fit := func(value string, cells int) string {
+		if uniseg.StringWidth(value) <= cells {
+			return value
+		}
+		g := uniseg.NewGraphemes(value)
+		for g.Next() {
+			cells -= g.Width()
+			if cells < 1 {
+				start, _ := g.Positions()
+				return value[:start] + "…"
+			}
+		}
+		return value
+	}
+	// Backup captions use quoted basenames. Keep both sides identifiable
+	// rather than spending the entire width on the first timestamped file.
+	if width >= 13 && strings.HasPrefix(name, `"`) && uniseg.StringWidth(name) > width {
+		// New reports append a short ID after the final quote.
+		if left, right, ok := strings.Cut(name[1:], `" → "`); ok && strings.Contains(right, `"`) {
+			right = right[:strings.LastIndexByte(right, '"')]
+			n := (width - 3) / 2
+			return fit(left, n) + " → " + fit(right, width-3-n)
+		}
+	}
+	return fit(name, width)
+}
+
 func profilerReportFooterText(width int) string {
 	full := " [yellow]Tab[-] Switch panel  │  [yellow][ / ][-] Previous/next page  │  [yellow]Enter[-] Row detail  │  [yellow]Esc[-] Anchors "
 	short := " [yellow]Tab[-] Panel  │  [yellow][ / ][-] Page  │  [yellow]Enter[-] Detail  │  [yellow]Esc[-] Back "
 	minimal := " [yellow]Tab[-] Panel  [yellow][ / ][-] Page  [yellow]Enter[-] Detail  [yellow]Esc[-] Back "
-	return footerTextThatFits(width, full, short, minimal, "[yellow]Tab[-] Panel  [yellow]Enter[-] Detail  [yellow]Esc[-] Back")
+	return footerTextThatFits(width, full, short, minimal, "[yellow]Tab[-] Panel [yellow][ / ][-] Page [yellow]Enter[-] Row [yellow]Esc[-] Back")
 }
 
 func profilerStatusLabel(status profiler.Status) string {
@@ -1322,7 +1331,7 @@ func (a *App) profilerLoadingProgress(ctx context.Context, token uint64, title, 
 	started := time.Now()
 	rowStart := started
 	var mu sync.Mutex
-	var latest profiler.Progress
+	latest := profiler.Progress{Phase: "preparing"}
 	var rowElapsed time.Duration
 	var dirty bool
 	paint := func() {
@@ -1426,6 +1435,8 @@ func profilerProgressLines(progress profiler.Progress, elapsed, rowElapsed time.
 	phase := strings.ToUpper(strings.TrimSpace(progress.Phase))
 	if phase == "" {
 		phase = "WORKING"
+	} else if width < 11 && phase == "RECORDING COMMITTED CHANGES" {
+		phase = "RECORDING CHANGES"
 	}
 	table := strings.TrimSpace(progress.Table)
 	if table == "" {

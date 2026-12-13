@@ -10,7 +10,44 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shreyam1008/dbterm/internal/config"
 )
+
+func TestD1RecoveryCopyInspectsBytesBeforeOfferingReplay(t *testing.T) {
+	for _, header := range []string{"PRAGMA defer_foreign_keys=TRUE;\n", ""} {
+		job, record, manifest := localCopyInspectionFixture(t)
+		data := gzipFixture(t, []byte(header+"CREATE TABLE notes(body TEXT);\n"))
+		digest := sha256.Sum256(data)
+		manifest.Engine, manifest.Format, manifest.Compression = config.CloudflareD1, string(FormatSQLiteSQL), CompressionGzip
+		manifest.SizeBytes, manifest.SHA256 = int64(len(data)), hex.EncodeToString(digest[:])
+		sidecar := mustEncodeInspectionManifest(t, manifest)
+		if err := os.WriteFile(record.Destination, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(record.ManifestPath, sidecar, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		record = copyInspectionResult(manifest, sidecar, record.Source, record.Destination, record.ManifestPath)
+		root := filepath.Join(t.TempDir(), "stage")
+		stage, err := StageCopyArtifactForInspection(t.Context(), job, record, CopyInspectionStageOptions{StagingRoot: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		inspection, err := stage.Inspect(t.Context(), InspectOptions{})
+		if closeErr := stage.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		assertEmptyInspectionStageRoot(t, root)
+		if header == "" {
+			if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+				t.Fatalf("ambiguous copy with a matching sidecar: %v", err)
+			}
+		} else if err != nil || inspection.Engine != config.SQLite || !containsString(inspection.Warnings, "large integers") {
+			t.Fatalf("D1 copy: %+v, %v", inspection, err)
+		}
+	}
+}
 
 func TestStageCopyArtifactForInspectionLocalSuccessInspectAndCleanup(t *testing.T) {
 	job, result, _ := localCopyInspectionFixture(t)

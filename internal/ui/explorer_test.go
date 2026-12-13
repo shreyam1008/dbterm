@@ -372,6 +372,7 @@ func TestSQLiteMixedKeysAndBinaryRowComparison(t *testing.T) {
 	a.setResultRowSelected(number, true)
 	a.results.Select(literal, 0)
 	a.compareLoadedRows()
+	a.app.ForceDraw() // The comparison title is fitted to the available width during layout.
 	table := a.app.GetFocus().(*tview.Table)
 	if !strings.Contains(table.GetTitle(), "2/2 different") || table.GetCell(1, 1).Text == table.GetCell(1, 2).Text || !strings.HasPrefix(table.GetCell(2, 1).Text, "0x0000") {
 		t.Fatalf("missing type or binary distinction: %s %s %s", table.GetTitle(), table.GetCell(1, 1).Text, table.GetCell(2, 1).Text)
