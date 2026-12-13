@@ -298,6 +298,18 @@ func TestRestoreTargetScrollAndExactCleanConsent(t *testing.T) {
 	screen.SetSize(40, 12)
 	a.applyResponsiveLayout(40, 12)
 	path := filepath.Join(t.TempDir(), "long folder", "[blue]", "orders.db") + " "
+	// Windows GetFullPathName removes a trailing ASCII space. Confirm the
+	// absolute destination and reject the other spelling on both platforms.
+	exact, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ending, near := filepath.Base(exact), strings.TrimSpace(exact)
+	if near == exact {
+		near += " "
+	} else {
+		ending += "←"
+	}
 	a.store.Connections = []config.ConnectionConfig{{Type: config.SQLite, Name: "test", FilePath: path}}
 	inspection := &backupcore.Inspection{
 		Path: "test.sqlite", Size: 1024, SHA256: strings.Repeat("a", 64),
@@ -316,7 +328,7 @@ func TestRestoreTargetScrollAndExactCleanConsent(t *testing.T) {
 	key(tcell.KeyTab)
 	key(tcell.KeyTab)
 	key(tcell.KeyEnd)
-	if text := backupSimulationScreenText(screen); !strings.Contains(text, "Scroll target") || !strings.Contains(text, "orders.db ←") {
+	if text := backupSimulationScreenText(screen); !strings.Contains(text, "Scroll target") || !strings.Contains(text, ending) {
 		t.Fatalf("cannot read the exact target ending:\n%s", text)
 	}
 	key(tcell.KeyTab)
@@ -324,7 +336,7 @@ func TestRestoreTargetScrollAndExactCleanConsent(t *testing.T) {
 	if !ok {
 		t.Fatalf("cannot reach confirmation: %T", a.app.GetFocus())
 	}
-	field.SetText(strings.TrimSpace(path))
+	field.SetText(near)
 	key(tcell.KeyTab)
 	key(tcell.KeyEnter)
 	if !a.pages.HasPage("backupNotice") || a.pages.HasPage("restoreConfirm") || calls != 0 {
@@ -335,7 +347,7 @@ func TestRestoreTargetScrollAndExactCleanConsent(t *testing.T) {
 	if a.app.GetFocus() != field {
 		t.Fatalf("lost focus after validation: %T", a.app.GetFocus())
 	}
-	field.SetText(path)
+	field.SetText(exact)
 	key(tcell.KeyTab)
 	key(tcell.KeyEnter)
 	if !a.pages.HasPage("restoreConfirm") || calls != 0 {

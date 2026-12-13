@@ -62,6 +62,7 @@ func TestVerifyNativeBackupRequiresRecognizableLogicalStructure(t *testing.T) {
 		{name: "d1 mysql row format", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE users(id INT) ROW_FORMAT=DYNAMIC ENGINE=InnoDB;", wantErr: true},
 		{name: "d1 mysql table comment", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE users(id INT) COMMENT='names' ENGINE=InnoDB;", wantErr: true},
 		{name: "d1 bare default after constraint", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE users(id TEXT CHECK(length(id)>0) DEFAULT charset);"},
+		{name: "d1 charset table alias", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE VIEW v AS SELECT * FROM (SELECT * FROM cars) charset WHERE engine = 'diesel';"},
 		{name: "d1 sqlite collation", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE VIEW names AS SELECT lower(name) COLLATE nocase FROM users;"},
 		{name: "html is not mysql", dbType: config.MySQL, payload: "<html><body>upstream error</body></html>", wantErr: true},
 		{name: "sqlite header is not mysql", dbType: config.MySQL, payload: "PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\nCOMMIT;\n", wantErr: true},
