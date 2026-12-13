@@ -102,7 +102,7 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 | GitHub repository | **Live** | <https://github.com/shreyam1008/dbterm> | Updated repository homepage, description, topics, README identity, install paths, and release metadata. |
 | Current release | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | Release notes, cross-platform binaries, Debian packages, and checksums. |
 | Personal case study | **Live** | <https://shreyam1008.com.np/log/building-dbterm/> | Published a personal, screenshot-led case study connecting dbterm to Shreyam Adhikari. The old `/projects/dbterm` route redirects here. |
-| Hashnode article | **Live** | <https://shreyam1008.hashnode.dev/why-i-built-dbterm-a-small-database-workbench> | Existing author article linked from the case study. |
+| Hashnode article | **Live** | <https://shreyam1008.hashnode.dev/why-i-built-dbterm-a-small-database-workbench> | The article declares the personal case study as its canonical URL. Both product and repository links use `nofollow ugc`. |
 | Personal identity | **Live** | <https://shreyam1008.com.np/> | Consistent identity used across the product: Shreyam Adhikari, `@shreyam1008`, `shreyam1008.com.np`, and `dbterm.shreyam1008.com.np`. |
 
 ## Package and durable discovery surfaces
@@ -124,13 +124,20 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 | Platform | Status | Link | Record |
 | --- | --- | --- | --- |
 | Awesome TUI | **Live; v0.13.0 verified** | <https://awesometui.com/dbterm> | Rechecked December 13 after [catalog correction #2](https://github.com/alvinunreal/awesometui/issues/2). Both release labels show v0.13.0 Tamor and the product and repository links are present. The [December 7 mirror](https://github.com/alvinunreal/awesometui/blob/a3eebb8518672b1ec05b39979da533a0c48db9f9/data/projects.json) still has v0.11.2; check the next scheduled sync. Use the [maintainer workspace](https://awesometui.com/my-projects) for screenshots. |
-| Awesome TUIs | **Listed; refresh submitted** | <https://github.com/rothgar/awesome-tuis/pull/875> | Original entry merged 13 September 2026. [#1096](https://github.com/rothgar/awesome-tuis/pull/1096) updates its description with MariaDB, change tracking and scheduled backups. Check the upstream README after merge. |
-| Awesome Stars | **Live mirror** | <https://subev.github.io/awesome-stars/awesome/rothgar/awesome-tuis/> | The rendered Awesome TUIs list links to the repository. Recheck after #1096 merges; this is a mirror, not an independent submission. |
+| Awesome TUIs | **Listed; refresh submitted** | [Upstream README](https://github.com/rothgar/awesome-tuis#readme) | [Original entry](https://github.com/rothgar/awesome-tuis/pull/875) merged 13 September 2026. [#1096](https://github.com/rothgar/awesome-tuis/pull/1096) updates its description with MariaDB, change tracking and scheduled backups. Check the upstream README after merge. |
+| Awesome Stars | **Browser-visible mirror; HTTP 404** | <https://subev.github.io/awesome-stars/awesome/rothgar/awesome-tuis/> | The browser renders the Awesome TUIs list and repository link, but a direct GET returns 404 without that link in the HTML. Count the upstream listing once. |
 | Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | Previously emailed. On December 13 `/dbterm/` returned 404 and neither the category nor the [3,774-URL sitemap](https://terminaltrove.com/sitemap-0.xml) listed dbterm. Follow up in the original thread once the tour is public. |
 | AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Three screenshots, website and repository links verified. [DBeaver is listed](https://alternativeto.net/software/dbterm/). Further edits and suggestions require an authenticated account. |
+| Alternative.me | **Submitted, public URL unavailable** | [Existing submissions](https://alternative.me/account/submissions) | Separate from AlternativeTo. The September 8 submission was recorded as pending. On December 13 `/dbterm/` returned 404 and the account queue redirected to sign-in. Check the existing record before following up. |
 | SaaSHub | **Live; edit pending** | <https://www.saashub.com/dbterm> | December 13: submitted a description update to the existing record. The site confirmed moderation is pending. Recheck the public tagline and description after approval. |
 
 See the [listing copy](marketing-plan.md#ready-to-use-launch-copy) for the released-feature wording.
+
+### Link checks — 13 December 2026
+
+- The [case study](https://shreyam1008.com.np/log/building-dbterm/) links directly to the product, repository and backup guide. The [projects page](https://shreyam1008.com.np/projects/) links to the product, repository and first workflow. The new direct feature-tour links were visible in both [portfolio PR previews](https://github.com/shreyam1008/buggy/pull/47) only. Recheck production after publication.
+- Awesome TUI's HTML exposes both links without `nofollow`. AlternativeTo marks both `nofollow`. SaaSHub has one ordinary product link and also marks product and repository links `nofollow`. The old tagline was still public after the edit request. These are observations of [link attributes](https://developers.google.com/search/docs/crawling-indexing/qualify-outbound-links), not evidence of indexing or ranking credit.
+- Check the HTTP status as well as the rendered page. Google [ignores content returned with a 4xx status](https://developers.google.com/search/docs/crawling-indexing/http-network-errors), which rules out counting the Awesome Stars URL as a crawlable listing at this check.
 
 ## Current Reddit launch posts
 
@@ -196,5 +203,5 @@ When a status changes:
 1. Open the public URL in a signed-out or otherwise unauthenticated view.
 2. Update the status, exact link, version, and verification date here.
 3. Preserve removed/rejected items as history instead of deleting them.
-4. Do not claim pending submissions as backlinks until the listing is public.
+4. Check the final HTTP status, canonical, outbound destinations and `rel` attributes. Record browser-only mentions and mirrors separately from public listings. Do not count pending submissions.
 5. Keep community posts distinct and useful; never mass repost, ask for votes, or automate replies.
