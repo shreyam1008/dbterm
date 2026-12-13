@@ -1,6 +1,7 @@
 # dbterm marketing, domain, and search plan
 
-Status: working plan  
+Status: original launch plan; positioning and listing copy refreshed 13 December 2026
+
 Owner: Shreyam Adhikari (`@shreyam1008`)  
 Baseline: dbterm v0.6.4, 15 August 2026
 
@@ -52,17 +53,17 @@ The old search result—“dbterm — Fast, Keyboard-First Terminal Database Cli
 
 ### Category
 
-**Open-source terminal database workbench and backup agent.**
+**Open-source terminal database explorer and SQL client.**
 
 “SQL client” is still a useful discovery phrase, but it is no longer the whole product category. “Database management platform” is too broad. “Backup tool” alone hides the daily data workspace.
 
 ### Primary message
 
-> Connect once. See every database. Query, operate, and protect local or cloud data.
+> Browse a database, follow related rows and check what changed after a deploy.
 
 ### One-sentence description
 
-> dbterm is a keyboard-first, single-binary database workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and Cloudflare D1, with server-wide database discovery, typed data workflows, local service controls, and verified local or remote backups.
+> dbterm is a keyboard-first terminal database explorer for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1 with a read-only results grid, row-level checkpoint comparisons and scheduled backups.
 
 ### The differentiators to repeat
 
@@ -71,6 +72,7 @@ The old search result—“dbterm — Fast, Keyboard-First Terminal Database Cli
 3. Local and remote sources can back up to absolute local or OS-mounted storage through the same verified pipeline.
 4. A small native OS agent keeps scheduled jobs running after the TUI closes.
 5. Backup artifacts are staged privately, verified, optionally compressed/encrypted, hashed, retained conservatively, inspected by content, and restored through explicit guards.
+6. A named checkpoint compares rows before and after an operation. The saved report shows net changes, not a replay of every statement or a restore point.
 
 ### Claims not to make
 
@@ -219,7 +221,19 @@ Treat these as editable drafts. Tailor each post to the community and answer que
 
 ### GitHub About description
 
-> Keyboard-first terminal database workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and D1—with server-wide discovery, typed data workflows, local services, and verified local/remote backups.
+> Keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. Follow foreign keys, inspect rows, compare checkpoints and verify backups.
+
+### SaaSHub listing update — 13 December 2026
+
+Submitted for moderation against [v0.13.0](https://github.com/shreyam1008/dbterm/tree/v0.13.0#what-ships-today):
+
+> Terminal database explorer and SQL client with row-level change tracking and scheduled backups.
+>
+> dbterm is an open-source terminal database explorer for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. It runs on Linux, macOS and Windows.
+>
+> Browse tables, follow a foreign key to a related row, filter results and export matching records to CSV. The results grid is read-only. A separate SQL editor uses the permissions of the connected database account.
+>
+> Use Change Profiler to compare rows before and after an import or deployment. A checkpoint reports net changes; it does not undo them. For recovery, create an instant or scheduled backup, check its manifest and verify a restore on an isolated target. Built-in restore supports PostgreSQL, MySQL/MariaDB and local SQLite.
 
 ### Show HN
 
@@ -344,7 +358,7 @@ Record a baseline before a launch and review 7, 30, and 90 days later. Use campa
 
 - [x] Execute the custom-domain runbook in one controlled window.
 - [x] Add the personal `/projects/dbterm` case study and update the GitHub repository homepage.
-- [x] Submit to Awesome TUI and email the Terminal Trove curator; public listings are still unverified.
+- [x] Submit to Awesome TUI and email the Terminal Trove curator. [Awesome TUI](https://awesometui.com/dbterm) is live. Follow up on Terminal Trove in the original thread.
 - [ ] Publish the remote PostgreSQL backup and server-first MySQL guides.
 - [x] Publish the tailored `r/tui` project post.
 - [ ] Wait for moderator approval of the submitted `r/golang` post; do not repost while pending.
@@ -354,7 +368,7 @@ Record a baseline before a launch and review 7, 30, and 90 days later. Use campa
 ### Days 31–60: proof and useful content
 
 - [ ] Publish SQLite restore and native-agent guides.
-- [x] Submit AlternativeTo with accurate product scope, platforms, license, source, and media; public listing is still unverified.
+- [x] Verify the [public AlternativeTo listing](https://alternativeto.net/software/dbterm/about/) and existing screenshots.
 - [ ] Turn repeated support questions into FAQ/guide improvements.
 - [ ] Add real, attributable user quotes only with permission.
 - [ ] Check canonical migration, redirects, coverage, Core Web Vitals, and referral quality.

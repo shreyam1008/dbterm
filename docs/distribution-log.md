@@ -122,13 +122,13 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 
 | Platform | Status | Link | Record |
 | --- | --- | --- | --- |
-| Awesome TUI | **Live** | <https://awesometui.com/dbterm> | Database listing links to the canonical site and GitHub. Verified 13 December 2026. Edit via the [maintainer workspace](https://awesometui.com/my-projects); the GitHub mirror is generated. |
+| Awesome TUI | **Live; refresh requested** | <https://awesometui.com/dbterm> | The public page and [December 7 snapshot](https://github.com/alvinunreal/awesometui/blob/a3eebb8518672b1ec05b39979da533a0c48db9f9/data/projects.json) still showed v0.11.2. Filed [catalog correction #2](https://github.com/alvinunreal/awesometui/issues/2) on December 13 for v0.13.0. Verify the live page, then its weekly mirror. Use the [maintainer workspace](https://awesometui.com/my-projects) for screenshots. |
 | Awesome TUIs | **Listed; refresh submitted** | <https://github.com/rothgar/awesome-tuis/pull/875> | Original entry merged 13 September 2026. [#1096](https://github.com/rothgar/awesome-tuis/pull/1096) updates its description with MariaDB, change tracking and scheduled backups. Check the upstream README after merge. |
 | Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | Previously emailed. No entry in the database category on 13 December 2026; `/dbterm/` returned 404. Follow up in the original thread with the feature tour once it is public. |
 | AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Public project listing points to the canonical website and repository. |
-| SaaSHub | **Live** | <https://www.saashub.com/dbterm> | Public project listing points to the canonical website and repository. |
+| SaaSHub | **Live; edit pending** | <https://www.saashub.com/dbterm> | December 13: submitted a description update to the existing record. The site confirmed moderation is pending. Recheck the public tagline and description after approval. |
 
-The exact submission copy for these catalogues remains in [marketing-plan.md](marketing-plan.md#ready-to-use-launch-copy).
+See the [listing copy](marketing-plan.md#ready-to-use-launch-copy) for the released-feature wording.
 
 ## Current Reddit launch posts
 
@@ -172,7 +172,7 @@ These were made before the 16 August launch campaign. They remain useful history
 
 - In a browser sample, “best terminal database explorer” surfaced Harlequin and missed dbterm. The branded query was sometimes corrected to XTerm. Google Images surfaced the portfolio case study and product page but also suggested “db term”. Search results vary by location, time and account. These observations are a baseline, not rank tracking.
 - The public homepage had no crawlable `img` elements. The development site adds real HTML images, descriptive filenames and captions, structured image data, an image sitemap, comparison sources and full-size keyboard navigation. After deployment, verify public HTTP status, rendering and image fetches, then check Search Console's Web and Image reports separately over comparable 28-day windows. Do not count a sitemap URL as an indexed image.
-- [winstall](https://winstall.app/apps/Shreyam1008.dbterm) showed 0.11.2 while [official WinGet manifests](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) included 0.13.0. Track this as mirror lag, not a reason to resubmit the package. For the [SaaSHub edit form](https://www.saashub.com/product-changes/dbterm/new) and AlternativeTo, verify the linked release, supported engines and screenshots before updating existing records. Keep DuckDB and backup-pair comparison out of released-feature claims until shipped.
+- [winstall](https://winstall.app/apps/Shreyam1008.dbterm) showed 0.11.2 while [official WinGet manifests](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) included 0.13.0. Track this as mirror lag, not a reason to resubmit the package. For future [SaaSHub edits](https://www.saashub.com/product-changes/dbterm/new) and AlternativeTo, verify the linked release, supported engines and screenshots before updating existing records. Keep DuckDB and backup-pair comparison out of released-feature claims until shipped.
 - Keep the product description and release/preview distinction aligned with the [portfolio listing update](https://github.com/shreyam1008/buggy/pull/47). For the original Terminal Trove email thread: “Following up on my earlier dbterm submission. The terminal explorer supports PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1, with relationship navigation, change checkpoints and scheduled backups. The feature tour is at https://dbterm.shreyam1008.com.np/features/ and the MIT source is at https://github.com/shreyam1008/dbterm. Is anything else needed for review?” Send once on the existing thread after checking the live tour.
 
 ## Not completed yet
