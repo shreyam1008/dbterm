@@ -13,9 +13,9 @@ const pad = (i: number) => String(i + 1).padStart(2, "0");
     <h2 id="tour-title">{backupsOnly ? "From backup to before and after" : "A day at Trailhead Supply"}</h2>
     <p class="intro">
       {backupsOnly ? "Follow two SQLite snapshots into a saved comparison, then inspect a Cloudflare D1 export for a local recovery drill." : "Trace an order from the warehouse to delivery, then check what changed after dispatch."}
-      These real sessions use fictional data and a development build. Features marked
-      <strong>Preview</strong> are outside the <a href={currentRelease.url}>{currentRelease.label}</a> downloads.
-      Select any screenshot to enlarge it.
+      Try these workflows in <a href={currentRelease.url}>{currentRelease.label}</a>.
+      {!backupsOnly && "The DuckDB preview requires a separate Linux build."}
+      The examples use fictional data. Select any screenshot to enlarge it.
     </p>
   </header>
   <div class="chapters">

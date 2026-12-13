@@ -71,7 +71,7 @@ On 13 December the live title was “dbterm — Terminal SQL Client and Database
 ### Claims not to make
 
 - Do not say “fastest,” “lightest,” “most secure,” “production-proof,” or “best DBeaver alternative” without a repeatable benchmark or external evidence.
-- Describe recovery as **recognized SQLite SQL → isolated local SQLite with `sqlite3`**. Tamor can reject ordinary D1 exports; expanded detection and the scrollable review are previews. No hosted write-back. Link to the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery). A verified hash does not establish faithful source values: D1 native exports can alter large integers and mixed line breaks. Local Miniflare and libSQL drills do not establish hosted parity.
+- Describe recovery as **recognized SQLite SQL → isolated local SQLite with `sqlite3`**. Expanded D1 detection and the scrollable review require v0.14.0 or newer. No hosted write-back. Link to the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery). A verified hash does not establish faithful source values: D1 native exports can alter large integers and mixed line breaks. Local Miniflare and libSQL drills do not establish hosted parity.
 - Do not call local or cloud-source backup “zero configuration”; official database clients may be required.
 - Do not advertise new rclone backup generation or remote retention. Both fail closed until a destination-specific copy layer can meet the immutable-publication and version-aware-deletion contracts.
 - Do not say credentials are encrypted at rest. They are stored in private per-user files/catalog state and redacted from output.
