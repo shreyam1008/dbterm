@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -11,12 +10,8 @@ import (
 
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/database"
+	"github.com/shreyam1008/dbterm/internal/readsql"
 )
-
-type queryContext interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	PrepareContext(context.Context, string) (*sql.Stmt, error)
-}
 
 func (s *service) followRecord(ctx context.Context, input followRecordInput) (followRecordOutput, error) {
 	auditID := s.auditID()
@@ -36,7 +31,7 @@ func (s *service) followRecord(ctx context.Context, input followRecordInput) (fo
 		return followRecordOutput{}, fmt.Errorf("follow record failed [%s]: %w", auditID, err)
 	}
 	defer closeFn()
-	q, finish, err := readOnlyQueryer(queryCtx, db, cfg)
+	q, finish, err := readsql.Begin(queryCtx, db, cfg)
 	if err != nil {
 		return followRecordOutput{}, fmt.Errorf("follow record failed [%s]: %s", auditID, redactError(err, cfg))
 	}
@@ -158,23 +153,7 @@ func encodedSize(value any) int {
 	return len(encoded)
 }
 
-func readOnlyQueryer(ctx context.Context, db *sql.DB, cfg config.ConnectionConfig) (queryContext, func(), error) {
-	if cfg.Type == config.Turso || cfg.Type == config.CloudflareD1 {
-		// D1 and libSQL over HTTP cannot enforce a read-only transaction,
-		// and the libSQL WebSocket driver ignores TxOptions.ReadOnly.
-		if !cfg.ReadOnly {
-			return nil, nil, fmt.Errorf("%s cannot enforce a read-only transaction; use read-only credentials and mark profile %q read-only", cfg.TypeLabel(), cfg.ID)
-		}
-		return db, func() {}, nil
-	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, nil, fmt.Errorf("start read-only transaction: %w", err)
-	}
-	return tx, func() { _ = tx.Rollback() }, nil
-}
-
-func (s *service) selectExact(ctx context.Context, q queryContext, dbType config.DBType, table string, key map[string]any, maxRows int) (queryOutput, error) {
+func (s *service) selectExact(ctx context.Context, q readsql.Queryer, dbType config.DBType, table string, key map[string]any, maxRows int) (queryOutput, error) {
 	quotedTable, err := quoteTable(dbType, table)
 	if err != nil {
 		return queryOutput{}, err
@@ -194,7 +173,7 @@ func (s *service) selectExact(ctx context.Context, q queryContext, dbType config
 func exactPredicates(dbType config.DBType, values map[string]any) (string, []any, error) {
 	keys := make([]string, 0, len(values))
 	for key := range values {
-		if !safeIdentifier.MatchString(key) {
+		if !readsql.SimpleIdentifier(key) {
 			return "", nil, fmt.Errorf("unsafe or unsupported column identifier %q", key)
 		}
 		keys = append(keys, key)
@@ -259,7 +238,7 @@ func sameTable(cfg config.ConnectionConfig, a, b string) bool {
 	return strings.EqualFold(as, bs)
 }
 
-func listTablesWith(ctx context.Context, q queryContext, dbType config.DBType, max int) ([]string, bool, error) {
+func listTablesWith(ctx context.Context, q readsql.Queryer, dbType config.DBType, max int) ([]string, bool, error) {
 	query := database.ListTablesQuery(dbType)
 	if query == "" {
 		return nil, false, fmt.Errorf("unsupported database type %q", dbType)

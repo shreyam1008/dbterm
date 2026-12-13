@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -149,6 +150,9 @@ func verifyRecordedSFTPCopyArtifact(ctx context.Context, client *sftp.Client, ar
 	}
 	if manifest != nil {
 		if err := verifySFTPArtifact(ctx, client, artifactPath, *manifest, CopyVerificationSHA256Format); err != nil {
+			if errors.Is(err, errSQLNUL) {
+				return false, fmt.Errorf("copy retention preserved unreplayable SFTP artifact %s for manual review: %w", artifactPath, err)
+			}
 			return false, fmt.Errorf("copy retention refused changed SFTP artifact %s: %w", artifactPath, err)
 		}
 		return true, nil

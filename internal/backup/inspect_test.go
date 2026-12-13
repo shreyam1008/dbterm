@@ -103,6 +103,54 @@ func TestInspectDetectsSupportedPayloads(t *testing.T) {
 			wantTools:      []string{"sqlite3"},
 		},
 		{
+			name:           "D1 native export with BOM and CRLF",
+			filename:       "orders.dump",
+			data:           []byte("\ufeffPRAGMA defer_foreign_keys=TRUE;\r\nCREATE TABLE orders(id INTEGER PRIMARY KEY);\r\n"),
+			wantFormat:     FormatSQLiteSQL,
+			wantEngine:     config.SQLite,
+			wantConfidence: ConfidenceStrong,
+			wantTools:      []string{"sqlite3"},
+		},
+		{
+			name:           "D1 stored SQL snippets are data",
+			filename:       "notes.sql",
+			data:           []byte("PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE notes(body TEXT /* ENGINE=InnoDB */, delimiter TEXT);\nINSERT INTO \"notes\" VALUES('it''s ENGINE=InnoDB; SET client_encoding = ''utf8'';', '|');\n"),
+			wantFormat:     FormatSQLiteSQL,
+			wantEngine:     config.SQLite,
+			wantConfidence: ConfidenceStrong,
+			wantTools:      []string{"sqlite3"},
+		},
+		{
+			name:            "D1 header with MySQL directive after quoted data",
+			filename:        "d1.sql",
+			data:            []byte("PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE notes(body TEXT);\nINSERT INTO notes VALUES('note');\n/*!40101 SET NAMES utf8mb4 */;\n"),
+			wantFormat:      FormatGenericSQL,
+			wantConfidence:  ConfidenceAmbiguous,
+			warningContains: "conflicting",
+		},
+		{
+			name:           "D1 header alone cannot produce a database",
+			filename:       "empty.sql",
+			data:           []byte("PRAGMA defer_foreign_keys=TRUE;\n"),
+			wantFormat:     FormatGenericSQL,
+			wantConfidence: ConfidenceAmbiguous,
+		},
+		{
+			name:           "D1 header inside a string is not evidence",
+			filename:       "d1.sql",
+			data:           []byte("INSERT INTO notes VALUES('PRAGMA defer_foreign_keys=TRUE;');\n"),
+			wantFormat:     FormatGenericSQL,
+			wantConfidence: ConfidenceAmbiguous,
+		},
+		{
+			name:            "D1 header cannot override conflicting markers",
+			filename:        "d1.sql",
+			data:            []byte("PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE items(id INT) ENGINE=InnoDB;\n"),
+			wantFormat:      FormatGenericSQL,
+			wantConfidence:  ConfidenceAmbiguous,
+			warningContains: "conflicting",
+		},
+		{
 			name:            "generic SQL is deliberately ambiguous",
 			filename:        "backup.sql",
 			data:            []byte("CREATE TABLE widgets (id INTEGER PRIMARY KEY);\nINSERT INTO widgets VALUES (1);\n"),
@@ -152,6 +200,16 @@ func TestInspectDetectsSupportedPayloads(t *testing.T) {
 				t.Errorf("Warnings = %v, want a warning containing %q", got.Warnings, test.warningContains)
 			}
 		})
+	}
+}
+
+func TestInspectExplainsLiteralNULInSQLiteDump(t *testing.T) {
+	for _, padding := range []int{0, payloadPeekBytes} {
+		sql := "\ufeffPRAGMA foreign_keys=OFF;\r\nBEGIN TRANSACTION;\r\nINSERT INTO items VALUES('" + strings.Repeat("a", padding) + "\x00b');\r\nCOMMIT;\r\n"
+		path := writeInspectionFixture(t, "items.sql", []byte(sql))
+		if _, err := Inspect(t.Context(), path, InspectOptions{}); !errors.Is(err, errSQLNUL) {
+			t.Errorf("SQLite dump with %d bytes of padding: %v", padding, err)
+		}
 	}
 }
 

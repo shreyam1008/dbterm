@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/database"
+	"github.com/shreyam1008/dbterm/internal/readsql"
 	_ "modernc.org/sqlite"
 )
 
@@ -100,17 +101,17 @@ func TestReadOnlyQueryerDoesNotFallBackAfterTransactionFailure(t *testing.T) {
 	}
 	for _, engine := range []config.DBType{config.PostgreSQL, config.MySQL, config.SQLite} {
 		cfg := config.ConnectionConfig{Type: engine, ID: "test", ReadOnly: true}
-		if q, _, err := readOnlyQueryer(context.Background(), db, cfg); q != nil || err == nil {
+		if q, _, err := readsql.Begin(context.Background(), db, cfg); q != nil || err == nil {
 			t.Errorf("%s went around transaction failure: %T, %v", engine, q, err)
 		}
 	}
 	for _, engine := range []config.DBType{config.Turso, config.CloudflareD1} {
 		cfg := config.ConnectionConfig{Type: engine, ID: "test"}
-		if q, _, err := readOnlyQueryer(context.Background(), db, cfg); q != nil || err == nil {
+		if q, _, err := readsql.Begin(context.Background(), db, cfg); q != nil || err == nil {
 			t.Errorf("%s ran without profile opt-in", engine)
 		}
 		cfg.ReadOnly = true
-		if q, done, err := readOnlyQueryer(context.Background(), db, cfg); q != db || err != nil {
+		if q, done, err := readsql.Begin(context.Background(), db, cfg); q != db || err != nil {
 			t.Errorf("%s refused an opted-in remote profile: %T, %v", engine, q, err)
 		} else {
 			done()

@@ -4,6 +4,7 @@ import guide from "../../../docs/user-guide.md?raw";
 import backup from "../../../docs/backup.md?raw";
 import mcp from "../../../docs/mcp.md?raw";
 import changeProfiler from "../../../docs/change-profiler.md?raw";
+import comparison from "../../../docs/reviews/terminal-explorer.md?raw";
 import security from "../../../SECURITY.md?raw";
 import releases from "../../../cmd/dbterm/releases.txt?raw";
 import { currentRelease } from "../lib/release";
@@ -40,6 +41,10 @@ ${mcp.trim()}
 ---
 
 ${changeProfiler.trim()}
+
+---
+
+${comparison.trim()}
 
 ---
 

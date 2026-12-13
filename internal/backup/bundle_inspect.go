@@ -17,6 +17,7 @@ import (
 
 type dbtermBundleInspection struct {
 	databaseFormat Format
+	sourceEngine   config.DBType
 	engine         config.DBType
 	confidence     string
 	evidence       []string
@@ -118,11 +119,15 @@ func inspectDBTermBundle(ctx context.Context, source *payloadSource, maxDecoded 
 				return dbtermBundleInspection{}, true, fmt.Errorf("dbterm bundle database payload does not match its declared engine and format")
 			}
 			result.databaseFormat = format
+			result.sourceEngine = manifest.Database.Engine
 			result.engine = engine
 			result.confidence = confidence
 			result.evidence = append(result.evidence, fmt.Sprintf("verified embedded database payload: %s", formatLabel(format)))
 			result.evidence = append(result.evidence, evidence...)
 			result.warnings = append(result.warnings, warnings...)
+			if manifest.Database.Engine == config.CloudflareD1 {
+				result.warnings = withD1ExportWarning(result.warnings)
+			}
 			continue
 		}
 		written, digest, err := hashBundleEntry(&contextReader{ctx: ctx, reader: reader})

@@ -42,6 +42,43 @@ type encodedRow struct {
 	Cells []encodedCell `json:"c"`
 }
 
+// JSON would otherwise silently replace every malformed sequence with U+FFFD.
+type invalidSQLiteText string
+
+// Older SQLite snapshots hashed the driver's time.Time values, but the grid
+// now retains the original spelling. Mirror the driver's default conversions
+// only for legacy key lookup. Invalid dates and non-text values stay literal.
+func legacySQLiteKeyValue(typ string, value any, hrana bool) any {
+	text, ok := value.(string)
+	if !ok || (typ != "DATE" && typ != "DATETIME" && typ != "TIMESTAMP") {
+		return value
+	}
+	if hrana {
+		// libSQL HTTP parses DATETIME and TIMESTAMP, but not DATE,
+		// trailing Z or Go's time.String representation.
+		if typ == "DATE" {
+			return value
+		}
+	} else {
+		// Go's time.String may include a monotonic-clock suffix.
+		printed, _, _ := strings.Cut(text, "m=")
+		if parsed, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(printed)); err == nil {
+			return parsed
+		}
+		text = strings.TrimSuffix(text, "Z")
+	}
+	for _, layout := range [...]string{
+		"2006-01-02 15:04:05.999999999-07:00", "2006-01-02T15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999",
+		"2006-01-02 15:04", "2006-01-02T15:04", time.DateOnly,
+	} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed
+		}
+	}
+	return value
+}
+
 func encodeScannedRow(columnNames, databaseTypes []string, values []any) ([]byte, []byte, error) {
 	row := normalizedRow(columnNames, databaseTypes, values)
 	return encodeRow(row)
@@ -186,6 +223,8 @@ func normalizeCell(name, databaseType string, value any) encodedCell {
 		}
 	case string:
 		cell.Kind, cell.Data = "text", typed
+	case invalidSQLiteText:
+		cell.Kind, cell.Data = "text-bytes", base64.StdEncoding.EncodeToString([]byte(typed))
 	case bool:
 		cell.Kind, cell.Data = "bool", strconv.FormatBool(typed)
 	case int64:
@@ -229,7 +268,7 @@ func decodeRow(payload []byte) (map[string]Value, error) {
 	result := make(map[string]Value, len(row.Cells))
 	for _, cell := range row.Cells {
 		value := Value{Kind: cell.Kind, Type: cell.Type, Text: cell.Data, Null: cell.Kind == "null"}
-		if cell.Kind == "bytes" {
+		if cell.Kind == "bytes" || cell.Kind == "text-bytes" {
 			if raw, err := base64.StdEncoding.DecodeString(cell.Data); err == nil {
 				value.Text = fmt.Sprintf("0x%s", hex.EncodeToString(raw))
 			}

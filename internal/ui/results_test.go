@@ -844,10 +844,11 @@ func TestDottedSQLiteNamesInBrowseSortFilterAndExport(t *testing.T) {
 	if got := a.results.GetCell(1, 0).Text; a.currentResultRowCount() != 2 || got != "a" {
 		t.Fatalf("filter and sort produced %d rows starting with %q", a.currentResultRowCount(), got)
 	}
-	query, args, err := a.allMatchingResultExportQuery()
+	plan, err := a.prepareResultExportPlan(resultExportScopeOption{scope: resultExportAllMatching}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	query, _, args := plan.source.sql(nil)
 	var key string
 	var value int
 	if err := db.QueryRow(query, args...).Scan(&key, &value); err != nil || key != "a" || value != 1 {

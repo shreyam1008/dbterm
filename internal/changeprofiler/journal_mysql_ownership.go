@@ -130,7 +130,8 @@ func mysqlJournalVerifyTable(ctx context.Context, source *sql.DB, state mysqlJou
 	} else {
 		expected = []mysqlJournalExpectedColumn{{"id", "tinyint", "NO", ""}, {"active", "tinyint", "NO", ""}, {"phase", "varchar(16)", "NO", ""}}
 	}
-	rows, err := source.QueryContext(ctx, `SELECT column_name,column_type,is_nullable,column_default,extra,generation_expression,character_set_name,collation_name FROM information_schema.columns WHERE table_schema=? AND table_name=? ORDER BY ordinal_position`, state.Schema, name)
+	rows, err := source.QueryContext(ctx, `SELECT column_name,column_type,is_nullable,column_default,extra,COALESCE(generation_expression,''),character_set_name,collation_name,
+		LOCATE('MariaDB', VERSION()) > 0 FROM information_schema.columns WHERE table_schema=? AND table_name=? ORDER BY ordinal_position`, state.Schema, name)
 	if err != nil {
 		return false, err
 	}
@@ -139,12 +140,18 @@ func mysqlJournalVerifyTable(ctx context.Context, source *sql.DB, state mysqlJou
 	for rows.Next() {
 		var column, kind, nullable, extra, generated string
 		var defaultValue sql.NullString
+		var mariaDB bool
 		var characterSet, columnCollation sql.NullString
-		if err := rows.Scan(&column, &kind, &nullable, &defaultValue, &extra, &generated, &characterSet, &columnCollation); err != nil {
+		if err := rows.Scan(&column, &kind, &nullable, &defaultValue, &extra, &generated, &characterSet, &columnCollation, &mariaDB); err != nil {
 			_ = rows.Close()
 			return false, err
 		}
 		kind = mysqlJournalIntegerWidth.ReplaceAllString(strings.ToLower(kind), "$1")
+		// MariaDB returns the SQL token NULL for a nullable column with
+		// DEFAULT NULL. A literal default 'NULL' includes both quote marks.
+		if mariaDB && nullable == "YES" && defaultValue.String == "NULL" {
+			defaultValue.Valid = false
+		}
 		if index >= len(expected) || expected[index] != (mysqlJournalExpectedColumn{column, kind, nullable, strings.ToLower(extra)}) || defaultValue.Valid || generated != "" {
 			columnsMatch = false
 		}

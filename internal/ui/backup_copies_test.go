@@ -944,6 +944,15 @@ func TestBackupCopyInspectPickerRendersCompactlyAndKeepsSelectedIdentity(t *test
 	if !strings.Contains(rendered, "Exact ID: "+olderID) || strings.Contains(rendered, newerID) {
 		t.Fatalf("options form did not retain exact older artifact ID:\n%s", rendered)
 	}
+	screen.SetSize(40, 12)
+	app.lastScreenW, app.lastScreenH = 40, 12
+	application.ForceDraw()
+	rendered = backupSimulationScreenText(screen)
+	for _, want := range []string{"Exact ID:", "Age key file", "Max Decoded GiB", "Stage + Inspect", "Back", "Tab Next"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("resized recovery-copy review missing %q:\n%s", want, rendered)
+		}
+	}
 }
 
 func TestBackupCopyInspectPickerHandlesEmptyAndHistoryErrors(t *testing.T) {
@@ -972,8 +981,8 @@ func TestBackupCopyInspectPickerHandlesEmptyAndHistoryErrors(t *testing.T) {
 	}
 	app, pages := newApp()
 	app.showBackupCopyInspectForm(job)
-	if front, _ := pages.GetFrontPage(); front != "alert" {
-		t.Fatalf("empty recovery history front page = %q, want alert", front)
+	if front, _ := pages.GetFrontPage(); front != "backupNotice" {
+		t.Fatalf("empty recovery history front page = %q, want scrollable notice", front)
 	}
 
 	if err := store.Close(); err != nil {
@@ -981,8 +990,8 @@ func TestBackupCopyInspectPickerHandlesEmptyAndHistoryErrors(t *testing.T) {
 	}
 	app, pages = newApp()
 	app.showBackupCopyInspectForm(job)
-	if front, _ := pages.GetFrontPage(); front != "alert" {
-		t.Fatalf("history read failure front page = %q, want alert", front)
+	if front, _ := pages.GetFrontPage(); front != "backupNotice" {
+		t.Fatalf("history read failure front page = %q, want scrollable notice", front)
 	}
 }
 

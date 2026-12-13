@@ -4,18 +4,22 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/peterheb/cfd1"
 	"github.com/shreyam1008/dbterm/internal/config"
@@ -55,9 +59,14 @@ func PlanFor(cfg *config.ConnectionConfig) (NativePlan, error) {
 		if strings.TrimSpace(cfg.Database) == "" {
 			return NativePlan{}, fmt.Errorf("choose and save a specific MySQL database before creating a backup")
 		}
-		return NativePlan{Format: "mysql_sql", FormatLabel: "mysqldump SQL", ToolLabel: "mysqldump / mysql", Extension: ".sql"}, nil
+		return NativePlan{Format: "mysql_sql", FormatLabel: "MySQL / MariaDB SQL", ToolLabel: "mysqldump or mariadb-dump", Extension: ".sql"}, nil
 	case config.SQLite:
 		return NativePlan{Format: "sqlite_database", FormatLabel: "SQLite snapshot", ToolLabel: "VACUUM INTO", Extension: ".sqlite3"}, nil
+	case config.DuckDB:
+		if !database.DuckDBAvailable {
+			return NativePlan{}, fmt.Errorf("DuckDB backups require a build with -tags duckdb")
+		}
+		return NativePlan{Format: string(FormatDuckDB), FormatLabel: "DuckDB snapshot", ToolLabel: "Read-locked file copy", Extension: ".duckdb"}, nil
 	case config.Turso:
 		return NativePlan{Format: "sqlite_sql", FormatLabel: "SQLite-compatible SQL dump", ToolLabel: "dbterm logical exporter", Extension: ".sql"}, nil
 	case config.CloudflareD1:
@@ -144,15 +153,21 @@ func createNativeAtPath(ctx context.Context, cfg *config.ConnectionConfig, outpu
 		if _, err := requireClientTool("pg_restore"); err != nil {
 			return fmt.Errorf("PostgreSQL backup checkpoint validation requires pg_restore: %w", err)
 		}
-		return createServerBackupWithoutJournals(ctx, cfg, func() error {
+		return createServerBackupWithoutJournals(ctx, cfg, func(_ *sql.DB) error {
 			return runPostgresDump(ctx, cfg, outputPath, options.PostgresCompression)
 		})
 	case config.MySQL:
-		return createServerBackupWithoutJournals(ctx, cfg, func() error {
-			return runMySQLDump(ctx, cfg, outputPath)
+		return createServerBackupWithoutJournals(ctx, cfg, func(source *sql.DB) error {
+			var version string
+			if err := source.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
+				return fmt.Errorf("identify MySQL or MariaDB server: %w", err)
+			}
+			return runMySQLDump(ctx, cfg, outputPath, strings.Contains(strings.ToLower(version), "mariadb"))
 		})
 	case config.SQLite:
 		return runSQLiteSnapshot(ctx, cfg, outputPath)
+	case config.DuckDB:
+		return runDuckDBSnapshot(ctx, cfg, outputPath)
 	case config.Turso:
 		return runSQLiteCompatibleDump(ctx, cfg, outputPath)
 	case config.CloudflareD1:
@@ -238,10 +253,10 @@ func runPostgresDump(ctx context.Context, cfg *config.ConnectionConfig, outputPa
 	return runNativeCommandToFile(ctx, "pg_dump", cmd, outputPath)
 }
 
-func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath string) error {
-	tool, err := requireClientTool("mysqldump")
+func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath string, maria bool) error {
+	tool, err := mysqlFamilyTool("mysqldump", "mariadb-dump", maria)
 	if err != nil {
-		return fmt.Errorf("MySQL backup requires mysqldump: %w", err)
+		return fmt.Errorf("MySQL/MariaDB backup: %w", err)
 	}
 	defaultsFile, cleanup, err := writeMySQLDefaultsFile(filepath.Dir(outputPath), cfg.Password)
 	if err != nil {
@@ -257,6 +272,9 @@ func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath 
 	args = append(args,
 		"--single-transaction",
 		"--quick",
+		"--protocol=TCP",
+		"--hex-blob",
+		"--default-character-set=utf8mb4",
 		"--routines",
 		"--events",
 		"--triggers",
@@ -268,7 +286,7 @@ func runMySQLDump(ctx context.Context, cfg *config.ConnectionConfig, outputPath 
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Env = environmentWithout(os.Environ(), "MYSQL_PWD")
 	cmd.Env = append(cmd.Env, "LC_ALL=C")
-	return runNativeCommandToFile(ctx, "mysqldump", cmd, outputPath)
+	return runNativeCommandToFile(ctx, filepath.Base(tool), cmd, outputPath)
 }
 
 func runNativeCommandToFile(ctx context.Context, label string, cmd *exec.Cmd, outputPath string) error {
@@ -297,6 +315,28 @@ func runNativeCommandToFile(ctx context.Context, label string, cmd *exec.Cmd, ou
 	}
 	cleanup = false
 	return nil
+}
+
+func runDuckDBSnapshot(ctx context.Context, cfg *config.ConnectionConfig, outputPath string) error {
+	// Verify the copied database with the engine before publication. Hold
+	// the original descriptor and its reader lock through the last read.
+	source, info, err := database.LockDuckDBFile(cfg.FilePath)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	out, err := os.OpenFile(outputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, &contextReader{ctx: ctx, reader: source})
+	if err = errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	if n != info.Size() {
+		return fmt.Errorf("DuckDB snapshot size changed during copy")
+	}
+	return database.CheckDuckDBFile(cfg.FilePath, info)
 }
 
 func runSQLiteSnapshot(ctx context.Context, cfg *config.ConnectionConfig, outputPath string) error {
@@ -433,7 +473,8 @@ func runCloudflareD1Export(ctx context.Context, cfg *config.ConnectionConfig, ou
 		exportURL = requestCloudflareD1ExportURL
 	}
 	if options.Progress != nil {
-		options.Progress(ProgressEvent{Phase: "dump", Message: "requesting a consistent native export from Cloudflare D1"})
+		options.Progress(ProgressEvent{Phase: "warning", Message: D1ExportWarning})
+		options.Progress(ProgressEvent{Phase: "dump", Message: "requesting a native export from Cloudflare D1"})
 	}
 	signedURL, err := exportURL(ctx, accountID, authToken, databaseID)
 	if err != nil {
@@ -492,9 +533,13 @@ func runCloudflareD1Export(ctx context.Context, cfg *config.ConnectionConfig, ou
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("download Cloudflare D1 export: server returned HTTP %d", response.StatusCode)
 	}
-	if _, err := io.CopyBuffer(output, &contextReader{ctx: ctx, reader: response.Body}, make([]byte, 128*1024)); err != nil {
+	checked := io.MultiWriter(&sqlNULCheck{reject: true}, output)
+	if _, err := io.CopyBuffer(checked, &contextReader{ctx: ctx, reader: response.Body}, make([]byte, 128*1024)); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("download Cloudflare D1 export: %w", ctx.Err())
+		}
+		if errors.Is(err, errSQLNUL) {
+			return fmt.Errorf("Cloudflare D1 export: %w; no recovery point was published", err)
 		}
 		return fmt.Errorf("write Cloudflare D1 export to private staging: %w", err)
 	}
@@ -712,27 +757,24 @@ func logicalDumpColumns(ctx context.Context, db logicalDumpQueryer, table string
 	return columns, rows.Err()
 }
 
-func logicalDumpTableData(ctx context.Context, db logicalDumpQueryer, writer *bufio.Writer, _ config.DBType, table logicalDumpTable) error {
+func logicalDumpTableData(ctx context.Context, db logicalDumpQueryer, writer *bufio.Writer, engine config.DBType, table logicalDumpTable) error {
 	if len(table.columns) == 0 {
 		return nil
 	}
 	selects := make([]string, len(table.columns))
 	columns := make([]string, len(table.columns))
 	for i, column := range table.columns {
-		quoted := quoteSQLiteIdentifier(column)
-		// SQLite's quote() silently truncates TEXT at the first NUL. Encode only
-		// those values as a hex literal cast back to TEXT so the dump retains
-		// every byte without inflating ordinary text or changing BLOB types.
-		selects[i] = fmt.Sprintf("CASE WHEN typeof(%[1]s) = 'text' AND instr(%[1]s, char(0)) > 0 THEN 'CAST(X''' || hex(CAST(%[1]s AS BLOB)) || ''' AS TEXT)' ELSE quote(%[1]s) END", quoted)
-		columns[i] = quoted
+		columns[i] = quoteSQLiteIdentifier(column)
+		selects[i] = database.SQLiteValueSQL(engine, "s", column) + " AS " + columns[i]
 	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s", strings.Join(selects, ", "), quoteSQLiteIdentifier(table.name)))
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s AS s", strings.Join(selects, ", "), quoteSQLiteIdentifier(table.name)))
 	if err != nil {
 		return fmt.Errorf("read rows for %s: %w", table.name, err)
 	}
 	defer rows.Close()
-	values := make([]sql.NullString, len(table.columns))
+	values := make([]any, len(table.columns))
 	targets := make([]any, len(values))
+	literals := make([]string, len(values))
 	for i := range values {
 		targets[i] = &values[i]
 	}
@@ -741,12 +783,13 @@ func logicalDumpTableData(ctx context.Context, db logicalDumpQueryer, writer *bu
 		if err := rows.Scan(targets...); err != nil {
 			return err
 		}
-		literals := make([]string, len(values))
+		if err := database.DecodeRemoteSQLiteValues(engine, values); err != nil {
+			return fmt.Errorf("read logical backup table %s: %w", table.name, err)
+		}
 		for i, value := range values {
-			if value.Valid {
-				literals[i] = value.String
-			} else {
-				literals[i] = "NULL"
+			literals[i], err = logicalDumpLiteral(value)
+			if err != nil {
+				return err
 			}
 		}
 		if err := writeLine(writer, prefix+strings.Join(literals, ", ")+");"); err != nil {
@@ -754,6 +797,41 @@ func logicalDumpTableData(ctx context.Context, db logicalDumpQueryer, writer *bu
 		}
 	}
 	return rows.Err()
+}
+
+// Quote decoded values locally. SQLite quote() truncates text at NUL and a
+// malformed string in its output can fail the entire libSQL HTTP response.
+func logicalDumpLiteral(value any) (string, error) {
+	switch v := value.(type) {
+	case nil:
+		return "NULL", nil
+	case string:
+		if strings.IndexByte(v, 0) >= 0 || !utf8.ValidString(v) {
+			return "CAST(X'" + hex.EncodeToString([]byte(v)) + "' AS TEXT)", nil
+		}
+		return sqliteLiteral(v), nil
+	case []byte:
+		return "X'" + hex.EncodeToString(v) + "'", nil
+	case int64:
+		return strconv.FormatInt(v, 10), nil
+	case float64:
+		if math.IsInf(v, 1) {
+			return "9.0e+999", nil
+		}
+		if math.IsInf(v, -1) {
+			return "-9.0e+999", nil
+		}
+		if !math.IsNaN(v) {
+			// Some SQLite parsers round a shortest decimal to an adjacent
+			// double (e.g. 4.24364083789963e-147 on 3.46.1).
+			literal := strconv.FormatFloat(v, 'g', 17, 64)
+			if !strings.ContainsAny(literal, ".e") {
+				literal += ".0" // A REAL in an untyped column must stay REAL.
+			}
+			return literal, nil
+		}
+	}
+	return "", fmt.Errorf("unsupported logical backup value of type %T", value)
 }
 
 func logicalDumpSequences(ctx context.Context, db logicalDumpQueryer, writer *bufio.Writer, dbType config.DBType) error {

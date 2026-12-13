@@ -266,6 +266,26 @@ func localCopyRunnerJob(t *testing.T, source, destination string) CopyJob {
 	return job
 }
 
+func TestCopyUnwrappedDuckDBRequiresMatchingEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "warehouse.duckdb")
+	payload := make([]byte, 12288)
+	copy(payload[8:], "DUCK")
+	manifest := ArtifactManifest{Engine: config.DuckDB, Format: string(FormatDuckDB), SizeBytes: int64(len(payload)), Compression: CompressionNone}
+	for _, valid := range []bool{true, false} {
+		if !valid {
+			payload[8] = 0
+		}
+		if err := os.WriteFile(path, payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(payload)
+		manifest.SHA256 = hex.EncodeToString(digest[:])
+		if err := verifyLocalCopyCandidate(t.Context(), localCopyCandidate{artifactPath: path, manifest: manifest}); (err == nil) != valid {
+			t.Fatalf("valid=%t: %v", valid, err)
+		}
+	}
+}
+
 func writeCopyRunnerFixture(t *testing.T, directory, name, artifactID, producerID, jobID string, created time.Time, wrongChecksum bool) string {
 	t.Helper()
 	artifactPath := createRunnerSQLiteFixture(t, directory, name)

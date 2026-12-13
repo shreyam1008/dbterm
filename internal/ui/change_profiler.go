@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -10,10 +11,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
 	appformat "github.com/shreyam1008/dbterm/internal/format"
@@ -68,7 +71,7 @@ func (a *App) showChangeProfiler() {
 			active++
 		}
 	}
-	header.SetText(fmt.Sprintf("\n[::b][#cba6f7]Change Profiler · Checkpoints[-][-]\n[#a6adc8]%d saved  │  %d active  │  incremental journals or explicit snapshots[-]", len(anchors), active))
+	header.SetText(fmt.Sprintf("\n[::b][#cba6f7]Change Profiler · Checkpoints[-][-]\n[#a6adc8]%d saved  │  %d active  │  [yellow]B[-] Compare backups", len(anchors), active))
 
 	list := tview.NewList().ShowSecondaryText(true).SetSelectedFocusOnly(true)
 	list.SetBorder(true).SetTitle(fmt.Sprintf(" Anchors (%d) ", len(anchors))).SetTitleColor(mauve).SetBorderColor(surface1)
@@ -106,7 +109,7 @@ func (a *App) showChangeProfiler() {
 	updateDetail := func(index int) {
 		detail.ScrollToBeginning()
 		if index < 0 || index >= len(anchors) {
-			detail.SetText(" [#89b4fa]N[-] starts a named anchor on the current database.\n [#a6adc8]Risky or keyless tables require explicit selection before capture.[-]")
+			detail.SetText(" [#89b4fa]N[-] starts a named anchor on the current database.\n [#a6adc8]Risky or keyless tables require explicit selection before capture.[-]\n\n [#89b4fa]B[-] compares two " + comparableEngines() + " backups without connecting or restoring.")
 			return
 		}
 		anchor := anchors[index]
@@ -121,8 +124,8 @@ func (a *App) showChangeProfiler() {
 			latest := activity[0]
 			activityLabel = fmt.Sprintf("latest of %d recorded: %s, %d rows — evidence only", len(activity), latest.OccurredAt.Local().Format("15:04:05"), latest.RowsAffected)
 		}
-		detail.SetText(fmt.Sprintf(" [#89b4fa]TARGET[-]      %s\n [#89b4fa]OBSERVED VIA[-] %s\n [#89b4fa]%s[-]    %s\n [#89b4fa]CONSISTENCY[-] %s\n [#89b4fa]CHANGES[-]     [green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]\n [#89b4fa]DBTERM WRITES[-] %s\n [#89b4fa]WRITER[-]      %s",
-			tview.Escape(anchor.TargetLabel), tview.Escape(anchor.ConnectionLabel),
+		detail.SetText(fmt.Sprintf(" [#89b4fa]NAME[-]        %s\n [#89b4fa]TARGET[-]      %s\n [#89b4fa]OBSERVED VIA[-] %s\n [#89b4fa]%s[-]    %s\n [#89b4fa]CONSISTENCY[-] %s\n [#89b4fa]CHANGES[-]     [green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]\n [#89b4fa]DBTERM WRITES[-] %s\n [#89b4fa]WRITER[-]      %s",
+			tview.Escape(anchor.Name), tview.Escape(anchor.TargetLabel), tview.Escape(anchor.ConnectionLabel),
 			timeLabel, anchor.StartedAt.Local().Format("Mon 02 Jan 2006, 15:04:05 MST"), tview.Escape(string(anchor.Consistency)),
 			anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges, tview.Escape(activityLabel), writer))
 		if anchor.CaptureMode == profiler.CaptureJournal {
@@ -162,9 +165,7 @@ func (a *App) showChangeProfiler() {
 		a.profilerReturnPage, a.profilerReturnFocus = "", nil
 		if returnPage != "" && a.pages.HasPage(returnPage) {
 			a.pages.ShowPage(returnPage).SendToFront(returnPage)
-			if returnFocus != nil {
-				a.app.SetFocus(returnFocus)
-			}
+			a.restorePageFocus(returnPage, returnFocus)
 			return
 		}
 		a.showDashboard()
@@ -207,6 +208,9 @@ func (a *App) showChangeProfiler() {
 			return event
 		}
 		switch shortcut {
+		case 'b':
+			a.showBackupComparison()
+			return nil
 		case 'n':
 			for _, anchor := range anchors {
 				if anchor.Status == profiler.StatusActive && anchor.CaptureMode == profiler.CaptureSnapshot && a.legacySQLiteCheckpoint(anchor) {
@@ -277,16 +281,14 @@ func (a *App) showProfilerNameForm(anchorID string) {
 	form.SetBackgroundColor(bg)
 	form.SetFieldBackgroundColor(mantle).SetFieldTextColor(text).SetLabelColor(text)
 	form.AddInputField("Name", defaultName, 48, nil, nil)
+	cfg := a.currentConnectionConfig()
+	canJournal := profiler.SupportsJournal(a.dbType) && (cfg == nil || !cfg.ReadOnly)
 	if anchorID == "" {
 		options := []string{"Snapshot comparison (full reads)"}
-		initialOption := 0
-		if profiler.SupportsJournal(a.dbType) {
+		if canJournal {
 			options = []string{"Incremental journal (source objects)", "Snapshot comparison (full reads)"}
-			if cfg := a.currentConnectionConfig(); cfg != nil && cfg.ReadOnly {
-				initialOption = 1
-			}
 		}
-		form.AddDropDown("Capture", options, initialOption, nil)
+		form.AddDropDown("Capture", options, 0, nil)
 	}
 	submitLabel := "Save"
 	if anchorID == "" {
@@ -309,7 +311,7 @@ func (a *App) showProfilerNameForm(anchorID string) {
 		}
 		a.pages.RemovePage(pageProfilerName)
 		mode := profiler.CaptureSnapshot
-		if profiler.SupportsJournal(a.dbType) {
+		if canJournal {
 			index, _ := form.GetFormItemByLabel("Capture").(*tview.DropDown).GetCurrentOption()
 			if index == 0 {
 				mode = profiler.CaptureJournal
@@ -338,45 +340,7 @@ func profilerJournalConsentText(engine config.DBType) string {
 }
 
 func (a *App) showProfilerJournalConsent(message string, start, cancel func()) {
-	body := tview.NewTextView().SetWrap(true).SetWordWrap(true).SetScrollable(true).SetText(message)
-	body.SetBackgroundColor(bg)
-	body.SetTextColor(text)
-	buttons := tview.NewForm().SetButtonsAlign(tview.AlignCenter)
-	buttons.SetBackgroundColor(bg)
-	buttons.SetButtonBackgroundColor(surface1).SetButtonTextColor(green)
-	closeWith := func(action func()) {
-		a.pages.RemovePage("profilerJournalConsent")
-		action()
-	}
-	buttons.AddButton("Start journal", func() { closeWith(start) })
-	buttons.AddButton("Cancel", func() { closeWith(cancel) })
-	buttons.SetCancelFunc(func() { closeWith(cancel) })
-	footer := tview.NewTextView().SetTextAlign(tview.AlignCenter).SetText("↑/↓ scroll · Tab actions · Esc cancel")
-	footer.SetBackgroundColor(bg)
-	footer.SetTextColor(subtext0)
-	panel := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(body, 0, 1, true).AddItem(buttons, 3, 0, false).AddItem(footer, 1, 0, false)
-	panel.SetBorder(true).SetTitle(" Start incremental checkpoint ").SetTitleColor(mauve).SetBorderColor(surface1)
-	panel.SetBorderPadding(1, 0, 1, 1).SetBackgroundColor(bg)
-	panel.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyEscape {
-			closeWith(cancel)
-			return nil
-		}
-		if event.Key() == tcell.KeyBacktab || event.Key() == tcell.KeyTab && body.HasFocus() {
-			if body.HasFocus() {
-				a.app.SetFocus(buttons)
-			} else {
-				a.app.SetFocus(body)
-			}
-			return nil
-		}
-		return event
-	})
-	width, height := a.modalSize(60, 90, 16, 24)
-	grid := tview.NewGrid().SetColumns(0, width, 0).SetRows(0, height, 0).AddItem(panel, 1, 1, 1, 1, 0, 0, true)
-	a.pages.AddPage("profilerJournalConsent", grid, true, true)
-	a.app.SetFocus(body)
+	a.showBackupReview("profilerJournalConsent", "Start incremental checkpoint", tview.Escape(message), "Start journal", "Cancel", start, cancel)
 }
 
 func (a *App) runProfilerPreflight(name string, modes ...profiler.CaptureMode) {
@@ -393,11 +357,10 @@ func (a *App) runProfilerPreflight(name string, modes ...profiler.CaptureMode) {
 	if cfg := a.currentConnectionConfig(); cfg != nil && engine == "sqlite" {
 		localPath = strings.TrimSpace(cfg.FilePath)
 	}
-	started := time.Now()
+	progress := a.profilerLoadingProgress(ctx, token, title, cancelText)
 	go func() {
-		plans, err := profiler.PreflightWithProgress(ctx, db, engine, func(progress profiler.Progress) {
-			a.updateProfilerLoadingProgress(token, title, cancelText, progress, time.Since(started))
-		})
+		defer cancel()
+		plans, err := profiler.PreflightWithProgress(ctx, db, engine, progress)
 		var sourceBytes int64
 		if err == nil && localPath != "" {
 			if info, statErr := os.Stat(localPath); statErr == nil {
@@ -634,6 +597,10 @@ func (a *App) runProfilerStart(name string, plans []profiler.TablePlan, modes ..
 	if len(modes) > 0 {
 		mode = modes[0]
 	}
+	if cfg := a.currentConnectionConfig(); mode == profiler.CaptureJournal && cfg != nil && cfg.ReadOnly {
+		a.ShowAlert("Read-only connections support snapshot comparison only.", pageChangeProfiler)
+		return
+	}
 	target := a.checkpointTarget()
 	if target.ConnectionKey == "" || a.db == nil {
 		a.ShowAlert(fmt.Sprintf("%s The active database connection is unavailable.", iconWarn), pageChangeProfiler)
@@ -650,11 +617,10 @@ func (a *App) runProfilerStart(name string, plans []profiler.TablePlan, modes ..
 	db, engine := a.db, a.dbType
 	request := profiler.StartRequest{Name: name, ConnectionKey: target.ConnectionKey, ExactKey: target.ExactKey, ConnectionLabel: a.profilerConnectionLabel(),
 		TargetLabel: a.profilerTargetLabel(), Engine: engine, Tables: plans, Mode: mode, AllowSourceObjects: mode == profiler.CaptureJournal}
-	started := time.Now()
+	progress := a.profilerLoadingProgress(ctx, token, title, cancelText)
 	go func() {
-		anchor, err := a.profilerStore.Start(ctx, db, request, func(progress profiler.Progress) {
-			a.updateProfilerLoadingProgress(token, title, cancelText, progress, time.Since(started))
-		})
+		defer cancel()
+		anchor, err := a.profilerStore.Start(ctx, db, request, progress)
 		a.queueUpdateDraw(func() {
 			if !a.finishLoadingModal(token) {
 				return
@@ -702,11 +668,10 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 	const cancelText = "Press Esc to cancel; the last successful report will remain intact."
 	token := a.showLoadingModal(title, withLoadingCancelOutcome(cancelText, cancel))
 	db := a.db
-	started := time.Now()
+	progress := a.profilerLoadingProgress(ctx, token, title, cancelText)
 	go func() {
-		updated, err := a.profilerStore.Scan(ctx, db, anchor.ID, finish, func(progress profiler.Progress) {
-			a.updateProfilerLoadingProgress(token, title, cancelText, progress, time.Since(started))
-		})
+		defer cancel()
+		updated, err := a.profilerStore.Scan(ctx, db, anchor.ID, finish, progress)
 		a.queueUpdateDraw(func() {
 			if !a.finishLoadingModal(token) {
 				return
@@ -830,13 +795,24 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	if len(summaries) == 0 {
 		list.AddItem("  [green]No changes[-]", "  The latest comparison matches the anchor baseline.", 0, nil)
 	}
-	grid := tview.NewTable().SetBorders(true).SetSelectable(true, false).SetFixed(1, 0)
+	grid := tview.NewTable().SetBorders(false).SetSelectable(true, false).SetFixed(1, 0).SetSeparator(tview.Borders.Vertical)
 	grid.SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
 	grid.SetBorder(true).SetTitle(" Row and Cell Changes ").SetTitleColor(mauve).SetBorderColor(surface1)
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	footer.SetBackgroundColor(crust)
 	screenW, _ := a.getScreenSize()
-	footer.SetText(profilerReportFooterText(screenW))
+	heading := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextAlign(tview.AlignCenter)
+	totals := fmt.Sprintf("[green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]",
+		anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges)
+	setLabels := func(width int) {
+		name := profilerReportName(anchor.Name, width-tview.TaggedStringWidth(totals)-3)
+		if name != "" {
+			name = "   " + tview.Escape(name)
+		}
+		heading.SetText(footerTextThatFits(width, totals+name, totals))
+		footer.SetText(profilerReportFooterText(width))
+	}
+	setLabels(screenW)
 	var diffRows []profiler.DiffRow
 	selectedTable, offset, hasMore := 0, 0, false
 	loadPage := func() {
@@ -879,7 +855,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			values := []string{label, profilerReportKey(row, summary.KeyColumns), truncateForDisplay(changed, 80), preview}
 			for col, value := range values {
 				cell := tview.NewTableCell(tview.Escape(value)).SetTextColor(color).SetBackgroundColor(background)
-				cell.SetMaxWidth([]int{9, 28, 26, 80}[col])
+				cell.SetMaxWidth([]int{10, 28, 26, 80}[col])
 				if col == 3 {
 					cell.SetExpansion(1)
 				}
@@ -940,23 +916,31 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	list.SetInputCapture(handleReportKey)
 	loadPage()
 	body := tview.NewFlex().AddItem(list, 0, 2, true).AddItem(grid, 0, 5, false)
-	body.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+	container := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(heading, 1, 0, false).
+		AddItem(body, 0, 1, true).
+		AddItem(footer, 1, 0, false)
+	container.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
 		if width < 100 {
-			body.SetDirection(tview.FlexRow).ResizeItem(list, min(8, max(6, height/4)), 0).ResizeItem(grid, 0, 1)
+			body.SetDirection(tview.FlexRow).ResizeItem(list, clamp((height-2)/4, 6, 8), 0).ResizeItem(grid, 0, 1)
 		} else {
 			body.SetDirection(tview.FlexColumn).ResizeItem(list, 0, 2).ResizeItem(grid, 0, 5)
 		}
-		footer.SetText(profilerReportFooterText(width))
+		if screenW != width {
+			screenW = width
+			setLabels(width)
+		}
 		return x, y, width, height
 	})
-	container := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(body, 0, 1, true).
-		AddItem(footer, 1, 0, false)
 	a.pages.AddPage(pageProfilerReport, container, true, true)
 	a.app.SetFocus(list)
 }
 
 func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
+	a.showDiffDetail(row, "BEFORE", "AFTER", string(row.Kind)+" row")
+}
+
+func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 	columns := map[string]bool{}
 	for name := range row.Before {
 		columns[name] = true
@@ -971,9 +955,6 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 		}
 	}
 	sort.Strings(names)
-	modalW, modalH := a.modalSize(82, 130, 18, 38)
-	labelWidth := min(20, max(10, modalW/4))
-	valueWidth := max(6, (modalW-labelWidth-6)/2)
 	changed := make(map[string]bool, len(row.ChangedColumns))
 	for _, name := range row.ChangedColumns {
 		changed[name] = true
@@ -981,7 +962,7 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 	table := tview.NewTable().SetBorders(true).SetSelectable(true, true).SetFixed(1, 0)
 	table.SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
 	table.SetBackgroundColor(mantle)
-	for col, title := range []string{"COLUMN", "BEFORE", "AFTER"} {
+	for col, title := range []string{"COLUMN", left, right} {
 		table.SetCell(0, col, tview.NewTableCell(title).SetTextColor(peach).SetSelectable(false).SetBackgroundColor(mantle))
 	}
 	for index, name := range names {
@@ -991,6 +972,10 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 			_, background, _ = profilerDiffStyle(row.Kind)
 		}
 		values := []string{name, profilerDetailValue(before, row.Before, name), profilerDetailValue(after, row.After, name)}
+		if !before.Null && !after.Null && values[1] == values[2] && before.Kind != after.Kind && before.Kind != "" && after.Kind != "" {
+			values[1] += " (" + before.Kind + ")"
+			values[2] += " (" + after.Kind + ")"
+		}
 		for column, value := range values {
 			color := text
 			var reference any = value
@@ -1004,21 +989,40 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 				reference = nil
 				if exists && !original.Null {
 					reference = original.Text
+					if original.Kind == loadedBlobKind {
+						reference = loadedBlob(original.Text)
+					}
 				}
 			}
-			cell := tview.NewTableCell(tview.Escape(truncateForDisplay(value, maxCellPreviewRunes))).
+			cell := tview.NewTableCell(tview.Escape(resultValuePreview(value, maxCellPreviewRunes))).
 				SetReference(reference).SetTextColor(color).SetBackgroundColor(background)
 			if column > 0 {
-				cell.SetExpansion(1).SetMaxWidth(valueWidth)
-			} else {
-				cell.SetMaxWidth(labelWidth)
+				cell.SetExpansion(1)
 			}
 			table.SetCell(index+1, column, cell)
 		}
 	}
-	table.SetBorder(true).SetTitle(fmt.Sprintf(" %s row · Enter full cell · Esc back ", row.Kind)).SetTitleColor(mauve).SetBorderColor(surface1)
+	table.SetBorder(true).SetTitleColor(mauve).SetBorderColor(surface1)
 	table.Select(1, 1)
-	grid := tview.NewGrid().SetColumns(0, modalW, 0).SetRows(0, modalH, 0).AddItem(table, 1, 1, 1, 1, 0, 0, true)
+	grid := tview.NewGrid().AddItem(table, 1, 1, 1, 1, 0, 0, true)
+	var lastWidth int
+	grid.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		modalW := clamp(width-4, 1, 130)
+		grid.SetColumns(0, modalW, 0).SetRows(0, clamp(height-2, 1, 38), 0)
+		if modalW != lastWidth {
+			lastWidth = modalW
+			table.SetTitle(footerTextThatFits(modalW-2, " "+title+" · Enter full cell · Esc back ",
+				" "+title+" · Enter cell · Esc ", " Enter full cell · Esc back "))
+			labelWidth := clamp(modalW/4, 10, 20)
+			valueWidth := max(6, (modalW-labelWidth-6)/2)
+			for row := 0; row < table.GetRowCount(); row++ {
+				table.GetCell(row, 0).SetMaxWidth(labelWidth)
+				table.GetCell(row, 1).SetMaxWidth(valueWidth)
+				table.GetCell(row, 2).SetMaxWidth(valueWidth)
+			}
+		}
+		return x, y, width, height
+	})
 	returnFocus := a.app.GetFocus()
 	a.pages.AddPage(pageProfilerDiffDetail, grid, true, true)
 	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -1032,8 +1036,11 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 		if event.Key() == tcell.KeyEnter {
 			selectedRow, selectedColumn := table.GetSelection()
 			if cell := table.GetCell(selectedRow, selectedColumn); selectedRow > 0 && cell != nil {
-				if value, ok := cell.GetReference().(string); ok {
-					a.showProfilerCellDetail(value, table)
+				switch value := cell.GetReference().(type) {
+				case string:
+					a.showProfilerCellDetail(value, false, table)
+				case loadedBlob:
+					a.showProfilerCellDetail(string(value), true, table)
 				}
 			}
 			return nil
@@ -1043,21 +1050,33 @@ func (a *App) showProfilerDiffDetail(row profiler.DiffRow) {
 	a.app.SetFocus(table)
 }
 
-func (a *App) showProfilerCellDetail(value string, returnFocus tview.Primitive) {
+// A live comparison borrows the grid's immutable bytes. Format only the
+// visible window instead of expanding both entire BLOBs into hex strings.
+type loadedBlob string
+
+func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tview.Primitive) {
 	view := tview.NewTextView().SetDynamicColors(false).SetWrap(true).SetWordWrap(false)
 	view.SetBorder(true).
 		SetTitleColor(mauve).SetBorderColor(surface1).SetBackgroundColor(mantle)
 	starts, page, end := []int{0}, 0, 0
+	var caption, shortCaption string
 	loadPage := func() {
 		start := starts[page]
 		var content string
-		content, end = valueTextPage(value, start)
+		if binary {
+			end = min(start+128, len(value))
+			content = "0x" + hex.EncodeToString([]byte(value[start:end]))
+		} else {
+			content, end = valueTextPage(value, start)
+			content = visibleResultText(content, true)
+		}
 		first := start + 1
 		if len(value) == 0 {
 			first = 0
 		}
 		view.SetText(content).ScrollToBeginning()
-		view.SetTitle(fmt.Sprintf(" Value %d–%d/%d B · [/] page · C copy all · Esc back ", first, end, len(value)))
+		caption = fmt.Sprintf(" Value %d–%d/%d B · [/] page · C copy all · Esc back ", first, end, len(value))
+		shortCaption = " [/] page · C copy all · Esc back "
 	}
 	loadPage()
 	view.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -1085,12 +1104,17 @@ func (a *App) showProfilerCellDetail(value string, returnFocus tview.Primitive) 
 		}
 		if matchesPlainShortcut(event, 'c') {
 			a.copyValueAsync(value, nil)
-			view.SetTitle(" Full value copied in dbterm · [/] page · Esc back ")
+			caption, shortCaption = " Full value copied in dbterm · [/] page · Esc back ", " Copied · [/] page · Esc back "
 			return nil
 		}
 		return event
 	})
-	a.pages.AddPage(pageProfilerCellDetail, view, true, true)
+	panel := tview.NewFlex().AddItem(view, 0, 1, true)
+	panel.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		view.SetTitle(footerTextThatFits(width-2, caption, shortCaption))
+		return x, y, width, height
+	})
+	a.pages.AddPage(pageProfilerCellDetail, panel, true, true)
 	a.app.SetFocus(view)
 }
 
@@ -1100,6 +1124,9 @@ func profilerDetailValue(value profiler.Value, values map[string]profiler.Value,
 	}
 	if value.Null {
 		return "NULL (SQL)"
+	}
+	if value.Kind == loadedBlobKind {
+		return fmt.Sprintf("0x%s · %d B", hex.EncodeToString([]byte(value.Text[:min(len(value.Text), maxBinaryPreviewLen)])), len(value.Text))
 	}
 	if value.Text == "" {
 		return "\"\" (empty)"
@@ -1157,7 +1184,7 @@ func (a *App) profilerConnectionLabel() string {
 
 func (a *App) profilerTargetLabel() string {
 	if cfg := a.currentConnectionConfig(); cfg != nil {
-		if cfg.Type == "sqlite" && strings.TrimSpace(cfg.FilePath) != "" {
+		if (cfg.Type == config.SQLite || cfg.Type == config.DuckDB) && strings.TrimSpace(cfg.FilePath) != "" {
 			return cfg.FilePath
 		}
 		if cfg.Database != "" {
@@ -1174,7 +1201,7 @@ func changeProfilerFooterText(width int) string {
 	full := " [yellow]N[-] New  │  [yellow]S[-] Scan  │  [yellow]F[-] Stop / finish  │  [yellow]Enter[-] Report  │  [yellow]Tab[-] Details  │  [yellow]E[-] Rename  │  [yellow]D[-] Delete  │  [yellow]Esc[-] Back "
 	medium := " [yellow]N[-] New  │  [yellow]F[-] Stop / finish  │  [yellow]Enter[-] Report  │  [yellow]Tab[-] Details  │  [yellow]Esc[-] Back "
 	short := " [yellow]N[-] New  │  [yellow]F[-] Stop  │  [yellow]Tab[-] Details  │  [yellow]Esc[-] Back "
-	return footerTextThatFits(width, full, medium, short)
+	return footerTextThatFits(width, full, medium, short, "[yellow]N[-] New  [yellow]F[-] Stop  [yellow]Enter[-] Report  [yellow]Esc[-] Back")
 }
 
 func profilerTableReviewFooterText(width int) string {
@@ -1184,11 +1211,43 @@ func profilerTableReviewFooterText(width int) string {
 	return footerTextThatFits(width, full, medium, short)
 }
 
+func profilerReportName(name string, width int) string {
+	if width < 5 {
+		return ""
+	}
+	name = visibleResultText(name, false)
+	fit := func(value string, cells int) string {
+		if uniseg.StringWidth(value) <= cells {
+			return value
+		}
+		g := uniseg.NewGraphemes(value)
+		for g.Next() {
+			cells -= g.Width()
+			if cells < 1 {
+				start, _ := g.Positions()
+				return value[:start] + "…"
+			}
+		}
+		return value
+	}
+	// Backup captions use quoted basenames. Keep both sides identifiable
+	// rather than spending the entire width on the first timestamped file.
+	if width >= 13 && strings.HasPrefix(name, `"`) && uniseg.StringWidth(name) > width {
+		// New reports append a short ID after the final quote.
+		if left, right, ok := strings.Cut(name[1:], `" → "`); ok && strings.Contains(right, `"`) {
+			right = right[:strings.LastIndexByte(right, '"')]
+			n := (width - 3) / 2
+			return fit(left, n) + " → " + fit(right, width-3-n)
+		}
+	}
+	return fit(name, width)
+}
+
 func profilerReportFooterText(width int) string {
 	full := " [yellow]Tab[-] Switch panel  │  [yellow][ / ][-] Previous/next page  │  [yellow]Enter[-] Row detail  │  [yellow]Esc[-] Anchors "
 	short := " [yellow]Tab[-] Panel  │  [yellow][ / ][-] Page  │  [yellow]Enter[-] Detail  │  [yellow]Esc[-] Back "
 	minimal := " [yellow]Tab[-] Panel  [yellow][ / ][-] Page  [yellow]Enter[-] Detail  [yellow]Esc[-] Back "
-	return footerTextThatFits(width, full, short, minimal)
+	return footerTextThatFits(width, full, short, minimal, "[yellow]Tab[-] Panel [yellow][ / ][-] Page [yellow]Enter[-] Row [yellow]Esc[-] Back")
 }
 
 func profilerStatusLabel(status profiler.Status) string {
@@ -1268,25 +1327,98 @@ func (a *App) recordProfilerActivity(target profiler.Target, connectionLabel, sq
 	_ = a.profilerStore.RecordActivity(context.Background(), target, connectionLabel, sqlText, rowsAffected, time.Now())
 }
 
-func (a *App) updateProfilerLoadingProgress(token uint64, title, cancelText string, progress profiler.Progress, elapsed time.Duration) {
-	if a == nil || a.app == nil || a.pages == nil || a.loadingGeneration.Load() != token {
-		return
+// A scan can report several events per table while holding a catalog transaction.
+// Keep just the latest sample and at most one pending paint. QueueUpdateDraw
+// waits for the terminal, so it must never run on the database worker.
+func (a *App) profilerLoadingProgress(ctx context.Context, token uint64, title, cancelText string) profiler.ProgressFunc {
+	started := time.Now()
+	rowStart := started
+	var mu sync.Mutex
+	latest := profiler.Progress{Phase: "preparing"}
+	var rowElapsed time.Duration
+	var dirty bool
+	paint := func() {
+		if ctx.Err() != nil || a.loadingGeneration.Load() != token {
+			return
+		}
+		mu.Lock()
+		progress, rowTime := latest, rowElapsed
+		dirty = false
+		mu.Unlock()
+		if modal, ok := a.pages.GetPage("loading").(*tview.Modal); ok {
+			width, height := a.getScreenSize()
+			modal.SetText(profilerLoadingText(title, cancelText, progress, time.Since(started), rowTime, width, height))
+		}
 	}
-	a.app.QueueUpdateDraw(func() {
-		if a.loadingGeneration.Load() != token {
-			return
+	go func() {
+		const interval = 100 * time.Millisecond
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		lastPaint := started
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+			if ctx.Err() != nil || a.loadingGeneration.Load() != token {
+				return
+			}
+			// Staging and decryption may take seconds between progress events.
+			// Keep the elapsed clock live without redrawing static text at 10 Hz.
+			mu.Lock()
+			changed := dirty
+			mu.Unlock()
+			if changed || time.Since(lastPaint) >= time.Second {
+				a.app.QueueUpdateDraw(paint)
+				lastPaint = time.Now()
+			}
+			timer.Reset(interval)
 		}
-		modal, ok := a.pages.GetPage("loading").(*tview.Modal)
-		if !ok || modal == nil {
-			return
+	}()
+	return func(progress profiler.Progress) {
+		mu.Lock()
+		defer mu.Unlock()
+		// Snapshot row counts reset at each table. Journal events count across
+		// all tables (index zero). Exclude previous phases and time in the UI queue.
+		now := time.Now()
+		if progress.Phase != latest.Phase || progress.TableIndex != latest.TableIndex {
+			rowStart = now
 		}
-		modal.SetText(fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), renderProfilerProgress(progress, elapsed, 34), tview.Escape(cancelText)))
-		a.updateStatusBar(fmt.Sprintf("[yellow]%s: %s, %d rows, %d%%[-]", tview.Escape(progress.Table), progress.Phase, progress.Rows, progress.Percent), 0)
-	})
+		rowElapsed = now.Sub(rowStart)
+		latest = progress
+		dirty = true
+	}
 }
 
-func renderProfilerProgress(progress profiler.Progress, elapsed time.Duration, width int) string {
-	width = max(width, 12)
+func profilerLoadingText(title, cancelText string, progress profiler.Progress, elapsed, rowElapsed time.Duration, width, height int) string {
+	// A buttonless tview.Modal wraps at one third of the screen and adds six
+	// rows of framing. Reserve space for the bar delimiters and "  ~100%".
+	columns := max(1, width/3)
+	progress.Table = resultValuePreview(progress.Table, columns)
+	parts := profilerProgressLines(progress, elapsed, rowElapsed, min(34, columns-9))
+	body := strings.Join(parts, "\n")
+	full := fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), body, tview.Escape(cancelText))
+	if len(tview.WordWrap(full, columns)) <= height-6 {
+		return full
+	}
+	lines := tview.WordWrap(tview.Escape(title)+"\n"+body, columns)
+	available := max(1, height-7)
+	if len(lines) > available {
+		lines = tview.WordWrap(body, columns)
+	}
+	if len(lines) > available {
+		// Replace the final statistics line with a complete elapsed time rather
+		// than cutting a label off from its value on short terminals.
+		lines = tview.WordWrap(strings.Join(parts[:len(parts)-1], "\n"), columns)
+		clock := formatBackupProgressDuration(elapsed)
+		lines = append(lines[:min(len(lines), available-1)], footerTextThatFits(columns, "elapsed "+clock, clock))
+	}
+	return strings.Join(lines, "\n") + "\nEsc cancels"
+}
+
+func profilerProgressLines(progress profiler.Progress, elapsed, rowElapsed time.Duration, width int) []string {
+	width = max(width, 4)
 	percent := max(0, min(progress.Percent, 100))
 	filled := int(math.Round(float64(percent) / 100 * float64(width)))
 	bar := make([]byte, width)
@@ -1306,14 +1438,22 @@ func renderProfilerProgress(progress profiler.Progress, elapsed time.Duration, w
 	phase := strings.ToUpper(strings.TrimSpace(progress.Phase))
 	if phase == "" {
 		phase = "WORKING"
+	} else if width < 11 && phase == "RECORDING COMMITTED CHANGES" {
+		phase = "RECORDING CHANGES"
 	}
 	table := strings.TrimSpace(progress.Table)
 	if table == "" {
 		table = "database"
 	}
-	position := ""
-	if progress.TableCount > 0 {
-		position = fmt.Sprintf("table %d/%d · ", progress.TableIndex, progress.TableCount)
+	if progress.TableIndex > 0 && progress.TableCount > 0 {
+		position := fmt.Sprintf("%d/%d", progress.TableIndex, progress.TableCount)
+		if width < 11 {
+			table = position
+		} else {
+			table = "table " + position + " · " + table
+		}
+	} else if progress.TableCount > 0 {
+		table = fmt.Sprintf("%d tables", progress.TableCount)
 	}
 	statistics := []string{}
 	if progress.Rows > 0 || progress.EstimatedRows > 0 {
@@ -1329,13 +1469,18 @@ func renderProfilerProgress(progress profiler.Progress, elapsed time.Duration, w
 	if elapsed >= 0 {
 		statistics = append(statistics, "elapsed "+formatBackupProgressDuration(elapsed))
 	}
-	if elapsed >= time.Second && progress.Rows > 0 {
-		rate := float64(progress.Rows) / elapsed.Seconds()
+	if rowElapsed >= time.Second && progress.Rows > 0 {
+		rate := float64(progress.Rows) / rowElapsed.Seconds()
 		statistics = append(statistics, fmt.Sprintf("%.0f rows/s", rate))
-		if progress.EstimatedRows > progress.Rows && rate > 0 {
+		if !progress.Complete && progress.EstimatedRows > progress.Rows {
 			eta := time.Duration(float64(progress.EstimatedRows-progress.Rows)/rate) * time.Second
 			statistics = append(statistics, "table ETA "+formatBackupProgressDuration(eta))
 		}
 	}
-	return fmt.Sprintf("%s\n%s%s\n|%s|  %s\n%s", tview.Escape(phase), tview.Escape(position), tview.Escape(table), string(bar), percentLabel, strings.Join(statistics, "  •  "))
+	// Checking an image or reducing a journal has no known denominator.
+	lines := []string{tview.Escape(phase), tview.Escape(table)}
+	if progress.TableIndex > 0 || progress.Percent > 0 {
+		lines = append(lines, fmt.Sprintf("|%s|  %s", bar, percentLabel))
+	}
+	return append(lines, strings.Join(statistics, "  •  "))
 }

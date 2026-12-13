@@ -73,7 +73,10 @@ func TestCheckpointCaptureModeDefaultsRespectEngineAndReadOnly(t *testing.T) {
 		{config.MySQL, false, 0, 2},
 		{config.PostgreSQL, false, 0, 2},
 		{config.CloudflareD1, false, 0, 1},
-		{config.PostgreSQL, true, 1, 2},
+		{config.PostgreSQL, true, 0, 1},
+		{config.SQLite, true, 0, 1},
+		{config.MySQL, true, 0, 1},
+		{config.Turso, true, 0, 1},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s/readonly=%v", tt.engine, tt.readOnly), func(t *testing.T) {

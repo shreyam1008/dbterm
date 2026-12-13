@@ -63,6 +63,8 @@ func loadForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBT
 	}
 
 	switch dbType {
+	case config.DuckDB:
+		return loadDuckDBReferences(ctx, db, namespace, tableOnly, false)
 	case config.PostgreSQL:
 		return loadPostgresForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.MySQL:
@@ -72,6 +74,38 @@ func loadForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBT
 	default:
 		return nil, fmt.Errorf("foreign-key navigation is not supported for %s", dbType)
 	}
+}
+
+// DuckDB foreign keys are within one schema. Unnest both lists in the
+// same SELECT so a composite key stays paired by its declared ordinal.
+func loadDuckDBReferences(ctx context.Context, db *sql.DB, schema, table string, incoming bool) ([]foreignKeyReference, error) {
+	match := "table_name"
+	if incoming {
+		match = "referenced_table"
+	}
+	rows, err := db.QueryContext(ctx, `SELECT constraint_name, table_name, referenced_table,
+unnest(constraint_column_names), unnest(referenced_column_names), generate_subscripts(constraint_column_names, 1)
+FROM duckdb_constraints()
+WHERE database_name = current_database() AND schema_name = ? AND constraint_type = 'FOREIGN KEY' AND `+match+` = ?
+ORDER BY 2, 1, 6`, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var refs []foreignKeyReference
+	for rows.Next() {
+		var name, source, target string
+		var column foreignKeyColumnReference
+		if err := rows.Scan(&name, &source, &target, &column.localColumn, &column.targetColumn, &column.ordinal); err != nil {
+			return nil, err
+		}
+		if incoming {
+			refs = appendIncomingForeignKeyComponent(refs, name, qualifiedIdentifier(schema, source), target, column)
+		} else {
+			refs = appendForeignKeyComponent(refs, name, qualifiedIdentifier(schema, target), column)
+		}
+	}
+	return sortedForeignKeyReferences(refs), rows.Err()
 }
 
 func loadPostgresForeignKeyReferences(ctx context.Context, db *sql.DB, schemaName, tableName string) ([]foreignKeyReference, error) {

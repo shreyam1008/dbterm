@@ -96,7 +96,8 @@ html {
 body {
   min-height: 100%;
   margin: 0;
-  overflow-x: hidden;
+  /* Avoid creating a second scroll container for the sticky navigation. */
+  overflow-x: clip;
   background:
     linear-gradient(90deg, color-mix(in srgb, var(--line) 20%, transparent) 1px, transparent 1px),
     linear-gradient(color-mix(in srgb, var(--line) 16%, transparent) 1px, transparent 1px),
@@ -805,6 +806,12 @@ kbd {
 
   .docs-sidebar ol {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) and (min-height: 600px) {
+  html {
+    scroll-padding-top: 8rem;
   }
 }
 

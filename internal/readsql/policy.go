@@ -1,12 +1,19 @@
-package mcpserver
+// Package readsql provides the single-statement policy shared by the
+// selected-query action and the local MCP server.
+package readsql
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/shreyam1008/dbterm/internal/config"
 )
+
+var safeIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
+
+func SimpleIdentifier(s string) bool { return safeIdentifier.MatchString(s) }
 
 var forbiddenSQLWords = map[string]struct{}{
 	"ALTER": {}, "ANALYZE": {}, "ATTACH": {}, "BEGIN": {}, "CALL": {},
@@ -28,11 +35,25 @@ var identifierArgumentPragmas = map[string]struct{}{
 	"INDEX_XINFO": {}, "TABLE_INFO": {}, "TABLE_XINFO": {},
 }
 
-// validateReadOnlySQL intentionally accepts a small, auditable SQL surface.
+// Explain builds a non-ANALYZE plan for one read. Keep the validation and
+// engine-specific prefix together for both terminal and MCP callers.
+func Explain(query string, maxBytes int, dbType config.DBType) (string, error) {
+	if err := Validate(query, maxBytes, dbType, true); err != nil {
+		return "", err
+	}
+	prefix := "EXPLAIN "
+	switch dbType {
+	case config.SQLite, config.Turso, config.CloudflareD1:
+		prefix = "EXPLAIN QUERY PLAN "
+	}
+	return prefix + strings.TrimSuffix(strings.TrimSpace(query), ";"), nil
+}
+
+// Validate intentionally accepts a small, auditable SQL surface.
 // The database's read-only transaction/credential is still the final safety
 // boundary because SQL functions can have side effects that syntax alone
 // cannot determine.
-func validateReadOnlySQL(query string, maxBytes int, dbType config.DBType, explainOnly bool) error {
+func Validate(query string, maxBytes int, dbType config.DBType, explainOnly bool) error {
 	if strings.TrimSpace(query) == "" {
 		return fmt.Errorf("SQL is required")
 	}

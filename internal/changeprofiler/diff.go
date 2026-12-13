@@ -13,7 +13,7 @@ import (
 	"github.com/shreyam1008/dbterm/internal/config"
 )
 
-func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finish bool, progress ProgressFunc) (_ Anchor, returnErr error) {
+func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finish bool, progress ProgressFunc) (Anchor, error) {
 	anchor, err := s.GetAnchor(ctx, anchorID)
 	if err != nil {
 		return Anchor{}, err
@@ -21,8 +21,37 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	if anchor.CaptureMode == CaptureJournal {
 		return s.scanJournal(ctx, source, anchor, finish, progress)
 	}
+	release, err := s.lockJournalOperation()
+	if err != nil {
+		return Anchor{}, err
+	}
+	defer release()
+	anchor, err = s.GetAnchor(ctx, anchorID)
+	if err != nil {
+		return Anchor{}, err
+	}
+	if isBackupPair(anchor.ConnectionKey) {
+		return Anchor{}, fmt.Errorf("backup reports cannot be scanned against a live connection")
+	}
+	return s.scanSnapshotLocked(ctx, source, anchor, finish, progress)
+}
+
+func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor Anchor, finish bool, progress ProgressFunc) (_ Anchor, returnErr error) {
+	anchorID := anchor.ID
 	if anchor.Status != StatusActive {
 		return Anchor{}, fmt.Errorf("anchor %q is %s, not active", anchor.Name, anchor.Status)
+	}
+	if anchor.snapshotVersion != 0 && anchor.snapshotVersion != snapshotVersionFor(anchor.Engine) {
+		return Anchor{}, fmt.Errorf("anchor %q uses unsupported snapshot encoding %d; use a compatible dbterm build", anchor.Name, anchor.snapshotVersion)
+	}
+	if anchor.Engine == config.DuckDB && anchor.snapshotVersion == 0 {
+		// Early development builds projected different types and lost nested
+		// JSON precision. Those keys cannot be upgraded from the stored image.
+		incompatible := fmt.Errorf("anchor %q uses an obsolete DuckDB preview encoding. Its baseline and previous report are preserved. Create a new anchor to capture a fresh baseline", anchor.Name)
+		if _, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET status='failed',error=? WHERE id=? AND status='active'`, incompatible.Error(), anchorID); err != nil {
+			return Anchor{}, err
+		}
+		return Anchor{}, incompatible
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET status = 'comparing', error = '' WHERE id = ? AND status = 'active'`, anchorID); err != nil {
 		return Anchor{}, err
@@ -53,6 +82,9 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	}
 	currentByName := make(map[string]TablePlan, len(currentPlans))
 	for _, plan := range currentPlans {
+		if isBackupPair(anchor.ConnectionKey) {
+			usePortableIdentity(&plan)
+		}
 		currentByName[plan.Name] = plan
 	}
 	excluded, err := s.excludedTables(ctx, anchorID)
@@ -62,7 +94,7 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	for _, table := range excluded {
 		delete(currentByName, table)
 	}
-	if anchor.Engine == config.SQLite || anchor.Engine == config.Turso || anchor.Engine == config.CloudflareD1 {
+	if anchor.Engine.IsSQLiteFamily() {
 		for _, baseline := range baselinePlans {
 			if current, exists := currentByName[baseline.Name]; exists && legacySQLiteIdentityNeedsRecapture(baseline, current) {
 				incompatible := fmt.Errorf("anchor %q uses a legacy primary-key identity for table %q that permits NULL values and cannot be upgraded safely. This anchor is marked failed; its baseline and previous report are preserved. Create a new anchor to capture a fresh baseline", anchor.Name, baseline.Name)
@@ -216,7 +248,9 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	if finish {
 		_, _ = s.db.ExecContext(context.Background(), `PRAGMA incremental_vacuum(2000)`)
 	}
-	return s.GetAnchor(ctx, anchorID)
+	// A cancel arriving after commit cannot undo the report. Return the
+	// durable outcome rather than reporting a cancellation and deleting it.
+	return s.GetAnchor(context.WithoutCancel(ctx), anchorID)
 }
 
 func (s *Store) loadPlans(ctx context.Context, anchorID string) ([]TablePlan, error) {
@@ -263,7 +297,7 @@ func (s *Store) excludedTables(ctx context.Context, anchorID string) ([]string, 
 }
 
 func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, pairBaseline bool, progress ProgressFunc) error {
-	rows, names, types, err := queryTableRows(ctx, source, anchor.Engine, plan)
+	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
 		return err
 	}
@@ -303,7 +337,7 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := rows.Scan(pointers...); err != nil {
+		if err := anchor.scanSnapshotValues(rows, pointers, values); err != nil {
 			return err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)

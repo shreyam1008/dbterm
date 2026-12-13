@@ -293,6 +293,192 @@ func TestRestoreTargetFormDisplaysCompleteSQLiteConfirmation(t *testing.T) {
 	}
 }
 
+func TestRestoreTargetScrollAndExactCleanConsent(t *testing.T) {
+	a, screen := simulatedWorkspace(t)
+	screen.SetSize(40, 12)
+	a.applyResponsiveLayout(40, 12)
+	path := filepath.Join(t.TempDir(), "long folder", "[blue]", "orders.db") + " "
+	// Windows GetFullPathName removes a trailing ASCII space. Confirm the
+	// absolute destination and reject the other spelling on both platforms.
+	exact, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ending, near := filepath.Base(exact), strings.TrimSpace(exact)
+	if near == exact {
+		near += " "
+	} else {
+		ending += "←"
+	}
+	a.store.Connections = []config.ConnectionConfig{{Type: config.SQLite, Name: "test", FilePath: path}}
+	inspection := &backupcore.Inspection{
+		Path: "test.sqlite", Size: 1024, SHA256: strings.Repeat("a", 64),
+		Format: backupcore.FormatSQLiteDatabase, Engine: config.SQLite, Confidence: backupcore.ConfidenceExact,
+	}
+	calls := 0
+	a.showRestoreTargetForm(inspection, "", 0, func() error {
+		calls++
+		return fmt.Errorf("check private staging in [blue] folder")
+	}, "main")
+	key := func(k tcell.Key) {
+		a.app.ForceDraw()
+		a.pages.InputHandler()(tcell.NewEventKey(k, 0, tcell.ModNone), func(p tview.Primitive) { a.app.SetFocus(p) })
+		a.app.ForceDraw()
+	}
+	key(tcell.KeyTab)
+	key(tcell.KeyTab)
+	key(tcell.KeyEnd)
+	if text := backupSimulationScreenText(screen); !strings.Contains(text, "Scroll target") || !strings.Contains(text, ending) {
+		t.Fatalf("cannot read the exact target ending:\n%s", text)
+	}
+	key(tcell.KeyTab)
+	field, ok := a.app.GetFocus().(*tview.InputField)
+	if !ok {
+		t.Fatalf("cannot reach confirmation: %T", a.app.GetFocus())
+	}
+	field.SetText(near)
+	key(tcell.KeyTab)
+	key(tcell.KeyEnter)
+	if !a.pages.HasPage("backupNotice") || a.pages.HasPage("restoreConfirm") || calls != 0 {
+		t.Fatal("a near match must keep the form and stage open")
+	}
+	key(tcell.KeyEscape)
+	key(tcell.KeyBacktab)
+	if a.app.GetFocus() != field {
+		t.Fatalf("lost focus after validation: %T", a.app.GetFocus())
+	}
+	field.SetText(exact)
+	key(tcell.KeyTab)
+	key(tcell.KeyEnter)
+	if !a.pages.HasPage("restoreConfirm") || calls != 0 {
+		t.Fatalf("correct confirmation did not reach review:\n%s", backupSimulationScreenText(screen))
+	}
+	key(tcell.KeyEscape)
+	if text := backupSimulationScreenText(screen); calls != 1 || !strings.Contains(text, "Staging cleanup failed") || !strings.Contains(text, "[blue]") {
+		t.Fatalf("lost cleanup diagnostic (%d calls):\n%s", calls, text)
+	}
+}
+
+func TestBackupInspectionOffersOnlySupportedRestores(t *testing.T) {
+	for _, test := range []struct {
+		format backupcore.Format
+		engine config.DBType
+		tool   string
+		offer  bool
+	}{
+		{backupcore.FormatSQLiteSQL, config.SQLite, "sqlite3", true},
+		{backupcore.FormatDuckDB, config.DuckDB, "unavailable", false},
+	} {
+		t.Run(string(test.format), func(t *testing.T) {
+			a, screen := simulatedWorkspace(t)
+			screen.SetSize(80, 24)
+			a.applyResponsiveLayout(80, 24)
+			inspection := &backupcore.Inspection{
+				Path: "/archives/weekly/2026-12-13/orders.dbterm.zst.age", Format: backupcore.FormatDBTermBundle,
+				DatabaseFormat: test.format, Engine: test.engine, Confidence: backupcore.ConfidenceStrong,
+				SHA256: strings.Repeat("abcd", 16), Wrappers: []backupcore.Wrapper{backupcore.WrapperAge, backupcore.WrapperZstd},
+				FileSets: []backupcore.ManifestFileSet{{Label: "attachments", FileCount: 24, SizeBytes: 12345}},
+				Warnings: []string{"Check large integers and escaped line breaks against the original source."},
+			}
+			if test.offer {
+				inspection.RequiredTools = []string{"sqlite3"}
+			}
+			cleaned := 0
+			a.showBackupInspectionResultWithCleanup(inspection, "", backupcore.DefaultMaxDecodedBytes, func() error { cleaned++; return nil }, "dashboard")
+			a.app.ForceDraw()
+			text := backupSimulationScreenText(screen)
+			if strings.Contains(text, "Restore…") != test.offer || !strings.Contains(text, test.tool) || !strings.Contains(text, "Close") || !strings.Contains(text, "orders.dbterm") {
+				t.Errorf("wrong restore choices or clipped inspection:\n%s", text)
+			}
+			a.pages.InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone), func(p tview.Primitive) { a.app.SetFocus(p) })
+			if cleaned != 1 || a.pages.HasPage("backupInspectionResult") {
+				t.Fatal("closing inspection did not release its private copy")
+			}
+		})
+	}
+}
+
+func TestRestoreReviewRequiresActionAndPreservesOutcomeAtSmallSize(t *testing.T) {
+	a, screen := simulatedWorkspace(t)
+	screen.SetSize(40, 12)
+	a.applyResponsiveLayout(40, 12)
+	key := func(k tcell.Key) {
+		a.app.ForceDraw()
+		a.pages.InputHandler()(tcell.NewEventKey(k, 0, tcell.ModNone), func(p tview.Primitive) { a.app.SetFocus(p) })
+	}
+	plan := &backupcore.RestorePlan{
+		Target:  config.ConnectionConfig{Type: config.SQLite, FilePath: filepath.Join(t.TempDir(), "recovery.sqlite")},
+		Options: backupcore.RestoreOptions{Mode: backupcore.RestoreMerge},
+		Inspection: &backupcore.Inspection{
+			Format: backupcore.FormatSQLiteSQL, Path: strings.Repeat("/long/path", 20) + "/orders.sql",
+			Warnings: []string{backupcore.D1ExportWarning},
+		},
+	}
+	cleaned := 0
+	a.showRestoreConfirmation(plan, func() error { cleaned++; return nil }, "dashboard")
+	key(tcell.KeyEnter)
+	if !a.pages.HasPage("restoreConfirm") || cleaned != 0 {
+		t.Fatal("Enter in the explanation should not accept or close the restore plan")
+	}
+	key(tcell.KeyEnd)
+	a.app.ForceDraw()
+	if text := backupSimulationScreenText(screen); !strings.Contains(text, "source.") || !strings.Contains(text, "Restore now") || !strings.Contains(text, "Cancel") {
+		t.Fatalf("warning or consent controls clipped:\n%s", text)
+	}
+	body := a.app.GetFocus()
+	for _, cycle := range []struct {
+		key           tcell.Key
+		first, second string
+	}{
+		{tcell.KeyTab, "Restore now", "Cancel"},
+		{tcell.KeyBacktab, "Cancel", "Restore now"},
+	} {
+		for range 2 {
+			for _, want := range []string{cycle.first, cycle.second} {
+				key(cycle.key)
+				button, ok := a.app.GetFocus().(*tview.Button)
+				if !ok || button.GetLabel() != want {
+					t.Fatalf("expected focus on %q, got %T:\n%s", want, a.app.GetFocus(), backupSimulationScreenText(screen))
+				}
+			}
+			key(cycle.key)
+			if a.app.GetFocus() != body {
+				t.Fatal("navigation did not wrap back to the review text")
+			}
+			key(tcell.KeyEnter)
+			if !a.pages.HasPage("restoreConfirm") || cleaned != 0 {
+				t.Fatal("returning to the explanation made Enter authorize or cancel the restore")
+			}
+		}
+	}
+	key(tcell.KeyBacktab)
+	key(tcell.KeyEnter)
+	if a.pages.HasPage("restoreConfirm") || cleaned != 1 {
+		t.Fatal("Cancel should release the stage exactly once")
+	}
+	for _, tc := range []struct {
+		err   error
+		title string
+		want  string
+	}{
+		{nil, "Restore complete", "before cancellation"},
+		{fmt.Errorf("stopped: %w", context.Canceled), "Restore canceled", "context canceled"},
+		{fmt.Errorf("client reported a duplicate key"), "Restore failed", "duplicate key"},
+		{fmt.Errorf("%w: %w", backupcore.ErrRestoreFilesIncomplete, context.Canceled), "DB restored · files incomplete", "database restore succeeded"},
+	} {
+		title, message := restoreOutcome(plan, tc.err, true, "Last step")
+		if title != tc.title || !strings.Contains(message, tc.want) {
+			t.Fatalf("late cancel hid worker result: %s %s", title, message)
+		}
+		a.showBackupNotice(title, message, "dashboard")
+		a.app.ForceDraw()
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, title) || !strings.Contains(text, "Close") {
+			t.Fatalf("outcome clipped:\n%s", text)
+		}
+		key(tcell.KeyEscape)
+	}
+}
+
 func TestParseBackupRestoreFileTargets(t *testing.T) {
 	targets, err := parseBackupRestoreFileTargets(` photos = D:\Restore\Photos ; documents = D:\Restore\Documents `)
 	if err != nil {

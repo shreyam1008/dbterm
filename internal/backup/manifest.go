@@ -155,7 +155,7 @@ func (manifest ArtifactManifest) Validate() error {
 func validateManifestEngineFormat(engine config.DBType, format string) error {
 	if format == string(FormatDBTermBundle) {
 		switch engine {
-		case config.PostgreSQL, config.MySQL, config.SQLite, config.Turso, config.CloudflareD1:
+		case config.PostgreSQL, config.MySQL, config.SQLite, config.Turso, config.CloudflareD1, config.DuckDB:
 			return nil
 		default:
 			return fmt.Errorf("artifact manifest has unsupported database engine %q", engine)
@@ -169,6 +169,8 @@ func validateManifestEngineFormat(engine config.DBType, format string) error {
 		expected = string(FormatMySQLSQL)
 	case config.SQLite:
 		expected = string(FormatSQLiteDatabase)
+	case config.DuckDB:
+		expected = string(FormatDuckDB)
 	case config.Turso, config.CloudflareD1:
 		expected = string(FormatSQLiteSQL)
 	default:
@@ -541,6 +543,9 @@ func buildArtifactManifestWithFileSets(job Job, cfg *config.ConnectionConfig, ru
 	if manifest.Warnings == nil {
 		manifest.Warnings = []string{}
 	}
+	if cfg.Type == config.CloudflareD1 {
+		manifest.Warnings = withD1ExportWarning(manifest.Warnings)
+	}
 	if job.Encryption == EncryptionAge {
 		manifest.Encryption = EncryptionSchemeAgeX25519V1
 		manifest.Encrypted = true
@@ -744,6 +749,9 @@ func verifyInspectionManifestDescription(inspection *Inspection) error {
 		}
 	}
 	if inspection.Confidence != ConfidenceLocked && inspection.Format != FormatUnknown && manifest.Format != string(inspection.Format) {
+		if manifest.Engine == config.CloudflareD1 && inspection.Format == FormatGenericSQL {
+			return fmt.Errorf("artifact completion manifest format %q does not match detected format %q: D1 export is empty or ambiguous; restore is blocked", manifest.Format, inspection.Format)
+		}
 		return fmt.Errorf("artifact completion manifest format %q does not match detected format %q", manifest.Format, inspection.Format)
 	}
 	if !manifestEngineMatchesInspection(manifest.Engine, inspection.Engine) {

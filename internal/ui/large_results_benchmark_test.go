@@ -201,7 +201,7 @@ func benchmarkResultCSV(b *testing.B, db *sql.DB, query string, want int) {
 	b.Helper()
 	run := func() {
 		writer := csv.NewWriter(io.Discard)
-		count, err := streamAllMatchingResultCSV(b.Context(), writer, db, query, nil, nil)
+		count, err := (tableProjection{}).streamAllMatchingResultCSV(b.Context(), writer, db, query, nil, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

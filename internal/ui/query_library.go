@@ -45,6 +45,45 @@ func (a *App) recordQueryHistoryForConnection(connectionKey, query string) {
 	}
 }
 
+func (a *App) toggleFavoriteSQL() {
+	key, ok := a.activeConnectionKey()
+	if !ok || a.historyMgr == nil {
+		a.ShowAlert("SQL favorites are unavailable. Check the connection and config directory.", "main")
+		return
+	}
+	saved, err := a.historyMgr.ToggleFavorite(key, a.queryInput.GetText())
+	if err != nil {
+		a.ShowAlert("Could not update favorites:\n\n"+tview.Escape(err.Error()), "main")
+		return
+	}
+	message := "Removed SQL favorite"
+	if saved {
+		message = "Saved draft locally · " + a.escapedActionShortcut(actionHistory) + " favorites"
+	}
+	a.flashStatus("[green]"+message+"[-]", a.currentResultRowCount(), 2*time.Second)
+}
+
+// A history or palette lookup must never replace another draft or run SQL.
+func (a *App) openSavedSQL(query string) {
+	a.showCommandPaletteWorkspace(a.queryInput)
+	for i, tab := range a.notebook.tabs {
+		if tab.editor.GetText() == query {
+			a.notebook.current = i
+			a.installQueryEditor(true)
+			return
+		}
+	}
+	if a.queryInput.GetTextLength() > 0 {
+		a.runQueryTabAction("new")
+		if a.queryInput.GetTextLength() > 0 {
+			return
+		}
+	}
+	a.hideSQLCompletions()
+	a.queryInput.SetText(query, true)
+	a.flashStatus("[green]Query loaded[-]", a.currentResultRowCount(), 1400*time.Millisecond)
+}
+
 func (a *App) showHistoryModal() {
 	if a.historyMgr == nil {
 		configLocation := "the OS-native dbterm config directory"
@@ -61,8 +100,20 @@ func (a *App) showHistoryModal() {
 		return
 	}
 
-	items := historyItems(a.historyMgr.Entries(connectionKey))
+	favorites, err := a.historyMgr.Favorites(connectionKey)
+	items := historyItems(favorites)
+	for i := range items {
+		items[i].main = " ★" + items[i].main
+		items[i].secondary = " Favorite · saved" + items[i].secondary
+	}
+	items = append(items, historyItems(a.historyMgr.Entries(connectionKey))...)
 	title := fmt.Sprintf(" %s Query History (Newest First) ", iconQuery)
+	if len(favorites) != 0 {
+		title = " SQL Favorites & Query History "
+	}
+	if err != nil {
+		title = " Query History · could not read favorites.json "
+	}
 	footer := " [yellow]Enter[-] Load query  │  [yellow]Esc[-] Close "
 	// The old server keys lost database/user case and edge spaces. An old
 	// bucket may contain SQL for multiple targets. Don't assign it to one of
@@ -83,6 +134,10 @@ func (a *App) showHistoryModal() {
 		}
 	}
 	if len(items) == 0 {
+		if err != nil {
+			a.ShowAlert("Could not load favorites:\n\n"+tview.Escape(err.Error()), "main")
+			return
+		}
 		a.ShowAlert(fmt.Sprintf("%s No query history yet for this connection.\n\nRun a query and press %s again.", iconInfo, a.escapedActionShortcut(actionHistory)), "main")
 		return
 	}
@@ -140,13 +195,7 @@ func (a *App) showQueryLibraryListModal(pageName, title, footerText string, item
 			items[index].open()
 			return
 		}
-		a.queryInput.SetText(items[index].sql, true)
-		a.setFocusWithColor(a.queryInput)
-		a.flashStatus(
-			fmt.Sprintf("[green]%s Query loaded[-]", iconSuccess),
-			a.currentResultRowCount(),
-			1400*time.Millisecond,
-		)
+		a.openSavedSQL(items[index].sql)
 	})
 
 	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -196,23 +245,26 @@ func (a *App) saveQueryDraft() {
 	}
 	if a.activeConn != nil {
 		key := draftKey(a.activeConn)
-		if sql := a.queryInput.GetText(); sql != "" {
+		if len(a.notebook.tabs) > 1 || a.queryInput.GetTextLength() > 0 {
 			if a.queryDrafts == nil {
-				a.queryDrafts = make(map[queryDraftKey]string)
+				a.queryDrafts = make(map[queryDraftKey]queryNotebook)
 			}
-			a.queryDrafts[key] = sql
+			a.queryDrafts[key] = a.notebook
 		} else {
 			delete(a.queryDrafts, key)
 		}
 	}
-	a.setQueryDraft("")
+	a.notebook = queryNotebook{}
+	a.notebook.appendEditor(a.newQueryEditor())
+	a.installQueryEditor(false)
 }
 
-func (a *App) setQueryDraft(sql string) {
-	if a.queryInput != nil {
-		a.sqlCompletionApplying = true
-		a.queryInput.SetText(sql, true) // Also discard the previous target's undo stack.
-		a.sqlCompletionApplying = false
+func (a *App) restoreQueryDraft(cfg *config.ConnectionConfig) {
+	key := draftKey(cfg)
+	if saved, ok := a.queryDrafts[key]; ok {
+		delete(a.queryDrafts, key)
+		a.notebook = saved
+		a.installQueryEditor(false)
 	}
 }
 
@@ -264,7 +316,7 @@ func stableConnectionSignature(cfg *config.ConnectionConfig) string {
 
 	parts := []string{"v1", string(cfg.Type)}
 	switch cfg.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		path := strings.TrimSpace(cfg.FilePath)
 		if path != "" {
 			path = filepath.Clean(path)

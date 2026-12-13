@@ -14,6 +14,7 @@
     "preview": "astro preview",
     "check": "astro check",
     "verify:discovery": "bun run scripts/verify-discovery.mjs",
+    "verify:live": "bun run scripts/verify-discovery.mjs --live",
     "verify": "bun run check && bun run build && bun run verify:discovery"
   },
   "devDependencies": {

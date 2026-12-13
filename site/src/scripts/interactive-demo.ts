@@ -337,7 +337,7 @@ class DbtermDemo {
   private loadingRevealTimer: number | null = null;
   private flashTimer: number | null = null;
   private isLoading = false;
-  private lazyObserver: IntersectionObserver | null = null;
+  private cancelLazyBoot?: () => void;
   private paletteActions: PaletteAction[] = [];
   private visiblePaletteActions: PaletteAction[] = [];
   private paletteIndex = 0;
@@ -719,20 +719,39 @@ class DbtermDemo {
   }
 
   private armLazyBoot(): void {
-    if (!("IntersectionObserver" in window)) {
+    if (!window.IntersectionObserver) {
       void this.openTable("users", false, false);
       return;
     }
-    this.lazyObserver = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        this.lazyObserver?.disconnect();
-        this.lazyObserver = null;
-        void this.openTable("users", false, false);
-      },
-      { rootMargin: "140px 0px", threshold: 0.05 }
-    );
-    this.lazyObserver.observe(this.root);
+    // The demo heading can sit just below the hero. Wait for the workspace
+    // itself, and don't download SQLite while scrolling past it to the tour.
+    let timer: number | undefined;
+    const open = () => {
+      // The user may already be moving the table cursor with the keyboard.
+      if (this.cancelLazyBoot) void this.reloadTable("Opening users…", false);
+    };
+    const afterScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(open, 120);
+    };
+    const clearPending = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", afterScroll);
+    };
+    const observer = new IntersectionObserver((entries) => {
+      clearPending();
+      const current = entries[entries.length - 1];
+      if (!this.cancelLazyBoot || current.intersectionRatio < 0.05) return;
+      if (location.hash === "#playground") return open();
+      window.addEventListener("scroll", afterScroll, { passive: true });
+      afterScroll();
+    }, { threshold: 0.05 });
+    this.cancelLazyBoot = () => {
+      observer.disconnect();
+      clearPending();
+      this.cancelLazyBoot = undefined;
+    };
+    observer.observe(query(this.root, "[data-demo-workspace]"));
   }
 
   private execute(sql: string, database: Database): QueryResult {
@@ -817,8 +836,7 @@ class DbtermDemo {
   }
 
   private async runSql(sql: string, loadingTitle: string, loadingMessage: string): Promise<void> {
-    this.lazyObserver?.disconnect();
-    this.lazyObserver = null;
+    this.cancelLazyBoot?.();
     if (this.isLoading) this.cancelQuery();
     const currentRequest = ++this.requestId;
     this.activeSql = sql;
@@ -1166,6 +1184,11 @@ class DbtermDemo {
     this.sortStatus.textContent = sortName ? `sort: ${sortName} ${this.sortAscending ? "▲" : "▼"}` : "sort: none";
     this.renderFilterChip();
     this.updateTableSelection();
+    // Alt+R can focus the empty panel before SQLite finishes loading.
+    // Move into the grid only if focus is still waiting on that panel.
+    if (this.focusedPanel === "results" && document.activeElement === this.resultTable.closest("[data-demo-panel]")) {
+      this.resultBody.querySelector<HTMLButtonElement>('[data-selected="true"]')?.focus({ preventScroll: true });
+    }
   }
 
   private renderEmpty(message = "Run the query to wake the in-browser SQLite engine."): void {

@@ -617,10 +617,10 @@ func loadSidebarColumnMetadata(ctx context.Context, db *sql.DB, dbType config.DB
 	}
 	columns := make([]sidebarColumnMeta, 0)
 	switch dbType {
-	case config.PostgreSQL:
+	case config.PostgreSQL, config.DuckDB:
 		rows, err := db.QueryContext(ctx, `SELECT column_name, data_type, is_nullable
 FROM information_schema.columns
-WHERE table_schema = $1 AND table_name = $2
+WHERE table_schema = $1 AND table_name = $2 AND table_catalog = current_database()
 ORDER BY ordinal_position`, namespace, tableOnly)
 		if err != nil {
 			return nil, err
@@ -683,7 +683,7 @@ ORDER BY ordinal_position`, namespace, tableOnly)
 		return nil, fmt.Errorf("column metadata is not supported for %s", dbType)
 	}
 
-	if dbType == config.PostgreSQL || dbType == config.MySQL {
+	if dbType == config.PostgreSQL || dbType == config.MySQL || dbType == config.DuckDB {
 		primary, err := loadSidebarPrimaryKeyColumns(ctx, db, dbType, namespace, tableOnly)
 		if err == nil {
 			for index := range columns {
@@ -711,6 +711,9 @@ func loadSidebarPrimaryKeyColumns(ctx context.Context, db *sql.DB, dbType config
 	var rows *sql.Rows
 	var err error
 	switch dbType {
+	case config.DuckDB:
+		rows, err = db.QueryContext(ctx, `SELECT unnest(constraint_column_names) FROM duckdb_constraints()
+WHERE database_name = current_database() AND schema_name = ? AND table_name = ? AND constraint_type = 'PRIMARY KEY'`, namespace, table)
 	case config.PostgreSQL:
 		rows, err = db.QueryContext(ctx, `SELECT attribute.attname
 FROM pg_catalog.pg_constraint constraint_row

@@ -324,7 +324,7 @@ func verifyLocalCopyCandidate(ctx context.Context, candidate localCopyCandidate)
 	if err != nil {
 		return err
 	}
-	digest, hashErr := hashOpenedFile(ctx, file)
+	digest, hasNUL, hashErr := hashOpenedFile(ctx, file)
 	unchangedErr := verifyOpenedFileUnchanged(file, initial, candidate.artifactPath)
 	closeErr := file.Close()
 	if hashErr != nil {
@@ -339,7 +339,7 @@ func verifyLocalCopyCandidate(ctx context.Context, candidate localCopyCandidate)
 	if !strings.EqualFold(digest, candidate.manifest.SHA256) {
 		return fmt.Errorf("copied artifact SHA-256 does not match its completion manifest")
 	}
-	return verifyCopiedArtifactEnvelopeContext(ctx, candidate.artifactPath, candidate.manifest)
+	return verifyCopiedArtifactEnvelope(ctx, candidate.artifactPath, candidate.manifest, hasNUL)
 }
 
 func (runner CopyRunner) copyLocalArtifact(ctx context.Context, candidate localCopyCandidate, finalArtifact, finalManifest string) (CopyArtifactResult, error) {
@@ -390,7 +390,8 @@ func (runner CopyRunner) copyLocalArtifact(ctx context.Context, candidate localC
 	}
 
 	hash := sha256.New()
-	reporter := &publicationProgressWriter{writer: io.MultiWriter(stage, hash), total: initial.Size(), message: "copying verified artifact", progress: runner.Progress}
+	var check sqlNULCheck
+	reporter := &publicationProgressWriter{writer: io.MultiWriter(stage, hash, &check), total: initial.Size(), message: "copying verified artifact", progress: runner.Progress}
 	written, err := io.CopyBuffer(reporter, &contextReader{ctx: ctx, reader: source}, make([]byte, 256*1024))
 	if err != nil {
 		return CopyArtifactResult{}, fmt.Errorf("copy artifact %s: %w", candidate.artifactName, err)
@@ -416,7 +417,7 @@ func (runner CopyRunner) copyLocalArtifact(ctx context.Context, candidate localC
 		return CopyArtifactResult{}, fmt.Errorf("close copied artifact staging file: %w", err)
 	}
 	stageClosed = true
-	if err := verifyCopiedArtifactEnvelopeContext(ctx, stagePath, candidate.manifest); err != nil {
+	if err := verifyCopiedArtifactEnvelope(ctx, stagePath, candidate.manifest, check.found); err != nil {
 		return CopyArtifactResult{}, err
 	}
 	return runner.publishVerifiedLocalCopy(ctx, candidate.manifest, candidate.artifactPath, candidate.artifactName, stagePath, finalArtifact, finalManifest)
@@ -693,11 +694,9 @@ func ensureCopyCapacity(destination string, artifactBytes int64) error {
 	return nil
 }
 
-func verifyCopiedArtifactEnvelope(path string, manifest ArtifactManifest) error {
-	return verifyCopiedArtifactEnvelopeContext(context.Background(), path, manifest)
-}
-
-func verifyCopiedArtifactEnvelopeContext(ctx context.Context, path string, manifest ArtifactManifest) error {
+// hasNUL comes from the same full stream as the verified checksum. No second
+// full read is needed to catch unreplayable SQL beyond the signature prefix.
+func verifyCopiedArtifactEnvelope(ctx context.Context, path string, manifest ArtifactManifest, hasNUL bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -706,12 +705,21 @@ func verifyCopiedArtifactEnvelopeContext(ctx context.Context, path string, manif
 		return fmt.Errorf("open copied artifact for format verification: %w", err)
 	}
 	defer file.Close()
+	if !manifest.Encrypted && manifest.Compression == CompressionNone && manifest.Format == string(FormatDBTermBundle) {
+		if err := VerifyDBTermBundleEnvelopeContext(ctx, file, manifest.SizeBytes); err != nil {
+			return fmt.Errorf("copied artifact is not the dbterm bundle recorded by its manifest: %w", err)
+		}
+		return nil
+	}
 	prefix := make([]byte, payloadPeekBytes)
 	count, readErr := io.ReadFull(file, prefix)
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		return fmt.Errorf("read copied artifact format: %w", readErr)
 	}
-	prefix = prefix[:count]
+	return verifyCopyEnvelopePrefix(prefix[:count], manifest, hasNUL)
+}
+
+func verifyCopyEnvelopePrefix(prefix []byte, manifest ArtifactManifest, hasNUL bool) error {
 	if manifest.Encrypted {
 		if !bytes.HasPrefix(prefix, []byte("age-encryption.org/v1\n")) {
 			return fmt.Errorf("copied artifact does not contain the age v1 envelope recorded by its manifest")
@@ -735,11 +743,8 @@ func verifyCopiedArtifactEnvelopeContext(ctx context.Context, path string, manif
 		}
 		return nil
 	case CompressionNone:
-		if manifest.Format == string(FormatDBTermBundle) {
-			if err := VerifyDBTermBundleEnvelopeContext(ctx, file, manifest.SizeBytes); err != nil {
-				return fmt.Errorf("copied artifact is not the dbterm bundle recorded by its manifest: %w", err)
-			}
-			return nil
+		if hasNUL && (manifest.Engine == config.CloudflareD1 || manifest.Engine == config.Turso) {
+			return errSQLNUL
 		}
 		return verifyUnwrappedCopyFormat(prefix, manifest)
 	default:
@@ -757,20 +762,19 @@ func verifyUnwrappedCopyFormat(prefix []byte, manifest ArtifactManifest) error {
 		if err := validateSQLiteHeader(prefix, manifest.SizeBytes); err != nil {
 			return fmt.Errorf("copied artifact is not the SQLite database recorded by its manifest: %w", err)
 		}
+	case config.DuckDB:
+		if !hasDuckDBHeader(prefix, manifest.SizeBytes) {
+			return fmt.Errorf("copied artifact is not the DuckDB database recorded by its manifest")
+		}
 	case config.MySQL:
 		format, engine, _, _, _ := detectSQL(prefix)
 		if format != FormatMySQLSQL || engine != config.MySQL {
 			return fmt.Errorf("copied artifact is not the MySQL SQL dump recorded by its manifest")
 		}
-	case config.Turso:
+	case config.Turso, config.CloudflareD1:
 		format, engine, _, _, _ := detectSQL(prefix)
 		if format != FormatSQLiteSQL || engine != config.SQLite {
 			return fmt.Errorf("copied artifact is not the SQLite-compatible SQL dump recorded by its manifest")
-		}
-	case config.CloudflareD1:
-		format, _, _, _, _ := detectSQL(prefix)
-		if format != FormatSQLiteSQL && format != FormatGenericSQL {
-			return fmt.Errorf("copied artifact is not the D1 SQL export recorded by its manifest")
 		}
 	default:
 		return fmt.Errorf("copied artifact manifest uses unsupported engine %q", manifest.Engine)

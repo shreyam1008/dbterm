@@ -376,7 +376,7 @@ func (a *App) runDatabaseBackup(cfg *config.ConnectionConfig, output instantBack
 						event.Elapsed = time.Since(started)
 					}
 					lastProgress.Store(event)
-					a.updateBackupProgress(loadingToken, loadingTitle, event, cancelText)
+					a.updateBackupProgress(ctx, loadingToken, loadingTitle, event, cancelText)
 				}}).Run(ctx, job, cfg, runID)
 			}
 		}
@@ -388,6 +388,10 @@ func (a *App) runDatabaseBackup(cfg *config.ConnectionConfig, output instantBack
 
 			if canceled.Load() && dumpErr == nil && artifact.PublicationState == backupcore.ArtifactPublicationComplete {
 				message := fmt.Sprintf("%s Cancellation arrived after the artifact and completion manifest were published. The successful backup was preserved at:\n\n%s", iconWarn, tview.Escape(artifact.Path))
+				if cfg.Type == config.CloudflareD1 {
+					a.showBackupNotice("Published backup preserved", tview.Escape(backupcore.D1ExportWarning)+"\n\n"+message, returnPage)
+					return
+				}
 				a.showBackupOutcome(fmt.Sprintf("%s Published backup preserved.\n\nCancellation arrived after publication.", iconWarn), message, returnPage)
 				return
 			}
@@ -406,7 +410,12 @@ func (a *App) runDatabaseBackup(cfg *config.ConnectionConfig, output instantBack
 				return
 			}
 
-			a.showBackupOutcome(fmt.Sprintf("%s Backup created\n\n%s · verified\nArtifact and manifest saved.", iconSuccess, format.FormatBytes(uint64(artifact.Size))), fmt.Sprintf("%s Backup created\n\nType: %s\nFormat: %s\nPath: %s\nManifest: %s\nSize: %s\nSHA-256: %s\nPublication: %s", iconSuccess, cfg.TypeLabel(), plan.formatLabel, tview.Escape(artifact.Path), tview.Escape(artifact.ManifestPath), format.FormatBytes(uint64(artifact.Size)), artifact.SHA256, tview.Escape(backupArtifactPublicationLabel(artifact))), returnPage)
+			details := fmt.Sprintf("%s Backup created\n\nType: %s\nFormat: %s\nPath: %s\nManifest: %s\nSize: %s\nSHA-256: %s\nPublication: %s", iconSuccess, cfg.TypeLabel(), plan.formatLabel, tview.Escape(artifact.Path), tview.Escape(artifact.ManifestPath), format.FormatBytes(uint64(artifact.Size)), artifact.SHA256, tview.Escape(backupArtifactPublicationLabel(artifact)))
+			if cfg.Type == config.CloudflareD1 {
+				a.showBackupNotice("Backup created", tview.Escape(backupcore.D1ExportWarning)+"\n\n"+details, returnPage)
+				return
+			}
+			a.showBackupOutcome(fmt.Sprintf("%s Backup created\n\n%s · verified\nArtifact and manifest saved.", iconSuccess, format.FormatBytes(uint64(artifact.Size))), details, returnPage)
 		})
 	}()
 }
@@ -473,7 +482,7 @@ func backupBaseName(cfg *config.ConnectionConfig) string {
 		return "database"
 	}
 	switch cfg.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		if strings.TrimSpace(cfg.FilePath) != "" {
 			return strings.TrimSuffix(filepath.Base(cfg.FilePath), filepath.Ext(cfg.FilePath))
 		}
@@ -490,7 +499,7 @@ func backupTargetLabel(cfg *config.ConnectionConfig) string {
 		return "database"
 	}
 	switch cfg.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		return nonEmptyOr(cfg.FilePath, cfg.Name)
 	case config.Turso:
 		return nonEmptyOr(cfg.Host, cfg.Name)

@@ -71,6 +71,9 @@ func IsSQLiteCheckpointTrigger(name string) bool {
 // ListTablesQuery returns the appropriate SQL to list user tables for a DB type
 func ListTablesQuery(dbType config.DBType) string {
 	switch dbType {
+	case config.DuckDB:
+		return `SELECT schema_name || '.' || table_name FROM duckdb_tables()
+WHERE database_name = current_database() AND NOT internal AND NOT temporary ORDER BY schema_name, table_name`
 	case config.PostgreSQL:
 		return `SELECT table_schema || '.' || table_name AS table_name
 FROM information_schema.tables
@@ -109,6 +112,11 @@ const (
 // ListObjectsQuery returns the SQL to list objects of a given type, or "" if unsupported.
 func ListObjectsQuery(dbType config.DBType, objType DBObjectType) string {
 	switch dbType {
+	case config.DuckDB:
+		if objType == ObjViews {
+			return `SELECT schema_name || '.' || view_name FROM duckdb_views()
+WHERE database_name = current_database() AND NOT internal AND NOT temporary ORDER BY schema_name, view_name`
+		}
 	case config.PostgreSQL:
 		switch objType {
 		case ObjViews:
@@ -175,6 +183,8 @@ ORDER BY routine_name`
 // SupportedObjectTypes returns the object types supported for introspection by a DB type.
 func SupportedObjectTypes(dbType config.DBType) []DBObjectType {
 	switch dbType {
+	case config.DuckDB:
+		return []DBObjectType{ObjViews}
 	case config.PostgreSQL:
 		return []DBObjectType{ObjViews, ObjFunctions, ObjTriggers, ObjStoredProcedures, ObjExtensions}
 	case config.MySQL:

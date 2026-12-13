@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/shreyam1008/dbterm/internal/config"
 )
@@ -64,7 +65,7 @@ func executeMySQLRestore(ctx context.Context, plan *RestorePlan, payloadPath str
 	}
 	defer cleanup()
 
-	emitRestore(emit, "Running mysql with the verified staged SQL file")
+	emitRestore(emit, "Running "+filepath.Base(invocation.toolPath)+" with the verified staged SQL file")
 	return runRestoreInvocation(ctx, invocation)
 }
 
@@ -83,7 +84,16 @@ func preparePostgresInvocation(target *config.ConnectionConfig, client string, a
 }
 
 func prepareMySQLInvocation(plan *RestorePlan, payloadPath, credentialDir string) (restoreInvocation, func(), error) {
-	tool, err := requireClientTool("mysql")
+	// New MariaDB dumps start with a sandbox directive older mysql clients
+	// cannot parse. Check the staged header, not the filename.
+	maria := false
+	if file, err := os.Open(payloadPath); err == nil {
+		var header [512]byte
+		n, _ := file.Read(header[:])
+		_ = file.Close()
+		maria = bytes.HasPrefix(header[:n], []byte("/*M!999999\\-")) || bytes.HasPrefix(header[:n], []byte("-- MariaDB dump"))
+	}
+	tool, err := mysqlFamilyTool("mysql", "mariadb", maria)
 	if err != nil {
 		return restoreInvocation{}, nil, err
 	}
@@ -261,6 +271,15 @@ func environmentWithout(environment []string, names ...string) []string {
 
 func defaultRunRestoreInvocation(ctx context.Context, invocation restoreInvocation) error {
 	cmd := exec.CommandContext(ctx, invocation.toolPath, invocation.args...)
+	// CommandContext reports an exit error for a killed client. Distinguish
+	// that from an independent client error racing a late cancel request.
+	var killed atomic.Bool
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		err := kill()
+		killed.Store(err == nil)
+		return err
+	}
 	cmd.Env = invocation.env
 	if invocation.inputPath != "" {
 		input, err := os.Open(invocation.inputPath)
@@ -289,10 +308,13 @@ func defaultRunRestoreInvocation(ctx context.Context, invocation restoreInvocati
 	if invocation.importing {
 		operation = "import"
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if killed.Load() {
+		err = ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) {
 		return fmt.Errorf("%s %s canceled: %w", invocation.label, operation, context.Canceled)
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%s %s timed out: %w", invocation.label, operation, context.DeadlineExceeded)
 	}
 	detail := strings.TrimSpace(tail.String())

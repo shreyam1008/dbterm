@@ -315,7 +315,7 @@ func verifyRecordedArtifactForPrune(ctx context.Context, path string, artifact A
 	if err != nil {
 		return false, fmt.Errorf("open expired backup %s for checksum verification: %w", path, err)
 	}
-	digest, hashErr := hashOpenedFile(ctx, file)
+	digest, _, hashErr := hashOpenedFile(ctx, file)
 	after, statErr := file.Stat()
 	closeErr := file.Close()
 	if hashErr != nil {

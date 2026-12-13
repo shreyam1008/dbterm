@@ -15,6 +15,7 @@ import (
 	"github.com/SCKelemen/unicode/v6/uax29"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/shreyam1008/dbterm/internal/config"
 )
 
 const (
@@ -32,13 +33,13 @@ func resultRowBackground(row int) tcell.Color {
 // populateTable fills the tview.Table with rows from a sql.Rows result set.
 // Returns the number of data rows (excluding header).
 func populateTable(results *tview.Table, rows *sql.Rows) (int, error) {
-	rowCount, _, err := populateTableWithLimit(results, rows, -1)
+	rowCount, _, err := populateTableWithLimit(results, rows, -1, "", tableProjection{})
 	return rowCount, err
 }
 
 // populateTableWithLimit streams rows directly into the table.
 // maxRows <= 0 means no explicit row cap.
-func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (int, bool, error) {
+func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, engine config.DBType, projection tableProjection) (int, bool, error) {
 	columnNames, err := rows.Columns()
 	if err != nil {
 		return 0, false, fmt.Errorf("could not read columns: %w", err)
@@ -54,7 +55,12 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 	}
 
 	results.Clear()
-	databaseTypes := resultDatabaseTypes(rows, len(columnNames))
+	databaseTypes := projection.types
+	if databaseTypes == nil {
+		databaseTypes = resultDatabaseTypes(rows, len(columnNames))
+	} else if len(databaseTypes) != len(columnNames) {
+		return 0, false, fmt.Errorf("table columns changed while loading results; try again")
+	}
 
 	hasMultipleColumns := len(columnNames) > 1
 	compactFirstCol := hasMultipleColumns && isLikelyCompactColumn(columnNames[0])
@@ -91,12 +97,17 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 			break
 		}
 
-		if err := rows.Scan(valuePtrs...); err != nil {
+		if err := projection.scan(rows, valuePtrs, values); err != nil {
 			return 0, false, fmt.Errorf("row %d scan error: %w", rowIndex+1, err)
 		}
 
 		for c, val := range values {
-			reference := newResultCellReference(val, databaseTypes[c])
+			typ := databaseTypes[c]
+			if _, bytes := val.([]byte); bytes && engine.IsSQLiteFamily() {
+				// SQLite stores BLOBs even in columns declared as TEXT.
+				typ = "BLOB"
+			}
+			reference := newResultCellReference(val, typ)
 			cellValue, cellColor := reference.preview()
 			expansion := 0
 			if !hasMultipleColumns || c > 0 {

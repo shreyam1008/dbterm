@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"filippo.io/age"
@@ -45,6 +46,7 @@ const (
 	FormatPostgresSQL    Format = "postgres_sql"
 	FormatMySQLSQL       Format = "mysql_sql"
 	FormatSQLiteDatabase Format = "sqlite_database"
+	FormatDuckDB         Format = "duckdb_database"
 	FormatSQLiteSQL      Format = "sqlite_sql"
 	FormatGenericSQL     Format = "generic_sql"
 	FormatDBTermBundle   Format = "dbterm_bundle"
@@ -77,12 +79,23 @@ type Inspection struct {
 	Format         Format
 	DatabaseFormat Format
 	Engine         config.DBType
+	SourceEngine   config.DBType `json:",omitempty"` // Manifest metadata, never used to select a restore engine.
 	Confidence     string
 	Evidence       []string
 	Warnings       []string
 	Locked         bool
 	RequiredTools  []string
 	FileSets       []ManifestFileSet
+}
+
+// SourceService names the hosted source declared by a sidecar or bundle.
+// SQLite SQL alone does not prove the identity of the exporting service.
+func (inspection *Inspection) SourceService() string {
+	switch inspection.SourceEngine {
+	case config.CloudflareD1, config.Turso:
+		return (&config.ConnectionConfig{Type: inspection.SourceEngine}).TypeLabel()
+	}
+	return ""
 }
 
 type InspectOptions struct {
@@ -94,9 +107,31 @@ type payloadSource struct {
 	file             *os.File
 	path             string
 	size             int64
+	hasNUL           bool
 	temporary        bool
 	restoreStageRoot string
 	restoreFiles     []stagedRestoreFile
+}
+
+// A native D1 export can include literal zero bytes inside quoted TEXT, which
+// sqlite3 cannot replay. Check each chunk as it passes, not only the signature
+// prefix. For unknown formats defer the decision: binary images, compressed
+// layers and archives legitimately contain zeros.
+type sqlNULCheck struct {
+	reject bool
+	found  bool
+}
+
+var errSQLNUL = errors.New("SQLite SQL contains a literal NUL byte and cannot be replayed by sqlite3; check source TEXT with instr(column, char(0))")
+
+func (check *sqlNULCheck) Write(p []byte) (int, error) {
+	if !check.found && bytes.IndexByte(p, 0) >= 0 {
+		check.found = true
+		if check.reject {
+			return 0, errSQLNUL
+		}
+	}
+	return len(p), nil
 }
 
 func (s *payloadSource) cleanup() {
@@ -153,7 +188,7 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 		return nil, fmt.Errorf("backup file changed while it was being opened: %s", resolved)
 	}
 
-	digest, err := hashOpenedFile(ctx, outer)
+	digest, hasNUL, err := hashOpenedFile(ctx, outer)
 	if err != nil {
 		_ = outer.Close()
 		return nil, fmt.Errorf("hash backup file %q: %w", resolved, err)
@@ -187,7 +222,13 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 			return nil, fmt.Errorf("artifact completion manifest does not match %s: %w", resolved, err)
 		}
 		result.Manifest = manifest
+		result.SourceEngine = manifest.Engine
 		result.Warnings = append(result.Warnings, manifest.Warnings...)
+		if manifest.Engine == config.CloudflareD1 {
+			// Existing manifests predate the warning. A declared source can
+			// add a caution, but never establishes a restore dialect.
+			result.Warnings = withD1ExportWarning(result.Warnings)
+		}
 		for _, fileSet := range manifest.FileSets {
 			if fileSet.Consistency == FileSetConsistencyBestEffort {
 				result.FileSets = append(result.FileSets, fileSet)
@@ -196,7 +237,7 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 		result.Evidence = append(result.Evidence, "dbterm completion manifest v1 matches the artifact size and SHA-256")
 	}
 
-	current := &payloadSource{file: outer, path: resolved, size: openedInfo.Size()}
+	current := &payloadSource{file: outer, path: resolved, size: openedInfo.Size(), hasNUL: hasNUL}
 	defer func() { current.cleanup() }()
 
 	for depth := 0; ; depth++ {
@@ -253,7 +294,11 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 	var confidence string
 	var evidence, warnings []string
 	if isBundle {
+		if result.Manifest != nil && result.Manifest.Engine != bundle.sourceEngine {
+			return nil, fmt.Errorf("artifact completion manifest engine %q does not match dbterm bundle source engine %q", result.Manifest.Engine, bundle.sourceEngine)
+		}
 		format = FormatDBTermBundle
+		result.SourceEngine = bundle.sourceEngine
 		databaseFormat = bundle.databaseFormat
 		engine = bundle.engine
 		confidence = bundle.confidence
@@ -277,7 +322,11 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 	result.Engine = engine
 	result.Confidence = confidence
 	result.Evidence = append(result.Evidence, evidence...)
-	result.Warnings = append(result.Warnings, warnings...)
+	for _, warning := range warnings {
+		if !slices.Contains(result.Warnings, warning) {
+			result.Warnings = append(result.Warnings, warning)
+		}
+	}
 	result.RequiredTools = requiredToolsFor(databaseFormat)
 	if err := verifyInspectionManifestDescription(result); err != nil {
 		return nil, err
@@ -323,18 +372,19 @@ func resolveInspectionPath(path string) (string, os.FileInfo, error) {
 	return abs, info, nil
 }
 
-func hashOpenedFile(ctx context.Context, file *os.File) (string, error) {
+func hashOpenedFile(ctx context.Context, file *os.File) (string, bool, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return "", false, err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, &contextReader{ctx: ctx, reader: file}); err != nil {
-		return "", err
+	var check sqlNULCheck
+	if _, err := io.Copy(io.MultiWriter(h, &check), &contextReader{ctx: ctx, reader: file}); err != nil {
+		return "", false, err
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), check.found, nil
 }
 
 func verifyOpenedFileUnchanged(file *os.File, expected os.FileInfo, path string) error {
@@ -571,7 +621,8 @@ func materializeDecoded(ctx context.Context, reader io.Reader, maxDecoded int64)
 		readLimit++
 	}
 	limited := io.LimitReader(&contextReader{ctx: ctx, reader: reader}, readLimit)
-	written, err := io.Copy(file, limited)
+	var check sqlNULCheck
+	written, err := io.Copy(io.MultiWriter(file, &check), limited)
 	if err != nil {
 		return fail(err)
 	}
@@ -584,7 +635,7 @@ func materializeDecoded(ctx context.Context, reader io.Reader, maxDecoded int64)
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fail(fmt.Errorf("rewind decoded backup: %w", err))
 	}
-	return &payloadSource{file: file, path: path, size: written, temporary: true}, nil
+	return &payloadSource{file: file, path: path, size: written, temporary: true, hasNUL: check.found}, nil
 }
 
 func decodedLimitError(max int64) error {
@@ -613,6 +664,10 @@ func detectPayload(ctx context.Context, source *payloadSource) (Format, config.D
 			[]string{"SQLite format 3 header"}, nil, nil
 	}
 
+	if hasDuckDBHeader(prefix, source.size) {
+		return FormatDuckDB, config.DuckDB, ConfidenceStrong, []string{"DuckDB header magic at offset 8"},
+			[]string{"Open the standalone image read-only with a DuckDB build. Automated DuckDB restore is unsupported."}, nil
+	}
 	isPGTar, tarWarning, err := detectPostgresTar(ctx, source, prefix)
 	if err != nil {
 		return FormatUnknown, "", ConfidenceUnknown, nil, nil, err
@@ -623,10 +678,19 @@ func detectPayload(ctx context.Context, source *payloadSource) (Format, config.D
 	}
 
 	format, engine, confidence, evidence, warnings := detectSQL(prefix)
+	// A zero in the prefix itself prevents looksTextual from recognizing
+	// even a native header. Give the same diagnostic on either side of it.
+	if source.hasNUL && (format == FormatSQLiteSQL || hasSQLiteDumpHeader(prefix)) {
+		return FormatUnknown, "", ConfidenceUnknown, nil, nil, errSQLNUL
+	}
 	if tarWarning != "" {
 		warnings = append(warnings, tarWarning)
 	}
 	return format, engine, confidence, evidence, warnings, nil
+}
+
+func hasDuckDBHeader(prefix []byte, size int64) bool {
+	return size >= 12288 && len(prefix) >= 12 && string(prefix[8:12]) == "DUCK"
 }
 
 func validateSQLiteHeader(prefix []byte, size int64) error {
@@ -684,6 +748,46 @@ func detectPostgresTar(ctx context.Context, source *payloadSource, prefix []byte
 }
 
 var genericSQLStatement = regexp.MustCompile(`(?im)^\s*(SELECT|WITH|CREATE|INSERT|REPLACE|UPDATE|DELETE|DROP|ALTER|BEGIN|COMMIT|SET|COPY|PRAGMA)\b`)
+var d1ExportBody = regexp.MustCompile(`^\s*(create\s+(table|view)|insert\s+into)\s+`)
+var d1QuotedOrComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?(?:\*/|$)|` +
+	`'[^']*(?:'|$)|"[^"]*(?:"|$)|\x60[^\x60]*(?:\x60|$)|\[[^\]]*(?:\]|$)`)
+
+// Native exports preserve multiline SQLite schema text. Require a statement
+// boundary for client commands, not a newline inside a table, trigger or view.
+// Match table options immediately after ')'. SQLite also accepts COLLATE
+// nocase and even CHECK(...) DEFAULT charset, so bare names aren't evidence.
+// For CHARSET without '=', require a CREATE TABLE column list in the same
+// statement: a SELECT can contain "(...) charset WHERE engine = ...".
+var d1DialectConflict = regexp.MustCompile(`(?:^|;)\s*(?:delimiter\s+|(?:un)?lock\s+tables\b|` +
+	`set\s+(?:client_encoding|standard_conforming_strings)\b|select\s+pg_catalog\.set_config\b|copy\s+[^;]*\bfrom\s+stdin\b)|` +
+	`\)\s*(?:engine|auto_increment|row_format|comment|(?:default\s+)?(?:charset|character\s+set|collate))\s*=|` +
+	`(?:^|;)\s*create\s+(?:temporary\s+)?table\s+(?:if\s+not\s+exists\s+)?` +
+	`[^\s().;]+(?:\s*\.\s*[^\s().;]+)?\s*\([^;]*\)` +
+	`\s*(?:default\s+)?(?:charset|character\s+set)\s+[\w?]+\s+engine\s*=|` +
+	`/\*m?!|-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump`)
+
+const d1Header = "pragma defer_foreign_keys=true;"
+const sqliteDumpHeader = "pragma foreign_keys=off;"
+
+func hasSQLiteDumpHeader(prefix []byte) bool {
+	prefix = bytes.TrimLeft(bytes.TrimPrefix(prefix, []byte("\ufeff")), " \t\r\n")
+	for _, header := range []string{d1Header, sqliteDumpHeader} {
+		if len(prefix) >= len(header) && bytes.EqualFold(prefix[:len(header)], []byte(header)) {
+			return true
+		}
+	}
+	return false
+}
+
+// D1ExportWarning applies to the provider's SQL, before dbterm hashes it.
+const D1ExportWarning = `D1 native exports can change large integers and text mixing literal \n or \r with line breaks. Check restored values against the source.`
+
+func withD1ExportWarning(warnings []string) []string {
+	if slices.Contains(warnings, D1ExportWarning) {
+		return warnings
+	}
+	return append(warnings, D1ExportWarning)
+}
 
 func detectSQL(prefix []byte) (Format, config.DBType, string, []string, []string) {
 	if !looksTextual(prefix) {
@@ -705,11 +809,40 @@ func detectSQL(prefix []byte) (Format, config.DBType, string, []string, []string
 		return FormatMySQLSQL, config.MySQL, ConfidenceStrong,
 			[]string{"MySQL/MariaDB dump header"}, nil
 	}
-	if strings.HasPrefix(lower, "pragma foreign_keys=off;") && strings.Contains(lower, "begin transaction;") {
+	if strings.HasPrefix(lower, sqliteDumpHeader) && strings.Contains(lower, "begin transaction;") {
 		return FormatSQLiteSQL, config.SQLite, ConfidenceStrong,
 			[]string{"SQLite dump PRAGMA and transaction header"}, nil
 	}
 
+	// Cloudflare's exporter does not use SQLite's transaction header. Only
+	// consider the exact leading PRAGMA, never a match in a comment or cell.
+	// A PRAGMA alone (an empty D1 export) cannot create a SQLite database.
+	if body, ok := strings.CutPrefix(lower, d1Header); ok {
+		if !d1ExportBody.MatchString(body) {
+			return FormatGenericSQL, "", ConfidenceAmbiguous, []string{"SQLite defer_foreign_keys header without a recognized export body"},
+				[]string{"No recognizable D1 schema or data follows the header; restore is blocked."}
+		}
+		// A column called delimiter and SQL snippets stored in string values
+		// aren't commands. Ignore quoted tokens (doubled quotes are adjacent
+		// matches) and ordinary comments but keep executable MySQL directives.
+		code := d1QuotedOrComment.ReplaceAllStringFunc(body, func(token string) string {
+			switch {
+			case strings.HasPrefix(token, "/*!"), strings.HasPrefix(token, "/*m!"),
+				strings.HasPrefix(token, "-- mysql dump"), strings.HasPrefix(token, "-- mariadb dump"), strings.HasPrefix(token, "-- postgresql database"):
+				return token
+			case token[0] == '-' || token[0] == '/':
+				return " "
+			default:
+				return "?"
+			}
+		})
+		evidence := []string{"SQLite PRAGMA defer_foreign_keys and D1-style SQL body"}
+		if d1DialectConflict.MatchString(code) {
+			return FormatGenericSQL, "", ConfidenceAmbiguous, evidence,
+				[]string{"SQL contains conflicting database-specific markers; restore is blocked because choosing an engine would be unsafe."}
+		}
+		return FormatSQLiteSQL, config.SQLite, ConfidenceStrong, evidence, []string{D1ExportWarning}
+	}
 	pgEvidence := matchingEvidence(lower, []marker{
 		{"set client_encoding", "PostgreSQL SET client_encoding"},
 		{"set standard_conforming_strings", "PostgreSQL SET standard_conforming_strings"},
@@ -864,6 +997,8 @@ func extensionMatchesFormat(ext string, format Format) bool {
 		return ext == ".sql"
 	case FormatSQLiteDatabase:
 		return ext == ".sqlite" || ext == ".sqlite3" || ext == ".db" || ext == ".db3"
+	case FormatDuckDB:
+		return ext == ".duckdb" || ext == ".db"
 	case FormatDBTermBundle:
 		return ext == ".dbterm"
 	default:

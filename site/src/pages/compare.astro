@@ -1,9 +1,9 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 
-const title = "dbterm vs DBeaver, MySQL Workbench & pgAdmin (2026)";
+const title = "dbterm vs Harlequin, LazySQL, rainfrog, DBX & DBeaver";
 const description =
-  "Compare dbterm with DBeaver, MySQL Workbench, and pgAdmin for database coverage, terminal vs GUI workflows, relationship navigation, and backup and restore.";
+  "Choose a terminal database explorer by SQL editing, navigation, read-only workflows and backups. Compare Harlequin, LazySQL, rainfrog, DBX, dbterm and GUI clients.";
 
 const baseUrl = import.meta.env.BASE_URL;
 const withBase = (path: string) => {
@@ -23,9 +23,19 @@ const comparisonRows = [
 ];
 
 const terminalAlternatives = [
-  { name: "Harlequin", summary: "SQL editor first", note: "A polished terminal SQL IDE with an adapter ecosystem.", href: "https://harlequin.sh/" },
-  { name: "rainfrog", summary: "Vim-style exploration", note: "Fast keyboard navigation with explicit database support tiers.", href: "https://github.com/achristmascarl/rainfrog" },
-  { name: "LazySQL", summary: "Connections and editing", note: "Multiple connections, tabs, row editing, and query history.", href: "https://github.com/jorgerojas26/lazysql" },
+  { name: "Harlequin", summary: "SQL IDE in a terminal", note: "Start here for a rich editor, query buffers, file-based analytics with DuckDB and a broad adapter ecosystem.", href: "https://harlequin.sh/" },
+  { name: "LazySQL", summary: "Vim-style table navigation", note: "Multiple connections, tabs, a JSON viewer and a read-only option. It also supports editing data in the grid.", href: "https://github.com/jorgerojas26/lazysql" },
+  { name: "rainfrog", summary: "Modal keyboard workflows", note: "A Rust TUI with Vim-style editing, query history, mouse navigation and explicit database support tiers.", href: "https://github.com/achristmascarl/rainfrog" },
+  { name: "DBX", summary: "Desktop and web, plus CLI and MCP", note: "Consider DBX for a graphical grid, SQL editor, file previews, a broad set of data sources and background backups.", href: "https://github.com/t8y2/dbx" },
+];
+
+const terminalRows = [
+  ["Database focus", "PostgreSQL, MySQL/MariaDB, SQLite, Turso, D1", "DuckDB, SQLite and adapter plugins", "Includes MSSQL and ClickHouse", "Postgres first; explicit driver tiers", "SQL, documents, search, vector stores"],
+  ["Finding data", "Server picker, column palette, composite key traversal", "Catalog and file picker", "Tree filter, forward and reverse key jumps", "Schema switcher and table filter", "Searchable schema tree, file previews"],
+  ["SQL", "Completion and history; tabs, plans and favorites in preview", "Buffers, selection, files and recovery", "Tabs, editor, query preview and history", "Modal editor, completion and favorites", "Selection, formatting, diagnostics and snippets"],
+  ["Sharing results", "Filtered CSV; JSON and Markdown copy in preview", "Adapter exports", "Range copy, multiple formats and full query CSV", "Clipboard and CSV export", "Multiple export and clipboard formats"],
+  ["Reviewing changes", "Snapshot or journal row diff; image pairs in preview", "Query results", "Record and JSON views", "Query results", "Cross-connection schema diff"],
+  ["Backup workflow", "Native agent, verified copies and guarded restore", "Query export", "Table and query export", "Result export", "Scheduled MySQL, PostgreSQL and openGauss dumps"]
 ];
 
 const sources = [
@@ -41,6 +51,9 @@ const sources = [
   ["Harlequin adapters", "https://harlequin.sh/docs/adapters"],
   ["rainfrog README", "https://github.com/achristmascarl/rainfrog#readme"],
   ["LazySQL README", "https://github.com/jorgerojas26/lazysql#readme"],
+  ["DBX workspace, CLI and MCP", "https://github.com/t8y2/dbx#readme"],
+  ["DBX background backups", "https://github.com/t8y2/dbx/blob/main/docs/background-database-backups.md"],
+  ["Test fixtures, versions and limitations", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md"],
 ];
 
 const canonicalUrl = "https://dbterm.shreyam1008.com.np/compare/";
@@ -50,10 +63,10 @@ const articleJsonLd = {
   headline: title,
   description,
   datePublished: "2026-08-04",
-  dateModified: "2026-08-16",
+  dateModified: "2026-12-13",
   mainEntityOfPage: canonicalUrl,
   author: { "@type": "Person", name: "Shreyam Adhikari", url: "https://shreyam1008.com.np/" },
-  about: products.map((name) => ({ "@type": "SoftwareApplication", name, applicationCategory: "DeveloperApplication" })),
+  about: [...products, ...terminalAlternatives.map((tool) => tool.name)].map((name) => ({ "@type": "SoftwareApplication", name, applicationCategory: "DeveloperApplication" })),
   citation: sources.map(([, href]) => href),
 };
 
@@ -80,26 +93,71 @@ const faqJsonLd = {
 };
 ---
 
-<BaseLayout title={title} description={description} jsonLd={[articleJsonLd, faqJsonLd]}>
+<BaseLayout title={title} description={description} jsonLd={[articleJsonLd, faqJsonLd]} markdownUrl={withBase("/comparison.md")}>
   <div class="compare-page">
     <section class="compare-hero" aria-labelledby="compare-title">
       <div class="site-container hero-inner">
-        <h1 id="compare-title">dbterm vs DBeaver,<br /><span>MySQL Workbench &amp; pgAdmin</span></h1>
-        <p>One small terminal tool for everyday data work and backups across five database targets.</p>
+        <h1 id="compare-title">Which terminal database explorer <span>fits your work?</span></h1>
+        <p>Compare dbterm, Harlequin, LazySQL and rainfrog. See where DBX, DBeaver, MySQL Workbench and pgAdmin fit alongside terminal tools.</p>
         <div class="hero-actions">
-          <a class="button primary" href="#comparison">See the comparison</a>
-          <a class="button outline" href={withBase('/#install')}>Install dbterm</a>
+          <a class="button primary" href="#terminal">Terminal clients</a>
+          <a class="button outline" href="#comparison">Desktop clients</a>
         </div>
       </div>
     </section>
 
+    <section class="alternatives-section" id="terminal" aria-labelledby="alternatives-title">
+      <div class="site-container">
+        <div class="section-heading">
+          <h2 id="alternatives-title">Start with the job.</h2>
+          <p>Terminal and DBX documentation reviewed 13 December 2026.</p>
+        </div>
+        <div class="alternative-list">
+          <a href={withBase("/features/#quick-tour")}>
+            <strong>dbterm</strong><span>Investigating data and protecting it</span>
+            <small>Discover databases from one login, follow related rows both ways, compare before and after values, then verify scheduled backups and independent recovery copies.</small><span aria-hidden="true">→</span>
+          </a>
+          {terminalAlternatives.map((tool) => (
+            <a href={tool.href} target="_blank" rel="noreferrer">
+              <strong>{tool.name}</strong><span>{tool.summary}</span><small>{tool.note}</small>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9" /></svg>
+            </a>
+          ))}
+        </div>
+        <h3 class="mt-10 mb-4 text-2xl">Compare read workflows side by side</h3>
+        <div class="table-shell" tabindex="0" role="region" aria-label="Terminal database explorer comparison">
+          <table>
+            <caption class="sr-only">Read-focused features by client</caption>
+            <thead><tr><th scope="col">Task</th><th scope="col" class="featured">dbterm</th>{terminalAlternatives.map((tool) => <th scope="col">{tool.name}</th>)}</tr></thead>
+            <tbody>
+              {terminalRows.map(([label, ...values]) => (
+                <tr><th scope="row">{label}</th>{values.map((value, index) => <td class:list={{ featured: index === 0 }}>{value}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="review-note">Highlights from Harlequin 2.18.0, LazySQL 0.7.0, rainfrog 0.4.7 and DBX documentation. An export is different from a recovery workflow. <a href={withBase("/comparison.md")}>Sources, versions and remaining gaps</a>.</p>
+        <div class="mt-9 grid gap-8 md:grid-cols-2">
+          <article>
+            <h3>How much data fits on screen?</h3>
+            <p>In our 120×34 VTE test on the same million-row SQLite fixture, the dbterm development build showed <strong>24 records</strong> at once, v0.13.0 showed 11 and LazySQL 0.7.0 showed 9. At 80×24 the counts were 12, 4 and 4. These are default layouts on one fixture.</p>
+            <a href={withBase("/features/#tour-browse")}>See the development grid →</a>
+          </article>
+          <article>
+            <h3>Which client starts faster?</h3>
+            <p>DBX CLI 0.4.148 beat a fresh dbterm MCP process on all three queries in our run. On persistent MCP connections, the first 100 rows took a median 2.24 ms in dbterm and 6.84 ms in DBX. These tests measure different interfaces and exclude desktop rendering.</p>
+            <a href="https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md">Read the measurements and tradeoffs →</a>
+          </article>
+        </div>
+      </div>
+    </section>
     <section class="comparison-section" id="comparison" aria-labelledby="comparison-title">
       <div class="site-container">
         <div class="section-heading">
-          <h2 id="comparison-title">The useful differences.</h2>
-          <p>Four tools. Six decisions. No scorecard theatre.</p>
+          <h2 id="comparison-title">dbterm and desktop clients</h2>
+          <p>Compare daily browsing with visual database administration.</p>
         </div>
-        <div class="table-shell" tabindex="0" aria-label="Scrollable database tool comparison">
+        <div class="table-shell" tabindex="0" role="region" aria-label="Scrollable database tool comparison">
           <table>
             <caption class="sr-only">dbterm compared with DBeaver, MySQL Workbench, and pgAdmin</caption>
             <thead><tr><th scope="col">Compare</th>{products.map((product, index) => <th scope="col" class:list={{ featured: index === 0 }}>{product}</th>)}</tr></thead>
@@ -130,20 +188,11 @@ const faqJsonLd = {
       </div>
     </section>
 
-    <section class="alternatives-section" aria-labelledby="alternatives-title">
+    <section class="alternatives-section" aria-label="Comparison references">
       <div class="site-container">
-        <div class="section-heading compact">
-          <h2 id="alternatives-title">Three terminal alternatives worth knowing.</h2>
-          <p>Good tools with a different centre of gravity.</p>
-        </div>
-        <div class="alternative-list">
-          {terminalAlternatives.map((tool) => (
-            <a href={tool.href} target="_blank" rel="noreferrer">
-              <strong>{tool.name}</strong><span>{tool.summary}</span><small>{tool.note}</small>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9" /></svg>
-            </a>
-          ))}
-        </div>
+        {faqJsonLd.mainEntity.map((faq) => (
+          <details class="sources"><summary>{faq.name}</summary><div class="source-body">{faq.acceptedAnswer.text}</div></details>
+        ))}
         <details class="sources">
           <summary>Sources and review notes</summary>
           <div class="source-body">
@@ -176,7 +225,7 @@ const faqJsonLd = {
   .compare-hero { padding: clamp(4.5rem, 10vw, 8.5rem) 0 clamp(3.5rem, 7vw, 6rem); text-align: center; }
   .hero-inner { max-width: 1180px; }
   .compare-hero h1 { margin: 0 auto; max-width: 1100px; color: var(--ink); font-size: clamp(2.7rem, 6.4vw, 6rem); line-height: .96; letter-spacing: -.065em; }
-  .compare-hero h1 span { color: var(--compare-green); }
+  .compare-hero h1 span { color: var(--brand-strong); }
   .compare-hero p { max-width: 790px; margin: 1.75rem auto 0; color: var(--ink-soft); font-size: clamp(1.05rem, 2vw, 1.35rem); line-height: 1.55; }
   .hero-actions { display: flex; justify-content: center; gap: .8rem; margin-top: 2rem; }
   .hero-actions .button { min-width: 180px; }
@@ -199,7 +248,7 @@ const faqJsonLd = {
   .decision-grid { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--compare-line); border-radius: 18px; background: color-mix(in srgb, var(--surface) 94%, transparent); overflow: hidden; }
   .decision-grid article { padding: clamp(1.75rem, 4vw, 3.5rem); }
   .decision-grid article + article { border-left: 1px solid var(--compare-line); }
-  .decision-grid h3 { color: var(--compare-green); font-size: clamp(1.55rem, 3vw, 2.55rem); }
+  .decision-grid h3 { color: var(--brand-strong); font-size: clamp(1.55rem, 3vw, 2.55rem); }
   .decision-grid ul { display: grid; gap: .85rem; margin: 1.5rem 0 0; padding: 0; list-style: none; }
   .decision-grid li { position: relative; padding-left: 1.25rem; color: var(--ink-soft); font-size: 1rem; }
   .decision-grid li::before { content: ""; position: absolute; left: 0; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
@@ -207,7 +256,7 @@ const faqJsonLd = {
   .alternative-list a { display: grid; grid-template-columns: minmax(120px, .8fr) minmax(160px, 1fr) minmax(280px, 2fr) 28px; align-items: center; gap: 1rem; padding: 1.15rem 1.35rem; color: var(--ink); text-decoration: none; }
   .alternative-list a + a { border-top: 1px solid var(--compare-line); }
   .alternative-list a:hover { background: var(--brand-soft); }
-  .alternative-list strong { color: var(--compare-green); }
+  .alternative-list strong { color: var(--brand-strong); }
   .alternative-list span { color: var(--ink-soft); }
   .alternative-list small { color: var(--ink-faint); }
   .alternative-list svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -233,7 +282,7 @@ const faqJsonLd = {
     .decision-grid article + article { border-top: 1px solid var(--compare-line); border-left: 0; }
     .alternative-list a { grid-template-columns: 1fr auto; gap: .35rem 1rem; }
     .alternative-list span, .alternative-list small { grid-column: 1; }
-    .alternative-list svg { grid-column: 2; grid-row: 1 / 4; }
+    .alternative-list a > :last-child { grid-column: 2; grid-row: 1 / 4; }
     .cta-inner { display: block; }
     .cta-inner > div { margin-top: 1.5rem; }
   }

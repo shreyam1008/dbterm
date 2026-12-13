@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,6 +87,23 @@ func TestImportSQLUsesNativeRestoreSettings(t *testing.T) {
 			t.Fatalf("import error = %v, want deadline exceeded", err)
 		}
 	})
+}
+
+func TestRestoreClientFailureSurvivesCancelDuringOutputFlush(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("requires a shell for the failing client fixture")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = defaultRunRestoreInvocation(ctx, restoreInvocation{
+		label: "client", toolPath: sh, args: []string{"-c", "printf 'duplicate record' >&2; exit 1"},
+		// With no trailing newline the last diagnostic is delivered after Wait.
+		emit: func(string) { cancel() },
+	})
+	if ctx.Err() == nil || err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "duplicate record") {
+		t.Fatalf("late cancellation hid the client failure: %v", err)
+	}
 }
 
 func TestClientLineOutputDrainsAfterLongLine(t *testing.T) {

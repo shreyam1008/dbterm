@@ -17,6 +17,7 @@ import (
 
 	"github.com/shreyam1008/dbterm/internal/appdirs"
 	backupcore "github.com/shreyam1008/dbterm/internal/backup"
+	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/osservice"
 	"github.com/shreyam1008/dbterm/internal/processinfo"
@@ -48,6 +49,8 @@ func runBackupCommand(args []string) error {
 		return backupStatusCommand(args[1:])
 	case "inspect":
 		return backupInspectCommand(args[1:])
+	case "compare":
+		return backupCompareCommand(args[1:])
 	case "restore":
 		return backupRestoreCommand(args[1:])
 	case "keygen":
@@ -411,7 +414,15 @@ func backupInspectCommand(args []string) error {
 	if *jsonOutput {
 		return printJSON(inspection)
 	}
+	printBackupInspection(inspection)
+	return nil
+}
+
+func printBackupInspection(inspection *backupcore.Inspection) {
 	fmt.Printf("Path: %s\nSize: %d bytes\nSHA-256: %s\nFormat: %s\nEngine: %s\nConfidence: %s\n", inspection.Path, inspection.Size, inspection.SHA256, inspection.Format, inspection.Engine, inspection.Confidence)
+	if service := inspection.SourceService(); service != "" {
+		fmt.Printf("Source service (manifest): %s\n", service)
+	}
 	if inspection.Format == backupcore.FormatDBTermBundle {
 		fmt.Printf("Database format: %s\n", inspection.DatabaseFormat)
 		if len(inspection.FileSets) == 0 {
@@ -429,15 +440,81 @@ func backupInspectCommand(args []string) error {
 	if len(inspection.Wrappers) > 0 {
 		fmt.Printf("Wrappers: %v\n", inspection.Wrappers)
 	}
-	if inspection.Locked {
-		fmt.Println("Restore tools: unknown until the age backup is unlocked")
-	} else if len(inspection.RequiredTools) > 0 {
-		fmt.Printf("Restore tools: %s\n", strings.Join(inspection.RequiredTools, ", "))
-	} else {
-		fmt.Println("Restore tools: built into dbterm")
-	}
+	tools, _ := inspection.RestoreToolSummary()
+	fmt.Printf("Restore tools: %s\n", tools)
 	for _, warning := range inspection.Warnings {
 		fmt.Printf("Warning: %s\n", warning)
+	}
+}
+
+func backupCompareCommand(args []string) error {
+	fs := flag.NewFlagSet("backup compare", flag.ContinueOnError)
+	identity := fs.String("identity", "", "age identity file for both backups")
+	maxGiB := fs.Uint64("max-decoded-gib", 1, "maximum decoded size in GiB per layer")
+	jsonOutput := fs.Bool("json", false, "print summary as JSON")
+	rows := fs.Bool("rows", false, "stream changed row values as JSON Lines after the JSON summary")
+	if err := fs.Parse(args); err != nil {
+		return ignoreFlagHelp(err)
+	}
+	if fs.NArg() != 2 || (*rows && *jsonOutput) {
+		return fmt.Errorf("usage: dbterm backup compare [--json | --rows] <before> <after>")
+	}
+	limit, err := maxDecodedBytesFromGiB(*maxGiB)
+	if err != nil {
+		return err
+	}
+	// A consumer such as `head` can close stdout while we still own a
+	// private report. Receive SIGPIPE so writes return EPIPE and defers run.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "dbterm-compare-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	store, err := profiler.OpenStore(filepath.Join(dir, "report.db"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	report, err := backupcore.CompareImages(ctx, store, fs.Arg(0), fs.Arg(1),
+		backupcore.InspectOptions{AgeIdentityPath: *identity, MaxDecodedBytes: limit}, nil)
+	if err != nil {
+		return err
+	}
+	tables, err := store.TableSummaries(ctx, report.ID)
+	if err != nil {
+		return err
+	}
+	if *jsonOutput || *rows {
+		if tables == nil {
+			tables = []profiler.TableSummary{}
+		}
+		enc := json.NewEncoder(os.Stdout)
+		if err := enc.Encode(map[string]any{"engine": report.Engine, "before_after": report.Name, "evidence": report.ConnectionLabel,
+			"inserted": report.Inserted, "updated": report.Updated, "deleted": report.Deleted,
+			"schema_changes": report.SchemaChanges, "tables": tables}); err != nil {
+			return err
+		}
+		if *rows {
+			for _, table := range tables {
+				if err := store.WalkDiffRows(ctx, report.ID, table.Name, func(row profiler.DiffRow) error {
+					return enc.Encode(row)
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if _, err := fmt.Printf("%s\n%s\n%d inserted · %d updated · %d deleted · %d schema changes\n",
+		report.Name, report.ConnectionLabel, report.Inserted, report.Updated, report.Deleted, report.SchemaChanges); err != nil {
+		return err
+	}
+	for _, table := range tables {
+		if _, err := fmt.Printf("  %q  +%d  ~%d  -%d  schema=%t  key=%s\n", table.Name, table.Inserted, table.Updated, table.Deleted, table.SchemaChanged, table.KeyKind); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -621,14 +698,13 @@ func printRestorePlan(plan *backupcore.RestorePlan) {
 	if plan == nil || plan.Inspection == nil {
 		return
 	}
-	fmt.Printf("Restore plan\nSource: %q\nFormat: %s (%s confidence)\nTarget: %s\nMode: %s\nStop on error: %t\nSingle transaction: %t\n",
+	fmt.Printf("Restore plan\nSource: %q\nFormat: %s (%s confidence)\nTarget: %s\nMode: %s\n%s\n",
 		plan.Inspection.Path,
 		plan.Inspection.Format,
 		plan.Inspection.Confidence,
 		restoreTargetSummary(&plan.Target),
 		plan.Options.Mode,
-		plan.Options.StopOnError,
-		plan.Options.SingleTransaction,
+		plan.ExecutionSummary(),
 	)
 	if plan.Inspection.Format == backupcore.FormatDBTermBundle {
 		fmt.Printf("Database format: %s\nIncluded file sets: %d\n", plan.Inspection.DatabaseFormat, len(plan.IncludedFileSets))
@@ -640,6 +716,9 @@ func printRestorePlan(plan *backupcore.RestorePlan) {
 			}
 			fmt.Printf("Overwrite existing regular files: %t\n", plan.Options.OverwriteFileSetFiles)
 		}
+	}
+	for _, warning := range plan.Inspection.Warnings {
+		fmt.Printf("Warning: %s\n", warning)
 	}
 	for _, warning := range plan.Warnings {
 		fmt.Printf("Warning: %s\n", warning)
@@ -1171,6 +1250,7 @@ func printBackupHelp() {
     dbterm backup files <list|add|remove>
     dbterm backup prune --yes <job-id|name>
     dbterm backup inspect [--identity key.txt] [--max-decoded-gib N] <backup-file>
+    dbterm backup compare [--identity key.txt] [--max-decoded-gib N] [--json | --rows] <before-image> <after-image>
     dbterm backup restore --connection <id|name> [--identity key.txt] [--mode merge|clean] [--restore-files LABEL=PATH] --yes <backup-file>
     dbterm backup status [--json]
     dbterm backup service <install|uninstall|start|stop|restart|enable|disable|status> [--user|--system]

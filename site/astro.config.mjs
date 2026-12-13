@@ -9,6 +9,9 @@ export default defineConfig({
   site: siteUrl,
   base: basePath,
   trailingSlash: "always",
+  markdown: {
+    shikiConfig: { theme: "github-dark-default" }
+  },
   vite: {
     plugins: [tailwindcss()],
     optimizeDeps: {

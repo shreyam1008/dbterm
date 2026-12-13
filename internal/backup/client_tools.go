@@ -20,6 +20,22 @@ func (err *ClientToolNotFound) Error() string {
 	return fmt.Sprintf("%s was not found; install the matching database command-line client and ensure it is available in PATH", err.Name)
 }
 
+// MariaDB no longer always ships the mysql/mysqldump compatibility links.
+// Resolve a client before launch; never retry a failed restore with another.
+func mysqlFamilyTool(mysqlName, mariaName string, maria bool) (string, error) {
+	if maria {
+		mysqlName, mariaName = mariaName, mysqlName
+	}
+	tool, err := requireClientTool(mysqlName)
+	if err == nil {
+		return tool, nil
+	}
+	if fallback, fallbackErr := requireClientTool(mariaName); fallbackErr == nil {
+		return fallback, nil
+	}
+	return "", err
+}
+
 // requireClientTool resolves database client binaries in PATH first. launchd
 // commonly omits package-manager directories, so macOS also checks stable
 // Homebrew and MacPorts locations without invoking a shell.
@@ -165,7 +181,7 @@ func windowsClientToolPatterns(root, name, executable string) []string {
 	switch name {
 	case "psql", "pg_restore", "pg_dump":
 		return []string{filepath.Join(root, "PostgreSQL", "*", "bin", executable)}
-	case "mysql", "mysqldump":
+	case "mysql", "mysqldump", "mariadb", "mariadb-dump":
 		return []string{
 			filepath.Join(root, "MySQL", "MySQL Server *", "bin", executable),
 			filepath.Join(root, "MariaDB *", "bin", executable),
@@ -199,6 +215,11 @@ func clientToolCandidates(goos, name string) []string {
 		candidates = append(candidates,
 			path.Join("/opt/homebrew/opt/mysql-client/bin", name),
 			path.Join("/usr/local/opt/mysql-client/bin", name),
+		)
+	case "mariadb", "mariadb-dump":
+		candidates = append(candidates,
+			path.Join("/opt/homebrew/opt/mariadb/bin", name),
+			path.Join("/usr/local/opt/mariadb/bin", name),
 		)
 	case "sqlite3":
 		candidates = append(candidates,

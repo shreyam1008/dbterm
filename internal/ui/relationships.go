@@ -38,8 +38,9 @@ type rowRelationship struct {
 }
 
 type sameValueMatch struct {
-	table  string
-	column string
+	table      string
+	column     string
+	columnType string
 }
 
 // exploreSelectedRelationships is the single entry point for cross-table row
@@ -181,6 +182,8 @@ func loadIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, dbType co
 	}
 
 	switch dbType {
+	case config.DuckDB:
+		return loadDuckDBReferences(ctx, db, namespace, tableOnly, true)
 	case config.PostgreSQL:
 		return loadPostgresIncomingForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.MySQL:
@@ -522,13 +525,15 @@ func loadSameNamedColumnLocations(ctx context.Context, db *sql.DB, dbType config
 		return nil, fmt.Errorf("column name is required")
 	}
 	switch dbType {
-	case config.PostgreSQL:
-		rows, err := db.QueryContext(ctx, `SELECT column_row.table_schema, column_row.table_name, column_row.column_name
+	case config.PostgreSQL, config.DuckDB:
+		rows, err := db.QueryContext(ctx, `SELECT column_row.table_schema, column_row.table_name, column_row.column_name, COALESCE(column_row.data_type, '')
 FROM information_schema.columns AS column_row
 JOIN information_schema.tables AS table_row
   ON table_row.table_schema = column_row.table_schema
  AND table_row.table_name = column_row.table_name
+ AND table_row.table_catalog = column_row.table_catalog
 WHERE column_row.column_name = $1
+  AND column_row.table_catalog = current_database()
   AND table_row.table_type = 'BASE TABLE'
   AND column_row.table_schema NOT IN ('pg_catalog', 'information_schema')
 ORDER BY column_row.table_schema, column_row.table_name`, column)
@@ -538,11 +543,11 @@ ORDER BY column_row.table_schema, column_row.table_name`, column)
 		defer rows.Close()
 		var matches []sameValueMatch
 		for rows.Next() {
-			var schemaName, tableName, matchedColumn string
-			if err := rows.Scan(&schemaName, &tableName, &matchedColumn); err != nil {
+			var schemaName, tableName, matchedColumn, typ string
+			if err := rows.Scan(&schemaName, &tableName, &matchedColumn, &typ); err != nil {
 				return nil, err
 			}
-			matches = append(matches, sameValueMatch{table: qualifiedIdentifier(schemaName, tableName), column: matchedColumn})
+			matches = append(matches, sameValueMatch{table: qualifiedIdentifier(schemaName, tableName), column: matchedColumn, columnType: typ})
 		}
 		return matches, rows.Err()
 	case config.MySQL:
@@ -619,7 +624,7 @@ func filterSameValueMatches(ctx context.Context, db *sql.DB, dbType config.DBTyp
 			predicate.value = nil
 		}
 		filter := newResultValueFilter(location.table, []resultFilterPredicate{predicate})
-		clause, args := resultFilterSQL(dbType, filter)
+		clause, args := resultFilterSQL(dbType, filter, map[string]string{location.column: location.columnType})
 		query := fmt.Sprintf("SELECT 1 FROM %s%s LIMIT 1", quoteRelationIdentifier(dbType, location.table), clause)
 		var one int
 		err := db.QueryRowContext(ctx, query, args...).Scan(&one)

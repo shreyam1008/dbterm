@@ -2,11 +2,13 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import InteractiveDemo from "../components/InteractiveDemo.astro";
 import ShaderField from "../components/ShaderField.astro";
+import ScreenshotTour from "../components/ScreenshotTour.astro";
+import { explorer, height, imageObjects, socialPreview, width } from "../lib/tour";
 import { currentRelease } from "../lib/release";
 
-const title = "dbterm — Terminal SQL Client and Database Browser";
+const title = "dbterm — Terminal Database Explorer & SQL Client";
 const description =
-  "Browse schemas, inspect rows, run SQL, and back up PostgreSQL, MySQL/MariaDB, SQLite, Turso, and Cloudflare D1 from your terminal.";
+  "Explore PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1 from the terminal. Follow foreign keys, compare row changes and schedule verified backups with dbterm.";
 const keywords =
   "terminal database client, terminal SQL client, PostgreSQL backup scheduler, MySQL backup tool, SQLite backup, encrypted database backup, DBeaver alternative, TUI database client";
 
@@ -95,13 +97,23 @@ const productPillars = [
 
 const engines = [
   ["PostgreSQL", "PG"],
-  ["MySQL", "MY"],
+  ["MySQL / MariaDB", "MY"],
   ["SQLite", "SQ"],
   ["Turso", "TU"],
   ["Cloudflare D1", "D1"]
 ];
 
 const faqItems = [
+  {
+    question: "Is dbterm read-only?",
+    answer:
+      "The Results grid is read-only. The separate SQL editor can change data on writable connections. Use a read-only database account and choose snapshot comparison to track changes without adding triggers."
+  },
+  {
+    question: "How can I compare database changes from the terminal?",
+    answer:
+      "Open Change Profiler with Alt+W. Name a checkpoint, choose the tables, then finish after the application runs. The report groups inserted, updated and deleted rows by table and shows the earlier and later values."
+  },
   {
     question: "Is the browser demo real?",
     answer:
@@ -150,8 +162,8 @@ const softwareJsonLd = {
     name: "Shreyam Adhikari",
     url: "https://shreyam1008.com.np/"
   },
-  image: "https://dbterm.shreyam1008.com.np/assets/command-palette.png",
-  screenshot: "https://dbterm.shreyam1008.com.np/assets/command-palette.png",
+  image: new URL(explorer.src, Astro.site).href,
+  screenshot: imageObjects(Astro.site, ""),
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   isAccessibleForFree: true,
   featureList: [...productPillars.map((pillar) => pillar.title), ...features.map((feature) => feature.title)]
@@ -205,16 +217,15 @@ const faqJsonLd = {
   title={title}
   description={description}
   keywords={keywords}
-  ogImage="assets/command-palette.png"
-  ogImageAlt="dbterm command palette over a PostgreSQL result table"
+  socialScreen={socialPreview}
   jsonLd={[websiteJsonLd, softwareJsonLd, sourceJsonLd, faqJsonLd]}
   markdownUrl={withBase("/product.md")}
 >
-  <section class="relative isolate overflow-hidden border-b border-[var(--line)] py-16 sm:py-20 lg:py-24">
+  <section class="relative isolate overflow-hidden border-b border-[var(--line)] py-10 sm:py-14">
     <ShaderField />
     <div class="site-container relative z-10">
-      <div class="grid items-start gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(390px,.95fr)] lg:gap-16">
-      <div>
+      <div class="grid items-center gap-9 lg:grid-cols-[minmax(0,.85fr)_minmax(420px,1.15fr)] lg:gap-12">
+      <div class="min-w-0">
         <a
           href={currentRelease.url}
           class="mb-6 inline-flex items-center gap-2 rounded-full border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_84%,transparent)] px-3 py-1.5 font-mono text-[.68rem] font-semibold tracking-wide text-[var(--brand-strong)] no-underline backdrop-blur-md hover:border-[var(--brand)]"
@@ -224,16 +235,17 @@ const faqJsonLd = {
           <span aria-hidden="true">↗</span>
         </a>
         <p class="mb-4 font-mono text-[.7rem] font-semibold tracking-[.15em] text-[var(--brand-strong)] uppercase">
-          Open-source terminal database workbench
+          dbterm · Open-source SQL client
         </p>
-        <h1 class="max-w-[11ch] text-[clamp(3.2rem,7.8vw,7rem)] leading-[.9] font-[650] tracking-[-.07em] text-[var(--ink)]">
-          Connect once.<br /><span class="text-[var(--brand)]">See every database.</span>
+        <h1 class="max-w-[12ch] text-[clamp(2.85rem,6vw,5.7rem)] leading-[.96] font-[650] tracking-[-.065em] text-[var(--ink)]">
+          Terminal database <span class="text-[var(--brand)]">explorer.</span>
         </h1>
         <p class="mt-6 max-w-[600px] text-[clamp(1rem,1.8vw,1.2rem)] leading-relaxed text-[var(--ink-soft)]">
-          Choose a database, query and inspect its data, operate local services, and protect local or cloud sources—without leaving the keyboard.
+          Follow a foreign key, inspect a row and see what changed after a deploy. Browse PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1, then schedule verified backups.
         </p>
         <div class="mt-7 flex flex-wrap gap-3">
-          <a class={primaryButton} href="#playground">Try the real workflow <span aria-hidden="true">↓</span></a>
+          <a class={primaryButton} href="#playground">Try SQLite in your browser <span aria-hidden="true">↓</span></a>
+          <a class={secondaryButton} href="#quick-tour">Screenshot tour</a>
           <a class={secondaryButton} href="https://github.com/shreyam1008/dbterm" aria-label="View dbterm source on GitHub">
             <svg class="size-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2.24c-3.22.7-3.9-1.37-3.9-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.17.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.38.96.1-.75.4-1.26.74-1.55-2.57-.29-5.27-1.28-5.27-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.71 5.39-5.29 5.68.42.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 12 .7Z"></path></svg>
             GitHub
@@ -247,6 +259,13 @@ const faqJsonLd = {
         </ul>
       </div>
 
+      <div class="grid min-w-0 gap-5">
+      <figure class="m-0">
+        <a href={explorer.src} class="block overflow-hidden rounded-xl border-[5px] border-[#11111b] bg-[#11111b] shadow-[var(--shadow-lg)]">
+          <img class="block h-auto w-full" src={explorer.src} alt={explorer.alt} width={width} height={height} fetchpriority="high" />
+        </a>
+        <figcaption class="mt-3 text-sm text-[var(--ink-soft)]">SQLite · Read-only Results in the development build. <a href="#tour-browse">Explore this table →</a></figcaption>
+      </figure>
       <aside id="install" class="relative overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[#11111b] p-5 text-[#cdd6f4] shadow-[var(--shadow-lg)] sm:p-6" aria-labelledby="install-title">
         <div class="mb-5 flex items-center justify-between gap-4">
           <div>
@@ -283,6 +302,7 @@ const faqJsonLd = {
         </details>
       </aside>
       </div>
+      </div>
 
     </div>
   </section>
@@ -291,12 +311,14 @@ const faqJsonLd = {
     <InteractiveDemo />
   </div>
 
+  <ScreenshotTour />
+
   <section class="border-y border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] py-16 sm:py-20" id="product" aria-labelledby="product-title">
     <div class="site-container">
       <header class="mb-10 max-w-3xl">
         <p class="mb-3 font-mono text-[.68rem] font-semibold tracking-[.14em] text-[var(--brand-strong)] uppercase">The whole system</p>
         <h2 id="product-title" class="text-[clamp(2.4rem,5vw,4.6rem)] leading-none tracking-[-.06em]">Four jobs. One binary.</h2>
-        <p class="mt-5 max-w-2xl text-[var(--ink-soft)]">dbterm is no longer only a query client. Connections, data work, local operations, and recovery share the same saved context and keyboard model.</p>
+        <p class="mt-5 max-w-2xl text-[var(--ink-soft)]">Use the same saved connections for browsing, local operations, recovery and a <a href={withBase("/agents/")}>scoped read-only MCP server</a>.</p>
       </header>
       <div class="grid overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] lg:grid-cols-2">
         {productPillars.map((pillar) => (
@@ -321,7 +343,7 @@ const faqJsonLd = {
         <h2 id="backup-title" class="max-w-[11ch] text-[clamp(2.5rem,5.5vw,4.8rem)] leading-[.95] tracking-[-.06em] text-white">Set the job. Close the terminal.</h2>
         <p class="mt-5 max-w-xl leading-relaxed text-[#a6adc8]">Schedule a local or remote database to a folder you control. dbterm stages, verifies, compresses, encrypts, records, and retains it.</p>
         <div class="mt-7 flex flex-wrap gap-2 font-mono text-[.66rem]">
-          {['PostgreSQL', 'MySQL', 'SQLite', 'Turso', 'D1'].map((engine) => <span class="rounded-md border border-[#45475a] bg-[#181825] px-2.5 py-1.5 text-[#cdd6f4]">{engine}</span>)}
+          {engines.map(([engine]) => <span class="rounded-md border border-[#45475a] bg-[#181825] px-2.5 py-1.5 text-[#cdd6f4]">{engine}</span>)}
         </div>
         <a class="mt-7 inline-flex items-center gap-2 text-sm font-bold text-[#a6e3a1]" href={withBase('/backup/')}>Explore Backup Center <span aria-hidden="true">→</span></a>
       </div>
@@ -339,7 +361,7 @@ const faqJsonLd = {
           <div class="mb-3 flex items-center justify-between gap-3 text-xs"><span class="text-[#a6adc8]">Native agent</span><span class="text-[#a6e3a1]">● running · 12 MiB · notifications ready</span></div>
           <pre class="m-0 overflow-x-auto rounded-lg bg-[#11111b] p-3 font-mono text-[.68rem] text-[#cdd6f4]"><code class="text-inherit">dbterm backup service install
 dbterm backup inspect --identity ./age-identity.txt prod_20260805.dump.zst.age
-dbterm backup restore --connection prod --identity ./age-identity.txt --yes prod_20260805.dump.zst.age</code></pre>
+dbterm backup status --json</code></pre>
         </div>
       </div>
     </div>
@@ -380,9 +402,9 @@ dbterm backup restore --connection prod --identity ./age-identity.txt --yes prod
       </div>
       <div id="compare-title" class="lg:border-l lg:border-[var(--line)] lg:pl-12">
         <p class="mb-3 font-mono text-[.68rem] font-semibold tracking-[.14em] text-[var(--brand-strong)] uppercase">Choose honestly</p>
-        <h2 class="text-[clamp(2rem,4vw,3.5rem)] leading-none tracking-[-.05em]">Focused—not universal.</h2>
-        <p class="mt-5 max-w-xl text-[var(--ink-soft)]">Choose dbterm for a keyboard-first data loop. Choose a desktop workbench for diagrams, broad drivers, and GUI administration.</p>
-        <a class="mt-5 inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--brand-strong)]" href={withBase("/compare/")}>Compare dbterm, DBeaver, and terminal clients <span aria-hidden="true">→</span></a>
+        <h2 class="text-[clamp(2rem,4vw,3.5rem)] leading-none tracking-[-.05em]">Which database tool fits?</h2>
+        <p class="mt-5 max-w-xl text-[var(--ink-soft)]">Compare SQL editing, Vim navigation, database coverage, row inspection and backup workflows before you pick a client.</p>
+        <a class="mt-5 inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--brand-strong)]" href={withBase("/compare/")}>dbterm vs Harlequin, LazySQL, rainfrog and DBX <span aria-hidden="true">→</span></a>
       </div>
     </div>
   </section>

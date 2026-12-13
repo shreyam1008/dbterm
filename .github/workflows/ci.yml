@@ -38,6 +38,9 @@ jobs:
       - name: Test and vet with the race detector
         run: make test-race
 
+      - name: Exercise the optional read-only DuckDB engine
+        run: go test -tags duckdb ./internal/ui -run '^TestDuckDB' -count=1
+
   cross-build:
     name: Compile Release Targets and Verify Debian Packages
     runs-on: ubuntu-latest

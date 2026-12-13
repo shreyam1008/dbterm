@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,37 @@ func TestBundleRestorePublishesSelectedFilesToExplicitRoot(t *testing.T) {
 	}
 	if got := string(mustReadRestoreFile(t, filepath.Join(fileRoot, "uploads", "avatar.txt"))); got != "avatar" {
 		t.Fatalf("nested file restore = %q", got)
+	}
+}
+
+func TestBundleRestoreCancellationAfterDatabaseReportsPartialSuccess(t *testing.T) {
+	t.Parallel()
+	inspection := createRestoreBundleFixture(t)
+	dir := t.TempDir()
+	target := config.ConnectionConfig{Type: config.SQLite, FilePath: filepath.Join(dir, "target.sqlite3")}
+	root := filepath.Join(dir, "files")
+	plan, err := BuildRestorePlan(inspection, &target, RestoreOptions{
+		Mode:           RestoreModeClean,
+		FileSetTargets: []RestoreFileSetTarget{{Label: "application", Root: root}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = ExecuteRestore(ctx, plan, func(line string) {
+		if strings.HasPrefix(line, "Database restore completed;") {
+			cancel()
+		}
+	})
+	if !errors.Is(err, ErrRestoreFilesIncomplete) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost database outcome or file cancellation: %v", err)
+	}
+	if got := queryRestoreSQLiteString(t, target.FilePath, `SELECT value FROM restored`); got != "from bundle" {
+		t.Fatalf("wrong restored value: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected file after cancellation: %v", err)
 	}
 }
 

@@ -94,7 +94,7 @@ func (a *App) refreshWorkspaceShortcutLabels() {
 		a.updateTableListTitle()
 	}
 	if a.queryInput != nil {
-		a.queryInput.SetTitle(a.workspacePanelTitle(iconQuery, "Query", actionFocusQuery, ""))
+		a.updateQueryTitle()
 	}
 	if a.resultCaption.elapsed != "" {
 		a.updateResultTitle()

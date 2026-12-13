@@ -9,6 +9,8 @@ import (
 // update their small piece of view state first, then provide rollback so a
 // canceled or failed request leaves the last complete result set intact.
 type tableLoadOptions struct {
+	pageTurn     bool
+	previousEnd  int
 	lastPage     bool
 	loadingText  string
 	cancelText   string
@@ -49,6 +51,12 @@ func (a *App) loadCurrentTableAsync(options tableLoadOptions) {
 		return
 	}
 	request.lastPage = options.lastPage
+	request.previousEnd = options.previousEnd
+	if (options.pageTurn || options.lastPage) && a.tableResultsActive && a.activeTable == request.selectedTable {
+		// Page turns keep the visible column set. A refresh, table switch,
+		// filter change or export always obtains the current schema.
+		request.pageProjection = a.pageProjection
+	}
 
 	returnFocus := a.app.GetFocus()
 	restoreFocus := func() {
@@ -115,13 +123,15 @@ func fallbackText(value, fallback string) string {
 	return value
 }
 
-func (a *App) loadResultPageAsync(targetOffset int, label string) {
+func (a *App) loadResultPageAsync(targetOffset, previousEnd int, label string) {
 	if a == nil {
 		return
 	}
 	previousOffset := a.pageOffset
 	a.pageOffset = max(0, targetOffset)
 	a.loadCurrentTableAsync(tableLoadOptions{
+		pageTurn:     true,
+		previousEnd:  previousEnd,
 		loadingText:  fmt.Sprintf("Loading %s...", label),
 		cancelText:   "Press Esc to cancel changing pages.",
 		canceledText: "Page change canceled",

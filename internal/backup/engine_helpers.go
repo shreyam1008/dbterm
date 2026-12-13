@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 	"github.com/shreyam1008/dbterm/internal/privatefile"
 )
 
@@ -35,6 +36,12 @@ func verifyNativeBackup(ctx context.Context, cfg *config.ConnectionConfig, path 
 	n, _ := io.ReadFull(file, prefix)
 	prefix = prefix[:n]
 	switch cfg.Type {
+	case config.DuckDB:
+		db, err := database.ConnectContext(ctx, &config.ConnectionConfig{Type: config.DuckDB, FilePath: path, ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("DuckDB backup validation failed opening the staged file in the output directory: %w", err)
+		}
+		return db.Close()
 	case config.PostgreSQL:
 		if !bytes.HasPrefix(prefix, []byte("PGDMP")) {
 			return fmt.Errorf("PostgreSQL backup validation failed: pg_dump output is not a custom archive")
@@ -60,15 +67,13 @@ func verifyNativeBackup(ctx context.Context, cfg *config.ConnectionConfig, path 
 		if err := checkMySQLBackupJournals(ctx, path, cfg.Database); err != nil {
 			return err
 		}
-	case config.Turso:
+	case config.Turso, config.CloudflareD1:
 		format, engine, _, _, _ := detectSQL(prefix)
 		if format != FormatSQLiteSQL || engine != config.SQLite {
+			if cfg.Type == config.CloudflareD1 {
+				return fmt.Errorf("Cloudflare D1 backup validation failed: empty, ambiguous or unrecognized SQLite export; no recovery point was published")
+			}
 			return fmt.Errorf("SQLite-compatible logical backup validation failed: output does not contain dbterm's expected PRAGMA and transaction header")
-		}
-	case config.CloudflareD1:
-		format, _, _, _, _ := detectSQL(prefix)
-		if format != FormatSQLiteSQL && format != FormatGenericSQL {
-			return fmt.Errorf("Cloudflare D1 backup validation failed: native export does not contain recognizable SQLite-compatible SQL statements")
 		}
 	}
 	return nil

@@ -1,12 +1,136 @@
 package database
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
+
+func TestD1LargeValuesUnderSQLiteLengthLimit(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_LENGTH, 2_000_000); err != nil {
+		t.Fatal(err)
+	}
+	// A single extra byte can put hex(value) plus its tag over D1's
+	// per-value limit. Neither a lossy JSON string nor a second SELECT is
+	// an adequate substitute for the bytes in this row.
+	query := `SELECT ` + SQLiteValueSQL(config.CloudflareD1, "s", "v") + ` FROM (SELECT %s AS v) AS s`
+	for _, tc := range []struct {
+		name, expr, tail string
+		size             int
+		blob             bool
+	}{
+		{"below", "CAST(? AS TEXT)", "\xff", 999_999, false},
+		{"boundary", "CAST(? AS TEXT)", "\xfe", 1_000_000, false},
+		{"multiline", "CAST(? AS TEXT)", "\n", 1_100_001, false},
+		{"unicode", "CAST(? AS TEXT)", "नेपाल", 1_999_970, false},
+		{"malformed", "CAST(? AS TEXT)", "\x00\xff", 1_999_971, false},
+		{"binary", "?", "\x00\xff", 1_999_971, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := bytes.Repeat([]byte{'t'}, tc.size)
+			copy(want[len(want)-len(tc.tail):], tc.tail)
+			if strings.Contains(tc.tail, "\x00") {
+				// Split at an odd byte count and include a NUL at the join.
+				want[len(want)/2] = 0
+			}
+			var raw any
+			if err := conn.QueryRowContext(t.Context(), strings.Replace(query, "%s", tc.expr, 1), want).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			got := []any{raw}
+			if err := DecodeRemoteSQLiteValues(config.CloudflareD1, got); err != nil {
+				t.Fatal(err)
+			}
+			if tc.blob {
+				if b, ok := got[0].([]byte); !ok || !bytes.Equal(b, want) {
+					t.Fatalf("lost %d-byte BLOB, got %T", len(want), got[0])
+				}
+			} else if got[0] != string(want) {
+				t.Fatalf("lost %d-byte TEXT, got %T", len(want), got[0])
+			}
+			param, args := AppendRemoteSQLiteParameter([]any{want}, config.CloudflareD1, got[0])
+			var matches bool
+			if err := conn.QueryRowContext(t.Context(), "SELECT "+tc.expr+" = "+param, args...).Scan(&matches); err != nil || !matches {
+				t.Fatalf("could not match the original key: %t %v", matches, err)
+			}
+		})
+	}
+}
+
+func TestD1ProjectionSurvivesJSONNumbers(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Mimic cfd1 decoding raw rows into []any. Directly scanning SQLite
+	// would hide the loss of int64 values to float64 at this boundary.
+	query := `WITH "p.q"("k""1") AS (VALUES (-9223372036854775808),(9223372036854775807),
+		(9007199254740992),(9007199254740993),(42),(42.0),(1.0000000000000002),
+		(NULL),(''),('i123'),('t'),('नेपाल'||char(0)||'x'),(CAST(X'80' AS TEXT)),
+		(CAST(X'61FF' AS TEXT)),(1e999),(-1e999),('+'),('x61'),('z'),(0.0),(-0.0)) SELECT ` +
+		SQLiteValueSQL(config.CloudflareD1, "p.q", `k"1`) + ` FROM "p.q"`
+	rows, err := db.QueryContext(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var raw []any
+	for rows.Next() {
+		var v any
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		if n, ok := v.(float64); ok && n == 0 {
+			// The D1 binding serializes a numeric -0 as JSON 0.
+			v = float64(0)
+		}
+		raw = append(raw, v)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []any
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []any{int64(math.MinInt64), int64(math.MaxInt64), int64(9007199254740992), int64(9007199254740993),
+		int64(42), 42.0, math.Nextafter(1, 2), nil, "", "i123", "t", "नेपाल\x00x",
+		"\x80", "a\xff", math.Inf(1), math.Inf(-1), "+", "x61", "z", 0.0, math.Copysign(0, -1)}
+	if err := DecodeRemoteSQLiteValues(config.CloudflareD1, got); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("decoded %#v; want %#v (%v)", got, want, err)
+	}
+	if math.Signbit(got[len(got)-2].(float64)) || !math.Signbit(got[len(got)-1].(float64)) {
+		t.Fatalf("lost the sign of REAL zero: %v", got[len(got)-2:])
+	}
+	for _, bad := range []any{"i9223372036854775808", "i-9223372036854775809", "xAB0", "xGG", "b0", "bgg", []byte{}, []byte("unknown"), "untagged", "", true, int64(23)} {
+		if err := DecodeRemoteSQLiteValues(config.CloudflareD1, []any{nil, bad}); err == nil || !strings.Contains(err.Error(), "column 2") {
+			t.Fatalf("expected a projection error at column 2 for %#v: %v", bad, err)
+		}
+	}
+}
 
 func TestSQLiteTableDiscoveryKeepsUserNamesBeginningWithSQLite(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")

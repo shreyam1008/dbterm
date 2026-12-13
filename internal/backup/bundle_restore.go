@@ -296,7 +296,8 @@ func materializeVerifiedBundleEntry(ctx context.Context, reader io.Reader, size 
 		return nil, err
 	}
 	hash := sha256.New()
-	written, err := io.CopyN(io.MultiWriter(file, hash), &contextReader{ctx: ctx, reader: reader}, size)
+	var check sqlNULCheck
+	written, err := io.CopyN(io.MultiWriter(file, hash, &check), &contextReader{ctx: ctx, reader: reader}, size)
 	if err != nil || written != size {
 		if err == nil {
 			err = io.ErrUnexpectedEOF
@@ -312,7 +313,7 @@ func materializeVerifiedBundleEntry(ctx context.Context, reader io.Reader, size 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fail(err)
 	}
-	return &payloadSource{file: file, path: filePath, size: written, temporary: true}, nil
+	return &payloadSource{file: file, path: filePath, size: written, temporary: true, hasNUL: check.found}, nil
 }
 
 func validateRestoreRelativePath(relative string) error {

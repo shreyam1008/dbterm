@@ -24,6 +24,7 @@ func (root workbenchRoot) MouseHandler() func(tview.MouseAction, *tcell.EventMou
 }
 
 func (a *App) publishGrid(grid *tview.Table) {
+	a.resultFind = ""
 	a.results.Clear()
 	for row := 0; row < grid.GetRowCount(); row++ {
 		for col := 0; col < grid.GetColumnCount(); col++ {
@@ -139,6 +140,8 @@ func (a *App) runWorkspaceAction(id string) {
 		return
 	}
 	switch id {
+	case "tab-new", "tab-next", "tab-close", "tab-selection", "tab-plan", "tab-favorite":
+		a.runQueryTabAction(strings.TrimPrefix(id, "tab-"))
 	case "palette":
 		a.showCommandPalette()
 	case "dashboard":
@@ -174,8 +177,16 @@ func (a *App) runWorkspaceAction(id string) {
 	case "inspect":
 		row, _ := a.results.GetSelection()
 		a.showRowDetail(row)
+	case "compare":
+		a.compareLoadedRows()
+	case "find":
+		a.showResultFind()
+	case "find-next":
+		a.findLoadedCell(false)
 	case "copy":
 		a.copyCurrentResultCell()
+	case "copy-rows":
+		a.showRowCopy()
 	case "select":
 		a.toggleCurrentResultRowSelection()
 	case "filter":
@@ -267,6 +278,7 @@ func (a *App) handleCompletionMouse(action tview.MouseAction, event *tcell.Event
 // fetch must still describe the visible rows, even if that fetch is canceled.
 type resultCaption struct {
 	table, filter, elapsed string
+	queryTab               int
 	page, total, offset    int
 	truncated              bool
 }
@@ -294,6 +306,9 @@ func (a *App) updateResultTitle() {
 	if c.table == "" {
 		if c.truncated {
 			count = "[#f9e2af]First " + rows + " · More available[-]"
+		}
+		if c.queryTab > 0 {
+			count = fmt.Sprintf("SQL %d · %s", c.queryTab, count)
 		}
 		a.results.SetTitle(footerTextThatFits(room,
 			a.workspacePanelTitle(iconResults, "Results", actionFocusResults, " — "+count+marks+timing),

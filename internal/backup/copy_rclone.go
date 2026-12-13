@@ -347,7 +347,8 @@ func (runner CopyRunner) copyRcloneArtifact(ctx context.Context, candidate rclon
 	}
 
 	hash := sha256.New()
-	sink := &rcloneExactSizeWriter{writer: io.MultiWriter(stage, hash), maximum: candidate.manifest.SizeBytes}
+	var check sqlNULCheck
+	sink := &rcloneExactSizeWriter{writer: io.MultiWriter(stage, hash, &check), maximum: candidate.manifest.SizeBytes}
 	reporter := &publicationProgressWriter{
 		writer: sink, total: candidate.manifest.SizeBytes,
 		message: "pulling verified artifact from rclone", progress: runner.Progress,
@@ -379,7 +380,7 @@ func (runner CopyRunner) copyRcloneArtifact(ctx context.Context, candidate rclon
 		return CopyArtifactResult{}, fmt.Errorf("close rclone copy staging file: %w", err)
 	}
 	stageClosed = true
-	if err := verifyCopiedArtifactEnvelopeContext(ctx, stagePath, candidate.manifest); err != nil {
+	if err := verifyCopiedArtifactEnvelope(ctx, stagePath, candidate.manifest, check.found); err != nil {
 		return CopyArtifactResult{}, err
 	}
 	return runner.publishVerifiedLocalCopy(

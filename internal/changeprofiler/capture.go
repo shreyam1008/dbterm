@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/d1sql"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc) (Anchor, error) {
@@ -21,13 +24,15 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 	if source == nil {
 		return Anchor{}, fmt.Errorf("source database is required")
 	}
-	if request.Mode == CaptureJournal {
-		release, err := s.lockJournalOperation()
-		if err != nil {
-			return Anchor{}, err
-		}
-		defer release()
+	release, err := s.lockJournalOperation()
+	if err != nil {
+		return Anchor{}, err
 	}
+	defer release()
+	return s.startLocked(ctx, source, request, progress)
+}
+
+func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc) (Anchor, error) {
 	// A second spelling of the same SQLite file (including pre-upgrade
 	// relative paths) must not bypass the catalog's per-connection lock.
 	if request.Engine == config.SQLite {
@@ -51,7 +56,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 			selected = append(selected, plan)
 		}
 	}
-	if len(selected) == 0 {
+	if len(selected) == 0 && !isBackupPair(request.ConnectionKey) {
 		return Anchor{}, fmt.Errorf("select at least one table")
 	}
 	id, err := newID()
@@ -66,6 +71,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ExactKey: request.ExactKey,
 		ConnectionLabel: request.ConnectionLabel, Engine: request.Engine, TargetLabel: request.TargetLabel,
 		Status: StatusCapturing, Consistency: consistency, StartedAt: now}
+	anchor.snapshotVersion = snapshotVersionFor(request.Engine)
 	queryer, closeSnapshot, err := beginSnapshot(ctx, source, request.Engine)
 	if err != nil {
 		return Anchor{}, err
@@ -83,6 +89,9 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 			return Anchor{}, fmt.Errorf("revalidate table %s: %w", reviewed.Name, inspectErr)
 		}
 		plan.Included = true
+		if isBackupPair(request.ConnectionKey) {
+			usePortableIdentity(&plan)
+		}
 		fresh = append(fresh, plan)
 		if progress != nil {
 			progress(Progress{Phase: "validating", Table: reviewed.Name, TableIndex: index + 1, TableCount: len(selected), Percent: (index + 1) * 100 / len(selected)})
@@ -106,7 +115,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 
 	for _, plan := range selected {
 		if err := ctx.Err(); err != nil {
-			_ = s.DeleteAnchor(context.Background(), id)
+			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, err
 		}
 		if progress != nil {
@@ -118,11 +127,11 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		}
 		count, err := s.captureBaselineTable(ctx, queryer, anchor, plan, tableProgress)
 		if err != nil {
-			_ = s.DeleteAnchor(context.Background(), id)
+			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, fmt.Errorf("capture %s: %w", plan.Name, err)
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE profiler_tables SET baseline_rows = ? WHERE anchor_id = ? AND table_name = ?`, count, id, plan.Name); err != nil {
-			_ = s.DeleteAnchor(context.Background(), id)
+			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, err
 		}
 		if progress != nil {
@@ -130,7 +139,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		}
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET status = 'active' WHERE id = ? AND status = 'capturing'`, id); err != nil {
-		_ = s.DeleteAnchor(context.Background(), id)
+		_ = s.deleteAnchorLocked(context.Background(), id)
 		return Anchor{}, err
 	}
 	anchor.Status = StatusActive
@@ -153,6 +162,11 @@ func (s *Store) insertAnchor(ctx context.Context, anchor Anchor, plans []TablePl
 	if anchor.ExactKey != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_targets(anchor_id, exact_key) VALUES(?,?)`, anchor.ID, anchor.ExactKey); err != nil {
 			return fmt.Errorf("bind checkpoint to login: %w", err)
+		}
+	}
+	if anchor.snapshotVersion != 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_snapshot_encodings(anchor_id,version) VALUES(?,?)`, anchor.ID, anchor.snapshotVersion); err != nil {
+			return fmt.Errorf("record snapshot encoding: %w", err)
 		}
 	}
 	for _, plan := range plans {
@@ -184,7 +198,7 @@ func beginSnapshot(ctx context.Context, db *sql.DB, engine config.DBType) (Query
 	case config.PostgreSQL, config.MySQL:
 		options.Isolation = sql.LevelRepeatableRead
 		options.ReadOnly = true
-	case config.SQLite, config.Turso:
+	case config.SQLite, config.Turso, config.DuckDB:
 		options = nil
 	}
 	tx, err := db.BeginTx(ctx, options)
@@ -195,7 +209,7 @@ func beginSnapshot(ctx context.Context, db *sql.DB, engine config.DBType) (Query
 }
 
 func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan, progress ProgressFunc) (int64, error) {
-	rows, names, types, err := queryTableRows(ctx, source, anchor.Engine, plan)
+	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
 		return 0, err
 	}
@@ -223,7 +237,7 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if err := rows.Scan(pointers...); err != nil {
+		if err := anchor.scanSnapshotValues(rows, pointers, values); err != nil {
 			return 0, err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
@@ -253,15 +267,67 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 	return count, nil
 }
 
-func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, plan TablePlan) (*sql.Rows, []string, []string, error) {
+func (a Anchor) scanSnapshotValues(rows *sql.Rows, pointers, values []any) error {
+	if err := rows.Scan(pointers...); err != nil {
+		return err
+	}
+	if a.sqliteStorageClasses() {
+		if a.snapshotVersion == remoteSnapshotVersion {
+			if err := database.DecodeRemoteSQLiteValues(a.Engine, values); err != nil {
+				return err
+			}
+		}
+		preserveSQLiteStorage(values)
+	}
+	return nil
+}
+
+func preserveSQLiteStorage(values []any) {
+	for i, value := range values {
+		switch v := value.(type) {
+		case []byte:
+			// A BLOB in a TEXT column must not share a key with a string.
+			// The codec encodes RawBytes as binary regardless of affinity.
+			values[i] = sql.RawBytes(v)
+		case string:
+			if !utf8.ValidString(v) {
+				values[i] = invalidSQLiteText(v)
+			}
+		}
+	}
+}
+
+func snapshotQuery(anchor Anchor, plan TablePlan) string {
+	engine := anchor.Engine
+	table := quoteIdentifier(engine, plan.Name)
+	remote := anchor.snapshotVersion == remoteSnapshotVersion
+	var names []string
 	selectColumns := make([]string, 0, len(plan.Columns)+1)
 	if plan.KeyKind == KeyRowID {
-		selectColumns = append(selectColumns, sqliteRowIDAlias(plan.Columns)+` AS "__dbterm_rowid"`)
+		rowID := sqliteRowIDAlias(plan.Columns)
+		if remote {
+			names = append(names, "__dbterm_rowid")
+		}
+		selectColumns = append(selectColumns, rowID+` AS "__dbterm_rowid"`)
 	}
 	for _, column := range plan.Columns {
-		selectColumns = append(selectColumns, quoteName(engine, column.Name))
+		if remote {
+			names = append(names, column.Name)
+			continue
+		}
+		name := quoteName(engine, column.Name)
+		expr := name
+		if anchor.sqliteStorageClasses() {
+			expr = database.SQLiteValueSQL(engine, plan.Name, column.Name) + " AS " + name
+		} else if engine == config.DuckDB {
+			expr = database.DuckDBColumnSQL(column.Name, column.Type)
+		}
+		selectColumns = append(selectColumns, expr)
 	}
-	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selectColumns, ", "), quoteIdentifier(engine, plan.Name))
+	if remote {
+		selectColumns = append(selectColumns, "*")
+	}
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selectColumns, ", "), table)
 	if plan.KeyKind != KeyFullRow && len(plan.KeyColumns) > 0 {
 		order := make([]string, len(plan.KeyColumns))
 		for index, column := range plan.KeyColumns {
@@ -269,11 +335,28 @@ func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, p
 				order[index] = sqliteRowIDAlias(plan.Columns)
 			} else {
 				order[index] = quoteName(engine, column)
+				if anchor.sqliteStorageClasses() {
+					// ORDER BY the raw key, not the +key output alias. The
+					// latter forces a temp B-tree even for INTEGER PRIMARY KEY.
+					order[index] = table + "." + order[index]
+				}
 			}
 		}
 		query += " ORDER BY " + strings.Join(order, ", ")
 	}
-	rows, err := source.QueryContext(ctx, query)
+	if remote {
+		return database.RemoteSQLiteProjection(engine, names)(query)
+	}
+	return query
+}
+
+func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan) (*sql.Rows, []string, []string, error) {
+	rows, err := source.QueryContext(ctx, snapshotQuery(anchor, plan))
+	if errors.Is(err, d1sql.ErrResultTooLarge) {
+		// Separate D1 requests cannot share a snapshot. Splitting a scan
+		// here could silently miss or double-count rows under concurrent edits.
+		return nil, nil, nil, fmt.Errorf("%w; exclude this table from a new checkpoint or use D1's native backup export", err)
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -282,8 +365,28 @@ func queryTableRows(ctx context.Context, source Queryer, engine config.DBType, p
 		_ = rows.Close()
 		return nil, nil, nil, err
 	}
-	columnTypes, _ := rows.ColumnTypes()
 	types := make([]string, len(names))
+	if anchor.snapshotVersion != 0 {
+		want := len(plan.Columns)
+		if plan.KeyKind == KeyRowID {
+			want++
+		}
+		if len(names) != want {
+			_ = rows.Close()
+			return nil, nil, nil, fmt.Errorf("expected %d columns for %s, received %d", want, plan.Name, len(names))
+		}
+		// Projections can change driver metadata. Keep the source type in
+		// reports and key hashes, accounting for a synthetic rowid prefix.
+		offset := len(names) - len(plan.Columns)
+		if offset == 1 {
+			types[0] = "INTEGER"
+		}
+		for i, column := range plan.Columns {
+			types[offset+i] = column.Type
+		}
+		return rows, names, types, nil
+	}
+	columnTypes, _ := rows.ColumnTypes()
 	for index := range columnTypes {
 		if index < len(types) && columnTypes[index] != nil {
 			types[index] = columnTypes[index].DatabaseTypeName()

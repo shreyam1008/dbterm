@@ -17,6 +17,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/shreyam1008/dbterm/internal/d1sql"
 	"github.com/shreyam1008/dbterm/internal/privatefile"
 )
 
@@ -53,9 +54,7 @@ type resultExportPlan struct {
 	outputPath   string
 	expectedRows int
 	snapshot     resultExportSnapshot
-	db           *sql.DB
-	query        string
-	queryArgs    []any
+	source       tableQuerySpec
 }
 
 type resultExportCSVProducer func(context.Context, *csv.Writer, func(int)) (int, error)
@@ -250,13 +249,10 @@ func (a *App) prepareResultExportPlan(option resultExportScopeOption, outputPath
 		plan.snapshot = snapshot
 		plan.expectedRows = len(snapshot.rows)
 	case resultExportAllMatching:
-		query, args, err := a.allMatchingResultExportQuery()
-		if err != nil {
-			return resultExportPlan{}, err
+		if a == nil || a.db == nil || !a.isTableResultActive() || a.selectedTable == "" {
+			return resultExportPlan{}, fmt.Errorf("all-matching export requires an active table")
 		}
-		plan.db = a.db
-		plan.query = query
-		plan.queryArgs = args
+		plan.source = a.currentTableQuery()
 		plan.expectedRows = a.totalRowCount
 	default:
 		return resultExportPlan{}, fmt.Errorf("unknown export scope")
@@ -333,28 +329,6 @@ func resultExportReferenceText(reference resultCellReference) string {
 		return fullCellValueForDatabaseType(reference.rawValue, reference.databaseType)
 	}
 	return reference.value
-}
-
-func (a *App) allMatchingResultExportQuery() (string, []any, error) {
-	if a == nil || a.db == nil || !a.isTableResultActive() || a.selectedTable == "" {
-		return "", nil, fmt.Errorf("all-matching export requires an active table")
-	}
-
-	query := fmt.Sprintf("SELECT * FROM %s", quoteRelationIdentifier(a.dbType, a.selectedTable))
-	var args []any
-	if filter := a.activeResultFilter(a.selectedTable); filter != nil {
-		clause, filterArgs := resultFilterSQL(a.dbType, filter)
-		query += clause
-		args = append(args, filterArgs...)
-	}
-	if sortColumn := a.serverSortColumnName(); sortColumn != "" {
-		direction := "ASC"
-		if !a.sortAsc {
-			direction = "DESC"
-		}
-		query = fmt.Sprintf("%s ORDER BY %s %s", query, quoteIdentifier(a.dbType, sortColumn), direction)
-	}
-	return query, args, nil
 }
 
 func (a *App) runResultExport(plan resultExportPlan, returnFocus tview.Primitive) {
@@ -503,7 +477,18 @@ func (a *App) restoreResultExportFocus(target tview.Primitive) {
 func (plan resultExportPlan) csvProducer() resultExportCSVProducer {
 	if plan.scope == resultExportAllMatching {
 		return func(ctx context.Context, writer *csv.Writer, progress func(int)) (int, error) {
-			return streamAllMatchingResultCSV(ctx, writer, plan.db, plan.query, plan.queryArgs, progress)
+			projection, err := plan.source.projection(ctx)
+			if err != nil {
+				return 0, err
+			}
+			query, _, args := plan.source.sql(projection.filterTypes)
+			if plan.source.dbType.IsRemoteSQLite() {
+				// As on a page, OFFSET prevents SQLite from flattening the
+				// subquery. Evaluate a volatile view value once, not separately
+				// for the storage-class tag and its payload. -1 means all rows.
+				query += " LIMIT -1 OFFSET 0"
+			}
+			return projection.streamAllMatchingResultCSV(ctx, writer, plan.source.db, query, args, progress)
 		}
 	}
 	return func(ctx context.Context, writer *csv.Writer, progress func(int)) (int, error) {
@@ -534,11 +519,14 @@ func writeResultExportSnapshotCSV(ctx context.Context, writer *csv.Writer, snaps
 	return len(snapshot.rows), nil
 }
 
-func streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql.DB, query string, args []any, progress func(int)) (int, error) {
+func (p tableProjection) streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql.DB, query string, args []any, progress func(int)) (int, error) {
 	if db == nil || strings.TrimSpace(query) == "" {
 		return 0, fmt.Errorf("table export query is unavailable")
 	}
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, p.apply(query), args...)
+	if errors.Is(err, d1sql.ErrResultTooLarge) {
+		return 0, fmt.Errorf("%w; narrow the filter or export the current page", err)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("query matching rows: %w", err)
 	}
@@ -568,7 +556,7 @@ func streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql
 		if err := ctx.Err(); err != nil {
 			return rowCount, err
 		}
-		if err := rows.Scan(valuePointers...); err != nil {
+		if err := p.scan(rows, valuePointers, values); err != nil {
 			return rowCount, fmt.Errorf("scan CSV row %d: %w", rowCount+1, err)
 		}
 		for index, value := range values {

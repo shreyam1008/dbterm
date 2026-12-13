@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	_ "modernc.org/sqlite"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 var (
@@ -40,7 +40,11 @@ func OpenStore(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create backup state directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	location, err := database.SQLiteFileURL(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", location.String())
 	if err != nil {
 		return nil, fmt.Errorf("open backup store: %w", err)
 	}

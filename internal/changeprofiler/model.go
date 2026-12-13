@@ -92,6 +92,29 @@ type Anchor struct {
 	Error           string        `json:"error,omitempty"`
 	CaptureMode     CaptureMode   `json:"capture_mode,omitempty"`
 	CleanupPending  bool          `json:"cleanup_pending,omitempty"`
+	snapshotVersion int
+}
+
+// Zero means the original, driver-derived encoding. Keep remote projections
+// distinct so a reader that only knows version 1 cannot rescan them as raw SQL.
+const (
+	typedSnapshotVersion  = 1
+	remoteSnapshotVersion = 2
+)
+
+func snapshotVersionFor(engine config.DBType) int {
+	switch engine {
+	case config.SQLite, config.DuckDB:
+		return typedSnapshotVersion
+	case config.Turso, config.CloudflareD1:
+		return remoteSnapshotVersion
+	default:
+		return 0
+	}
+}
+
+func (a Anchor) sqliteStorageClasses() bool {
+	return a.snapshotVersion != 0 && a.Engine.IsSQLiteFamily()
 }
 
 // Target retains the original, case-folded lock key so older releases and
@@ -111,30 +134,30 @@ func (t Target) Matches(anchor Anchor) bool {
 }
 
 type TableSummary struct {
-	Name          string
-	Inserted      int64
-	Updated       int64
-	Deleted       int64
-	SchemaChanged bool
-	KeyKind       KeyKind
-	KeyColumns    []string
-	Risk          string
+	Name          string   `json:"name"`
+	Inserted      int64    `json:"inserted"`
+	Updated       int64    `json:"updated"`
+	Deleted       int64    `json:"deleted"`
+	SchemaChanged bool     `json:"schema_changed"`
+	KeyKind       KeyKind  `json:"key_kind"`
+	KeyColumns    []string `json:"key_columns"`
+	Risk          string   `json:"risk,omitempty"`
 }
 
 type Value struct {
-	Kind string
-	Type string
-	Text string
-	Null bool
+	Kind string `json:"kind"`
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Null bool   `json:"null"`
 }
 
 type DiffRow struct {
-	Table          string
-	Kind           DiffKind
-	Key            string
-	Before         map[string]Value
-	After          map[string]Value
-	ChangedColumns []string
+	Table          string           `json:"table"`
+	Kind           DiffKind         `json:"kind"`
+	Key            string           `json:"key"`
+	Before         map[string]Value `json:"before"`
+	After          map[string]Value `json:"after"`
+	ChangedColumns []string         `json:"changed_columns"`
 }
 
 type Activity struct {

@@ -582,7 +582,7 @@ func (a *App) showBackupConnectionPicker() {
 func backupConnectionSummary(connection config.ConnectionConfig) string {
 	typeLabel := connection.TypeLabel()
 	switch connection.Type {
-	case config.SQLite:
+	case config.SQLite, config.DuckDB:
 		return fmt.Sprintf("%s · %s", typeLabel, nonEmptyOr(connection.FilePath, "path not set"))
 	case config.Turso:
 		return fmt.Sprintf("%s · %s", typeLabel, nonEmptyOr(connection.Host, "URL not set"))
@@ -1376,13 +1376,17 @@ func (a *App) runBackupJobNow(jobID string) {
 	go func() {
 		started := time.Now()
 		var lastProgress atomic.Value
+		var exportWarning string
 		lastProgress.Store(backupcore.ProgressEvent{Phase: "preflight", Message: "preparing the backup"})
 		run, err := backupcore.RunJobNowWithProgress(ctx, a.backupStore, jobID, func(event backupcore.ProgressEvent) {
+			if event.Phase == "warning" {
+				exportWarning = event.Message
+			}
 			if event.Elapsed <= 0 {
 				event.Elapsed = time.Since(started)
 			}
 			lastProgress.Store(event)
-			a.updateBackupProgress(token, loadingTitle, event, cancelText)
+			a.updateBackupProgress(ctx, token, loadingTitle, event, cancelText)
 		})
 		cancel()
 		a.app.QueueUpdateDraw(func() {
@@ -1400,7 +1404,12 @@ func (a *App) runBackupJobNow(jobID string) {
 				if err != nil {
 					detail = "\n\nPost-backup outcome: " + tview.Escape(err.Error())
 				}
-				a.showBackupOutcome(fmt.Sprintf("%s An artifact was preserved.\n\nCancellation arrived during publication. Review Details before use.", iconWarn), fmt.Sprintf("%s Cancel arrived at the publication boundary. %s\n\n%s%s", iconWarn, outcome, tview.Escape(run.Artifact.Path), detail), pageBackupCenter)
+				message := fmt.Sprintf("%s Cancel arrived at the publication boundary. %s\n\n%s%s", iconWarn, outcome, tview.Escape(run.Artifact.Path), detail)
+				if exportWarning != "" {
+					a.showBackupNotice("Artifact preserved", tview.Escape(exportWarning)+"\n\n"+message, pageBackupCenter)
+					return
+				}
+				a.showBackupOutcome(fmt.Sprintf("%s An artifact was preserved.\n\nCancellation arrived during publication. Review Details before use.", iconWarn), message, pageBackupCenter)
 				return
 			}
 			if canceled.Load() && (run.Status == backupcore.RunCanceled || errors.Is(err, context.Canceled)) {
@@ -1424,7 +1433,12 @@ func (a *App) runBackupJobNow(jobID string) {
 			if run.RetentionError != "" || run.NotificationError != "" {
 				summary += "\n\nFollow-up warning: see Details."
 			}
-			a.showBackupOutcome(summary, fmt.Sprintf("%s Backup complete\n\nPath: %s\nManifest: %s\nSize: %s\nSHA-256: %s\nVerification: %s\nRetention: %s\nNotification: %s", iconSuccess, tview.Escape(run.Artifact.Path), tview.Escape(nonEmptyOr(run.Artifact.ManifestPath, "not recorded")), backupByteSize(uint64(run.Artifact.Size)), run.Artifact.SHA256, tview.Escape(nonEmptyOr(run.Artifact.VerificationLevel, "legacy level not recorded")), tview.Escape(retention), tview.Escape(notification)), pageBackupCenter)
+			details := fmt.Sprintf("%s Backup complete\n\nPath: %s\nManifest: %s\nSize: %s\nSHA-256: %s\nVerification: %s\nRetention: %s\nNotification: %s", iconSuccess, tview.Escape(run.Artifact.Path), tview.Escape(nonEmptyOr(run.Artifact.ManifestPath, "not recorded")), backupByteSize(uint64(run.Artifact.Size)), run.Artifact.SHA256, tview.Escape(nonEmptyOr(run.Artifact.VerificationLevel, "legacy level not recorded")), tview.Escape(retention), tview.Escape(notification))
+			if exportWarning != "" {
+				a.showBackupNotice("Backup complete", tview.Escape(exportWarning)+"\n\n"+details, pageBackupCenter)
+				return
+			}
+			a.showBackupOutcome(summary, details, pageBackupCenter)
 		})
 	}()
 }
@@ -1594,23 +1608,29 @@ func (a *App) showBackupInspectForm() {
 	form.SetBackgroundColor(bg)
 	form.SetFieldBackgroundColor(mantle).SetFieldTextColor(text).SetLabelColor(text).
 		SetButtonBackgroundColor(surface1).SetButtonTextColor(green)
-	form.AddInputField("Backup File", "", 80, nil, nil)
-	form.AddInputField("age Identity (optional)", "", 80, nil, nil)
+	form.AddInputField("Backup File", "", 0, nil, nil)
+	form.AddInputField("Age key file", "", 0, nil, nil)
+	form.GetFormItem(1).(*tview.InputField).SetPlaceholder("Optional").
+		SetPlaceholderStyle(tcell.StyleDefault.Background(mantle).Foreground(subtext0))
 	defaultDecodedGiB := (backupcore.DefaultMaxDecodedBytes + backupDecodedGiB - 1) / backupDecodedGiB
 	if defaultDecodedGiB < 1 {
 		defaultDecodedGiB = 1
 	}
 	form.AddInputField("Max Decoded GiB", strconv.FormatInt(defaultDecodedGiB, 10), 8, func(text string, _ rune) bool { return digitsOnly(text) }, nil)
+	styleBackupFormControls(form)
 	form.AddButton("Inspect", func() {
-		path := formInputValueByLabel(form, "Backup File")
-		identity := formInputValueByLabel(form, "age Identity (optional)")
-		if path == "" {
-			a.ShowAlert(fmt.Sprintf("%s Select a backup file to inspect.", iconInfo), "backupInspect")
+		path := form.GetFormItem(0).(*tview.InputField).GetText()
+		identity := form.GetFormItem(1).(*tview.InputField).GetText()
+		if strings.TrimSpace(path) == "" {
+			a.showBackupNotice("Backup file required", "Select a backup file to inspect.", "backupInspect")
 			return
+		}
+		if strings.TrimSpace(identity) == "" {
+			identity = ""
 		}
 		maxDecodedBytes, limitErr := parseBackupDecodedGiB(formInputValueByLabel(form, "Max Decoded GiB"))
 		if limitErr != nil {
-			a.ShowAlert(fmt.Sprintf("%s Invalid decoded-size limit:\n\n%v", iconWarn, limitErr), "backupInspect")
+			a.showBackupNotice("Invalid decoded-size limit", tview.Escape(limitErr.Error()), "backupInspect")
 			return
 		}
 		a.pages.RemovePage("backupInspect")
@@ -1630,10 +1650,14 @@ func (a *App) showBackupInspectForm() {
 	})
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	footer.SetBackgroundColor(crust)
-	footer.SetText(" Content—not the filename—decides the engine  │  Decode limit applies to each gzip, zstd, ZIP, or age layer ")
 	container := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(form, 0, 1, true).AddItem(footer, 1, 0, false)
-	w, h := a.modalSize(74, 116, 12, 16)
-	grid := tview.NewGrid().SetColumns(0, w, 0).SetRows(0, h, 0).AddItem(container, 1, 1, 1, 1, 0, 0, true)
+	grid := newBackupFormModal(container, 100, 16, footer, func(width int) string {
+		return footerTextThatFits(width, "Content determines the engine · Decode limit per layer · Tab Next · Esc Cancel", "Decode limit per layer · Esc Cancel", "Esc Cancel")
+	})
+	grid.heightHint = func() int {
+		_, height := a.getScreenSize()
+		return fitBackupFormHeight(form, height)
+	}
 	a.pages.AddPage("backupInspect", grid, true, true)
 	a.app.SetFocus(form)
 }
@@ -1725,12 +1749,12 @@ func (a *App) inspectBackupAsync(path, identity string, maxDecodedBytes int64) {
 			if !a.finishLoadingModal(token) {
 				return
 			}
-			if canceled.Load() {
-				a.ShowAlert(fmt.Sprintf("%s Backup inspection canceled.", iconWarn), pageBackupCenter)
+			if canceled.Load() && (err == nil || errors.Is(err, context.Canceled)) {
+				a.showBackupNotice("Inspection canceled", "The backup was not changed.", pageBackupCenter)
 				return
 			}
 			if err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Backup inspection failed:\n\n%v", iconFail, err), pageBackupCenter)
+				a.showBackupNotice("Backup inspection failed", tview.Escape(err.Error()), pageBackupCenter)
 				return
 			}
 			a.showBackupInspectionResult(inspection, identity, maxDecodedBytes)
@@ -1742,14 +1766,23 @@ func (a *App) showBackupInspectionResult(inspection *backupcore.Inspection, iden
 	a.showBackupInspectionResultWithCleanup(inspection, identity, maxDecodedBytes, nil, pageBackupCenter)
 }
 
+// A recorded copy stays staged through inspection, destination selection
+// and final review. Closing any of those pages must release it exactly once.
+func (a *App) closeBackupReview(cleanup func() error, returnPage string) {
+	a.pages.ShowPage(returnPage)
+	if cleanup != nil {
+		if err := cleanup(); err != nil {
+			a.showBackupNotice("Staging cleanup failed", tview.Escape(err.Error()), returnPage)
+		}
+	}
+}
+
 func (a *App) showBackupInspectionResultWithCleanup(inspection *backupcore.Inspection, identity string, maxDecodedBytes int64, cleanup func() error, returnPage string) {
 	if strings.TrimSpace(returnPage) == "" {
 		returnPage = pageBackupCenter
 	}
 	if inspection == nil {
-		if cleanup != nil {
-			_ = cleanup()
-		}
+		a.closeBackupReview(cleanup, returnPage)
 		return
 	}
 	wrappers := "none"
@@ -1769,13 +1802,11 @@ func (a *App) showBackupInspectionResultWithCleanup(inspection *backupcore.Inspe
 		warnings = strings.Join(inspection.Warnings, "\n • ")
 		warnings = "• " + warnings
 	}
-	restoreTools := "built into dbterm"
-	if inspection.Locked {
-		restoreTools = "shown after the age backup is unlocked"
-	} else if len(inspection.RequiredTools) > 0 {
-		restoreTools = strings.Join(inspection.RequiredTools, ", ")
-	}
+	restoreTools, canRestore := inspection.RestoreToolSummary()
 	bundleDetails := ""
+	if service := inspection.SourceService(); service != "" {
+		bundleDetails = "\nSource service (manifest): " + tview.Escape(service)
+	}
 	if inspection.Format == backupcore.FormatDBTermBundle {
 		fileSets := "none"
 		if len(inspection.FileSets) > 0 {
@@ -1785,32 +1816,21 @@ func (a *App) showBackupInspectionResultWithCleanup(inspection *backupcore.Inspe
 			}
 			fileSets = strings.Join(parts, ", ")
 		}
-		bundleDetails = fmt.Sprintf("\nDatabase payload: [green]%s[-]\nIncluded file sets: %s", inspection.DatabaseFormat, tview.Escape(fileSets))
+		bundleDetails += fmt.Sprintf("\nDatabase payload: [green]%s[-]\nIncluded file sets: %s", inspection.DatabaseFormat, tview.Escape(fileSets))
 	}
 	textValue := fmt.Sprintf(
-		"[::b]%s[-]\n\nType: [green]%s[-]  │  Engine: [green]%s[-]  │  Confidence: %s%s\nWrappers: %s\nRestore tool: %s\nSize: %d bytes  │  Decode cap: %s per layer\nSHA-256: %s\n\nWarnings:\n%s",
-		tview.Escape(inspection.Path), inspection.Format, engine, inspection.Confidence, bundleDetails, wrappers, restoreTools, inspection.Size, formatBackupDecodedLimit(maxDecodedBytes), inspection.SHA256, tview.Escape(warnings),
+		"Restore tool: %s\n[::b]%s[-:-:-]\n\nType: [green]%s[-]  │  Engine: [green]%s[-]  │  Confidence: %s%s\nWrappers: %s\nSize: %d bytes  │  Decode cap: %s per layer\nSHA-256: %s\n\nWarnings:\n%s",
+		restoreTools, tview.Escape(inspection.Path), inspection.Format, engine, inspection.Confidence, bundleDetails, wrappers, inspection.Size, formatBackupDecodedLimit(maxDecodedBytes), inspection.SHA256, tview.Escape(warnings),
 	)
-	buttons := []string{" Close "}
-	if !inspection.Locked && inspection.Engine != "" && inspection.Format != backupcore.FormatUnknown && inspection.Format != backupcore.FormatGenericSQL {
-		buttons = []string{" Restore… ", " Close "}
-	}
-	modal := tview.NewModal().SetText(textValue).AddButtons(buttons).SetDoneFunc(func(index int, _ string) {
-		a.pages.RemovePage("backupInspectionResult")
-		if len(buttons) == 2 && index == 0 {
+	var restore func()
+	if canRestore {
+		restore = func() {
 			a.showRestoreTargetForm(inspection, identity, maxDecodedBytes, cleanup, returnPage)
-			return
 		}
-		if cleanup != nil {
-			if err := cleanup(); err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Inspection finished, but private staging cleanup failed:\n\n%v", iconWarn, err), returnPage)
-				return
-			}
-		}
-		a.pages.ShowPage(returnPage)
+	}
+	a.showBackupReview("backupInspectionResult", "Backup inspection", textValue, "Restore…", "Close", restore, func() {
+		a.closeBackupReview(cleanup, returnPage)
 	})
-	modal.SetBackgroundColor(bg).SetButtonBackgroundColor(surface1).SetButtonTextColor(green).SetTextColor(text)
-	a.pages.AddPage("backupInspectionResult", modal, true, true)
 }
 
 func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity string, maxDecodedBytes int64, cleanup func() error, returnPage string) {
@@ -1824,10 +1844,13 @@ func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity 
 		}
 	}
 	if len(matching) == 0 {
+		message := fmt.Sprintf("No saved %s connection can receive this backup.\n\nAdd the restore target on Dashboard, then inspect the file again.", inspection.Engine)
 		if cleanup != nil {
-			_ = cleanup()
+			if err := cleanup(); err != nil {
+				message += "\n\nStaging cleanup failed: " + tview.Escape(err.Error())
+			}
 		}
-		a.ShowAlert(fmt.Sprintf("%s No saved %s connection can receive this backup.\n\nAdd the restore target on Dashboard, then inspect the file again.", iconInfo, inspection.Engine), returnPage)
+		a.showBackupNotice("Restore destination", message, returnPage)
 		return
 	}
 	labels := make([]string, len(matching))
@@ -1846,17 +1869,29 @@ func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity 
 	form.SetItemPadding(0)
 	form.SetFieldBackgroundColor(mantle).SetFieldTextColor(text).SetLabelColor(text).
 		SetButtonBackgroundColor(surface1).SetButtonTextColor(green)
-	form.AddDropDown("Target", labels, selectedTarget, func(_ string, index int) {
-		selectedTarget = index
-		if index < 0 || index >= len(matching) {
+	hint := tview.NewTextView().SetDynamicColors(true).SetSize(2, 0).SetScrollable(true)
+	refreshHint := func() {
+		if selectedTarget < 0 || selectedTarget >= len(matching) {
 			return
 		}
-		if hint, ok := form.GetFormItemByLabel("Clean target (type exactly)").(*tview.TextView); ok {
-			hint.SetText(restoreConfirmationHint(matching[index]))
+		target := matching[selectedTarget]
+		label := "Target: " + tview.Escape(restoreTargetLabel(target))
+		if selectedMode == 1 {
+			label = "Clean target (type exactly): " + restoreConfirmationHint(target)
 		}
+		hint.SetText(label).ScrollToBeginning()
+	}
+	form.AddDropDown("Target", labels, selectedTarget, func(_ string, index int) {
+		selectedTarget = index
+		refreshHint()
 	})
-	form.AddDropDown("Mode", modeOptions, selectedMode, func(_ string, index int) { selectedMode = index })
-	form.AddCheckbox("Stop on first error", true, nil)
+	form.AddDropDown("Mode", modeOptions, selectedMode, func(_ string, index int) {
+		selectedMode = index
+		refreshHint()
+	})
+	if inspection.Engine != config.SQLite {
+		form.AddCheckbox("Stop on first error", true, nil)
+	}
 	if inspection.Engine == config.PostgreSQL {
 		form.AddCheckbox("Single transaction", true, nil)
 	}
@@ -1869,93 +1904,86 @@ func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity 
 		form.AddInputField("File targets", "", 64, nil, nil)
 		form.AddCheckbox("Overwrite selected files", false, nil)
 	}
-	form.AddTextView("Clean target (type exactly)", restoreConfirmationHint(matching[selectedTarget]), 0, 2, true, true)
-	form.AddInputField("Confirm Clean Target", "", 64, nil, nil)
+	form.AddFormItem(&backupFormSection{hint})
+	form.AddInputField("Confirm clean", "", 0, nil, nil)
+	form.GetFormItemByLabel("Confirm clean").(*tview.InputField).SetPlaceholder("Clean mode only").
+		SetPlaceholderStyle(tcell.StyleDefault.Background(mantle).Foreground(subtext0))
+	styleBackupFormControls(form)
 	form.AddButton("Review Restore", func() {
 		if selectedTarget < 0 || selectedTarget >= len(matching) {
-			a.ShowAlert(fmt.Sprintf("%s Select a restore target.", iconInfo), "restoreTarget")
+			a.showBackupNotice("Restore destination", "Select a restore target.", "restoreTarget")
 			return
 		}
 		target := matching[selectedTarget]
 		if target.ReadOnly {
-			a.ShowAlert(fmt.Sprintf("%s Target %q is saved as read-only. Edit the connection before restoring.", iconWarn, target.Name), "restoreTarget")
+			a.showBackupNotice("Read-only target", fmt.Sprintf("Target %q is saved as read-only. Choose a writable recovery connection.", tview.Escape(target.Name)), "restoreTarget")
 			return
 		}
 		mode := backupcore.RestoreModeMerge
 		if selectedMode == 1 {
 			mode = backupcore.RestoreModeClean
 			expected := restoreConfirmationValue(target)
-			if form.GetFormItemByLabel("Confirm Clean Target").(*tview.InputField).GetText() != expected {
-				a.ShowAlert(fmt.Sprintf("%s Clean restore can remove or replace data.\n\nType exactly: %s", iconWarn, restoreConfirmationHint(target)), "restoreTarget")
+			if form.GetFormItemByLabel("Confirm clean").(*tview.InputField).GetText() != expected {
+				a.showBackupNotice("Confirm clean restore", "Clean restore can remove or replace data.\n\nType exactly: "+restoreConfirmationHint(target), "restoreTarget")
 				return
 			}
 		}
 		fileSetTargets, err := parseBackupRestoreFileTargets(formInputValueByLabel(form, "File targets"))
 		if err != nil {
-			a.ShowAlert(fmt.Sprintf("%s File targets are invalid:\n\n%v", iconWarn, err), "restoreTarget")
+			a.showBackupNotice("Invalid file targets", tview.Escape(err.Error()), "restoreTarget")
 			return
 		}
 		options := backupcore.RestoreOptions{
-			Mode: mode, StopOnError: checkboxValue(form, "Stop on first error"),
+			Mode: mode, StopOnError: inspection.Engine == config.SQLite || checkboxValue(form, "Stop on first error"),
 			SingleTransaction: checkboxValue(form, "Single transaction"), AgeIdentityPath: identity,
 			MaxDecodedBytes: maxDecodedBytes, FileSetTargets: fileSetTargets,
 			OverwriteFileSetFiles: checkboxValue(form, "Overwrite selected files"),
 		}
 		plan, err := backupcore.BuildRestorePlan(inspection, &target, options)
 		if err != nil {
-			a.ShowAlert(fmt.Sprintf("%s Restore cannot start:\n\n%v", iconWarn, err), "restoreTarget")
+			a.showBackupNotice("Restore cannot start", tview.Escape(err.Error()), "restoreTarget")
 			return
 		}
 		a.pages.RemovePage("restoreTarget")
 		a.showRestoreConfirmation(plan, cleanup, returnPage)
 	})
-	form.AddButton("Cancel", func() {
+	cancel := func() {
 		a.pages.RemovePage("restoreTarget")
-		if cleanup != nil {
-			if err := cleanup(); err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Restore was canceled, but private staging cleanup failed:\n\n%v", iconWarn, err), returnPage)
-				return
-			}
-		}
-		a.pages.ShowPage(returnPage)
-	})
+		a.closeBackupReview(cleanup, returnPage)
+	}
+	form.AddButton("Cancel", cancel)
 	form.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEscape {
-			a.pages.RemovePage("restoreTarget")
-			if cleanup != nil {
-				if err := cleanup(); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Restore was canceled, but private staging cleanup failed:\n\n%v", iconWarn, err), returnPage)
-					return nil
-				}
-			}
-			a.pages.ShowPage(returnPage)
+			cancel()
 			return nil
 		}
 		return event
 	})
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	footer.SetBackgroundColor(crust)
-	width, _ := a.getScreenSize()
-	if len(inspection.FileSets) > 0 {
-		footer.SetText(footerTextThatFits(width,
-			fmt.Sprintf(" Detected [green]%s[-] · %s confidence  │  Files: label=folder; blank = database-only  │  [yellow]Esc[-] Cancel ", inspection.Format, inspection.Confidence),
-			" Files: label=folder; blank = DB only  │  [yellow]Esc[-] Cancel ",
-			" [yellow]Esc[-] Cancel restore ",
-		))
-	} else {
-		footer.SetText(footerTextThatFits(width,
+	footerText := func(width int) string {
+		if hint.HasFocus() {
+			return footerTextThatFits(width, "↑↓ Scroll target · Tab Next · Esc Cancel", "↑↓ Scroll target · Tab Next · Esc")
+		}
+		if len(inspection.FileSets) > 0 {
+			return footerTextThatFits(width,
+				fmt.Sprintf(" Detected [green]%s[-] · %s confidence  │  Files: label=folder; blank = database-only  │  [yellow]Esc[-] Cancel ", inspection.Format, inspection.Confidence),
+				" Files: label=folder; blank = DB only  │  [yellow]Esc[-] Cancel ",
+				" Files: label=folder · [yellow]Esc[-] Cancel ",
+			)
+		}
+		return footerTextThatFits(width,
 			fmt.Sprintf(" Detected [green]%s[-] with %s confidence  │  Clean mode requires typing the target  │  [yellow]Esc[-] Cancel ", inspection.Format, inspection.Confidence),
 			fmt.Sprintf(" [green]%s[-] · %s confidence  │  [yellow]Esc[-] Cancel ", inspection.Format, inspection.Confidence),
 			" [yellow]Esc[-] Cancel restore ",
-		))
+		)
 	}
 	container := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(form, 0, 1, true).AddItem(footer, 1, 0, false)
-	preferredHeight := 20
-	if len(inspection.FileSets) > 0 {
-		preferredHeight = 28
+	grid := newBackupFormModal(container, 116, 20, footer, footerText)
+	grid.heightHint = func() int {
+		_, height := a.getScreenSize()
+		return fitBackupFormHeight(form, height)
 	}
-	w, h := a.modalSize(78, 116, 15, preferredHeight)
-	grid := tview.NewGrid().SetColumns(0, w, 0).SetRows(0, h, 0).AddItem(container, 1, 1, 1, 1, 0, 0, true)
 	a.pages.AddPage("restoreTarget", grid, true, true)
 	a.app.SetFocus(form)
 }
@@ -1994,10 +2022,6 @@ func (a *App) showRestoreConfirmation(plan *backupcore.RestorePlan, cleanup func
 	if len(warnings) > 0 {
 		warningText = "• " + strings.Join(warnings, "\n• ")
 	}
-	transaction := "off"
-	if plan.Options.SingleTransaction {
-		transaction = "on"
-	}
 	fileRestore := ""
 	if plan.Inspection.Format == backupcore.FormatDBTermBundle {
 		fileRestore = "\nFile restore: database only"
@@ -2015,27 +2039,16 @@ func (a *App) showRestoreConfirmation(plan *backupcore.RestorePlan, cleanup func
 		}
 	}
 	message := fmt.Sprintf(
-		"%s Final restore review\n\nSource: %s\nDetected: %s (%s)\nTarget: %s\nMode: %s  │  Stop on error: %t  │  Transaction: %s%s\nDecode cap: %s per wrapper layer\n\n%s\n\nSQL/archive restores can execute code contained in the backup. Continue only if you trust its source.",
-		iconWarn, tview.Escape(plan.Inspection.Path), plan.Inspection.Format, plan.Inspection.Confidence,
-		tview.Escape(restoreTargetLabel(plan.Target)), plan.Options.Mode, plan.Options.StopOnError, transaction,
-		fileRestore, formatBackupDecodedLimit(plan.Options.MaxDecodedBytes), tview.Escape(warningText),
+		"Mode: [yellow]%s[-]\nTarget: [yellow]%s[-]\n%s\nSource: %s\nDetected: %s (%s)%s\nDecode cap: %s per wrapper layer\n\n%s SQL/archive restores can execute code contained in the backup. Continue only if you trust its source.\n\n%s",
+		plan.Options.Mode, tview.Escape(restoreTargetLabel(plan.Target)), plan.ExecutionSummary(),
+		tview.Escape(plan.Inspection.Path), plan.Inspection.Format, plan.Inspection.Confidence,
+		fileRestore, formatBackupDecodedLimit(plan.Options.MaxDecodedBytes), iconWarn, tview.Escape(warningText),
 	)
-	modal := tview.NewModal().SetText(message).AddButtons([]string{" Restore now ", " Cancel "}).SetDoneFunc(func(index int, _ string) {
-		a.pages.RemovePage("restoreConfirm")
-		if index == 0 {
-			a.runRestoreAsync(plan, cleanup, returnPage)
-			return
-		}
-		if cleanup != nil {
-			if err := cleanup(); err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Restore was canceled, but private staging cleanup failed:\n\n%v", iconWarn, err), returnPage)
-				return
-			}
-		}
-		a.pages.ShowPage(returnPage)
+	a.showBackupReview("restoreConfirm", "Final restore review", message, "Restore now", "Cancel", func() {
+		a.runRestoreAsync(plan, cleanup, returnPage)
+	}, func() {
+		a.closeBackupReview(cleanup, returnPage)
 	})
-	modal.SetBackgroundColor(bg).SetButtonBackgroundColor(surface1).SetButtonTextColor(green).SetTextColor(text)
-	a.pages.AddPage("restoreConfirm", modal, true, true)
 }
 
 func (a *App) runRestoreAsync(plan *backupcore.RestorePlan, cleanup func() error, returnPage string) {
@@ -2052,13 +2065,10 @@ func (a *App) runRestoreAsync(plan *backupcore.RestorePlan, cleanup func() error
 	}))
 	reconnect := a.detachActiveSQLiteRestoreTarget(plan.Target)
 	go func() {
-		var progress []string
+		var lastPhase string
 		err := backupcore.ExecuteRestore(ctx, plan, func(line string) {
-			if len(progress) >= 12 {
-				progress = progress[1:]
-			}
-			progress = append(progress, line)
-			a.updateBackupLoadingProgress(token, loadingTitle, line, cancelText)
+			lastPhase = line
+			a.updateBackupLoadingProgress(ctx, token, loadingTitle, line, cancelText)
 		})
 		cancel()
 		var reconnectDBErr error
@@ -2083,42 +2093,47 @@ func (a *App) runRestoreAsync(plan *backupcore.RestorePlan, cleanup func() error
 				a.dbName = reconnect.Name
 				a.activeConn = cloneConnectionConfig(reconnect)
 			}
-			if canceled.Load() {
-				note := "The restore was canceled."
-				if plan.Target.Type == config.MySQL {
-					note += " MySQL may have applied earlier statements; inspect the target before retrying."
-				}
-				if cleanupErr != nil {
-					note += fmt.Sprintf(" Private staging cleanup also failed: %v", cleanupErr)
-				}
-				a.ShowAlert(fmt.Sprintf("%s %s", iconWarn, note), returnPage)
-				return
-			}
-			if err != nil {
-				detail := ""
-				if len(progress) > 0 {
-					detail = "\n\nLast phase: " + progress[len(progress)-1]
-				}
-				if cleanupErr != nil {
-					detail += fmt.Sprintf("\nPrivate staging cleanup also failed: %v", cleanupErr)
-				}
-				a.ShowAlert(fmt.Sprintf("%s Restore failed:\n\n%v%s", iconFail, err, detail), returnPage)
-				return
-			}
-			reconnectNote := ""
+			// A late Esc does not undo a committed restore. Preserve both the
+			// worker's actual outcome and any post-restore cleanup diagnostics.
+			title, message := restoreOutcome(plan, err, canceled.Load(), lastPhase)
 			if reconnect != nil {
 				if reconnectDBErr != nil {
-					reconnectNote = fmt.Sprintf("\nWorkspace reconnect failed: %v", reconnectDBErr)
+					message += fmt.Sprintf("\nWorkspace reconnect failed: %v", reconnectDBErr)
 				} else {
-					reconnectNote = "\nSQLite workspace: reconnected"
+					message += "\nSQLite workspace: reconnected"
 				}
 			}
 			if cleanupErr != nil {
-				reconnectNote += fmt.Sprintf("\nWarning: private staging cleanup failed: %v", cleanupErr)
+				message += fmt.Sprintf("\nWarning: private staging cleanup failed: %v", cleanupErr)
 			}
-			a.ShowAlert(fmt.Sprintf("%s Restore complete\n\nTarget: %s\nMode: %s%s\n\nPress Ctrl+F5 in the workspace to refresh metadata.", iconSuccess, restoreTargetLabel(plan.Target), plan.Options.Mode, reconnectNote), returnPage)
+			a.showBackupNotice(title, tview.Escape(message), returnPage)
 		})
 	}()
+}
+
+func restoreOutcome(plan *backupcore.RestorePlan, err error, requested bool, lastPhase string) (string, string) {
+	title := "Restore complete"
+	target := fmt.Sprintf("Target: %s\nMode: %s", restoreTargetLabel(plan.Target), plan.Options.Mode)
+	if err == nil {
+		if requested {
+			target = "Restore finished before cancellation took effect.\n\n" + target
+		}
+		return title, target + "\n\nPress Ctrl+F5 in the workspace to refresh metadata."
+	}
+	title = "Restore failed"
+	if errors.Is(err, backupcore.ErrRestoreFilesIncomplete) {
+		title = "DB restored · files incomplete"
+	} else if requested && errors.Is(err, context.Canceled) {
+		title = "Restore canceled"
+	}
+	message := err.Error() + "\n\n" + target
+	if lastPhase != "" {
+		message += "\nLast phase: " + lastPhase
+	}
+	if plan.Target.Type == config.MySQL && !errors.Is(err, backupcore.ErrRestoreFilesIncomplete) {
+		message += "\nMySQL may have applied earlier statements; inspect the target before retrying."
+	}
+	return title, message
 }
 
 func (a *App) detachActiveSQLiteRestoreTarget(target config.ConnectionConfig) *config.ConnectionConfig {
@@ -2154,7 +2169,7 @@ func restoreConfirmationHint(target config.ConnectionConfig) string {
 
 func restoreConfirmationValue(target config.ConnectionConfig) string {
 	if target.Type == config.SQLite {
-		value := filepath.Clean(strings.TrimSpace(target.FilePath))
+		value := filepath.Clean(target.FilePath)
 		if absolute, err := filepath.Abs(value); err == nil {
 			return absolute
 		}
@@ -2459,7 +2474,7 @@ func (a *App) manageBackupAgentAsync(manager osservice.Manager, action string, s
 	token := a.showLoadingModal(loadingTitle, withLoadingCancelOutcome(cancelText, cancel))
 	go func() {
 		err := executeBackupAgentAction(ctx, manager, action, backupcore.AgentProcessRunning, func(progress string) {
-			a.updateBackupLoadingProgress(token, loadingTitle, progress, cancelText)
+			a.updateBackupLoadingProgress(ctx, token, loadingTitle, progress, cancelText)
 		})
 		cancel()
 		a.app.QueueUpdateDraw(func() {
@@ -2732,35 +2747,33 @@ func windowsCommandQuote(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 }
 
-func (a *App) updateBackupLoadingProgress(token uint64, title, progress, cancelText string) {
-	if a == nil || a.app == nil || a.pages == nil || a.loadingGeneration.Load() != token {
-		return
-	}
-	a.app.QueueUpdateDraw(func() {
-		if a.loadingGeneration.Load() != token {
-			return
-		}
-		modal, ok := a.pages.GetPage("loading").(*tview.Modal)
-		if !ok || modal == nil {
-			return
-		}
-		modal.SetText(fmt.Sprintf("\n%s %s\n\n%s\n\n%s", iconRefresh, tview.Escape(title), tview.Escape(progress), tview.Escape(cancelText)))
-	})
+func (a *App) updateBackupLoadingProgress(ctx context.Context, token uint64, title, progress, cancelText string) {
+	full := fmt.Sprintf("\n%s %s\n\n%s\n\n%s", iconRefresh, tview.Escape(title), tview.Escape(progress), tview.Escape(cancelText))
+	a.paintBackupLoader(ctx, token, full, tview.Escape(progress))
 }
 
-func (a *App) updateBackupProgress(token uint64, title string, event backupcore.ProgressEvent, cancelText string) {
-	if a == nil || a.app == nil || a.pages == nil || a.loadingGeneration.Load() != token {
+func (a *App) updateBackupProgress(ctx context.Context, token uint64, title string, event backupcore.ProgressEvent, cancelText string) {
+	full := fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), renderBackupProgress(event, 34), tview.Escape(cancelText))
+	compact := strings.ToUpper(event.Phase) + " " + formatBackupProgressDuration(event.Elapsed)
+	if event.TotalBytes > 0 {
+		compact += fmt.Sprintf("\n%.1f%%", 100*float64(event.CurrentBytes)/float64(event.TotalBytes))
+	}
+	a.paintBackupLoader(ctx, token, full, tview.Escape(compact+"\n"+event.Message))
+}
+
+func (a *App) paintBackupLoader(ctx context.Context, token uint64, full, compact string) {
+	if a == nil || a.app == nil || a.pages == nil || ctx.Err() != nil || a.loadingGeneration.Load() != token {
 		return
 	}
 	a.app.QueueUpdateDraw(func() {
-		if a.loadingGeneration.Load() != token {
+		if ctx.Err() != nil || a.loadingGeneration.Load() != token {
 			return
 		}
 		modal, ok := a.pages.GetPage("loading").(*tview.Modal)
 		if !ok || modal == nil {
 			return
 		}
-		modal.SetText(fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), renderBackupProgress(event, 34), tview.Escape(cancelText)))
+		modal.SetText(a.fitCancellableLoader(full, compact))
 	})
 }
 

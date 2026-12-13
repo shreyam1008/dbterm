@@ -1,6 +1,7 @@
 # dbterm marketing, domain, and search plan
 
-Status: working plan  
+Status: original launch plan; positioning and listing copy refreshed 13 December 2026
+
 Owner: Shreyam Adhikari (`@shreyam1008`)  
 Baseline: dbterm v0.6.4, 15 August 2026
 
@@ -8,17 +9,13 @@ Execution status and exact public links are maintained in [distribution-log.md](
 
 ## The decision
 
-Use **`dbterm.shreyam1008.com.np` as the primary public URL**, while continuing to host the site on GitHub Pages.
-
-Do not run the GitHub Pages URL and the custom domain as two independently indexed copies. Configure the custom domain on the existing Pages site so one hostname is canonical and the old `shreyam1008.github.io/dbterm/` URLs redirect to it. This gives dbterm its own durable product address while retaining the trust and personal association of `shreyam1008.com.np`.
-
-Migration completed on 16 August 2026. The domain is verified in GitHub, the DNS-only CNAME points to GitHub Pages, the site builds at `/`, HTTPS is enforced, and the legacy GitHub Pages URL redirects to the custom domain.
+Use **`https://dbterm.shreyam1008.com.np/`** for product, package and directory links. The site builds at `/`. Cloudflare Pages publishes the `gh-pages` branch, including signed APT metadata. Use the [hosting runbook](cloudflare-hosting.md) for the current proxy, deployment checks and legacy GitHub Pages certificate status.
 
 Why this choice:
 
 - `dbterm.shreyam1008.com.np` reads as a real product owned by Shreyam, not a temporary documentation path.
 - The existing personal site already identifies Shreyam and links to dbterm, so the subdomain strengthens a real relationship instead of inventing a separate anonymous brand.
-- GitHub Pages remains the free, reliable host; the custom domain is an identity and canonical-URL layer, not a hosting rewrite.
+- The canonical domain can stay stable across hosting changes. Keep `pages.dev` and `github.io` URLs out of listings and sitemaps.
 - A dedicated `dbterm.com.np` or unrelated new domain is not needed now. A keyword in a domain is not a ranking shortcut, and another domain would split identity and maintenance.
 
 ## Current position
@@ -37,32 +34,30 @@ Why this choice:
 
 ### What is missing or underdeveloped
 
-- A product subdomain and completed canonical migration.
-- Search Console/Bing Webmaster measurement for the final domain, sitemap submission, and a recrawl workflow after important releases.
-- A stable acquisition baseline: non-branded impressions, clicks, referral sources, release downloads, and conversion proxies are not recorded in one place.
-- A current GitHub social-preview image and a short demo GIF that show the complete current product rather than an older workspace.
+- Comparable Web and Image measurements after the new tour is published. Search Console previously discovered eight pages; verify Bing separately.
+- A stable acquisition baseline: track non-branded impressions, clicks, referral sources and release asset downloads separately. Downloads include automated activity.
+- The [social preview](../site/public/media/dbterm-terminal-database-explorer.png) is verified on GitHub. Check the public website's sharing metadata after deployment. A current short demo GIF is still pending.
 - High-intent, problem-solving guides for individual workflows. The site explains features well, but has little content matching searches such as “backup remote PostgreSQL to local folder” or “terminal MySQL client list all databases.”
-- Earned listings in TUI/database directories and authentic community launch posts.
-- A dedicated dbterm case-study page on `shreyam1008.com.np`; the existing project link helps, but a unique project story would strengthen both discovery and authorship.
+- Keep existing directory listings and the [portfolio case study](https://shreyam1008.com.np/log/building-dbterm/) aligned with released features.
 - Testimonials or attributable user quotes. Do not manufacture ratings or reviews for structured data.
 
-The old search result—“dbterm — Fast, Keyboard-First Terminal Database Client” with the earlier three-engine backup description—is a stale crawl. The live homepage now uses “dbterm — Connect, Query, Operate & Back Up Databases” and a current description. Requesting a recrawl can help discovery, but Google chooses when and how to refresh title links and snippets.
+On 13 December the live title was “dbterm — Terminal SQL Client and Database Browser.” The proposed title is “dbterm — Terminal Database Explorer & SQL Client.” Verify the deployed page before requesting a recrawl. Google chooses when and how to refresh title links and snippets.
 
 ## Positioning that should remain consistent
 
 ### Category
 
-**Open-source terminal database workbench and backup agent.**
+**Open-source terminal database explorer and SQL client.**
 
 “SQL client” is still a useful discovery phrase, but it is no longer the whole product category. “Database management platform” is too broad. “Backup tool” alone hides the daily data workspace.
 
 ### Primary message
 
-> Connect once. See every database. Query, operate, and protect local or cloud data.
+> Browse a database, follow related rows and check what changed after a deploy.
 
 ### One-sentence description
 
-> dbterm is a keyboard-first, single-binary database workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and Cloudflare D1, with server-wide database discovery, typed data workflows, local service controls, and verified local or remote backups.
+> dbterm is a keyboard-first terminal database explorer for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1 with a read-only results grid, row-level checkpoint comparisons and scheduled backups.
 
 ### The differentiators to repeat
 
@@ -71,59 +66,23 @@ The old search result—“dbterm — Fast, Keyboard-First Terminal Database Cli
 3. Local and remote sources can back up to absolute local or OS-mounted storage through the same verified pipeline.
 4. A small native OS agent keeps scheduled jobs running after the TUI closes.
 5. Backup artifacts are staged privately, verified, optionally compressed/encrypted, hashed, retained conservatively, inspected by content, and restored through explicit guards.
+6. A named checkpoint compares rows before and after an operation. The saved report shows net changes, not a replay of every statement or a restore point.
 
 ### Claims not to make
 
 - Do not say “fastest,” “lightest,” “most secure,” “production-proof,” or “best DBeaver alternative” without a repeatable benchmark or external evidence.
-- Do not imply that Turso or D1 restore is supported; their artifacts are inspectable, while restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
+- Describe recovery as **recognized SQLite SQL → isolated local SQLite with `sqlite3`**. Tamor can reject ordinary D1 exports; expanded detection and the scrollable review are previews. No hosted write-back. Link to the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery). A verified hash does not establish faithful source values: D1 native exports can alter large integers and mixed line breaks. Local Miniflare and libSQL drills do not establish hosted parity.
 - Do not call local or cloud-source backup “zero configuration”; official database clients may be required.
 - Do not advertise new rclone backup generation or remote retention. Both fail closed until a destination-specific copy layer can meet the immutable-publication and version-aware-deletion contracts.
 - Do not say credentials are encrypted at rest. They are stored in private per-user files/catalog state and redacted from output.
 - Do not present a synthetic comparison score or misrepresent competitors.
 
-## Domain migration runbook
+## Post-publication checks
 
-This is a controlled migration, not a second deployment.
-
-### Before the switch
-
-1. In GitHub account settings, verify `shreyam1008.com.np` for Pages using the exact TXT record GitHub provides. Keep the TXT record permanently to reduce takeover risk.
-2. Do not use a wildcard DNS record. Add only the explicit product subdomain.
-3. In Cloudflare DNS, add:
-
-   ```text
-   Type: CNAME
-   Name: dbterm
-   Target: shreyam1008.github.io
-   Proxy: DNS only during certificate setup
-   ```
-
-   The target must not include `/dbterm`.
-
-4. Update the website build configuration in one commit:
-
-   ```text
-   PUBLIC_SITE_URL=https://dbterm.shreyam1008.com.np/
-   PUBLIC_BASE_PATH=/
-   ```
-
-5. Build locally and verify `/`, `/features/`, `/backup/`, `/guide/`, `/compare/`, `/open-source/`, `/404.html`, `robots.txt`, and `sitemap.xml`. Check canonical, Open Graph, structured-data, manifest, asset, and install links.
-6. Add `dbterm.shreyam1008.com.np` as the repository’s Pages custom domain, wait for DNS validation, then enable HTTPS.
-7. Publish and test both hostnames. Every old path must permanently redirect to its equivalent new path, not only the homepage.
-
-### After the switch
-
-1. Set the GitHub repository website to `https://dbterm.shreyam1008.com.np/`.
-2. Update absolute URLs in JSON-LD, README documentation links, package metadata, personal-site project links, directory listings, and social profiles.
-3. Verify both the old URL-prefix property and the new domain property in Google Search Console. Submit the new sitemap. Use Change of Address only if Search Console offers it for these properties; otherwise rely on permanent redirects, self-canonicals, internal links, and the new sitemap.
-4. Add/import the new domain in Bing Webmaster Tools and submit the sitemap. Consider IndexNow only after the canonical domain is stable.
-5. Request indexing for the homepage, Features, Backup Center, and the first high-intent guide. Do not repeatedly request indexing.
-6. Keep the old-to-new redirects for at least one year and preferably indefinitely. Monitor redirect errors, canonical selection, indexed-page count, and backlinks to old URLs.
-7. Keep the Cloudflare record DNS-only unless there is a concrete need for proxy features. If proxying later, recheck TLS, cache invalidation, status codes, security headers, and GitHub Pages domain validation first.
-
-### Rollback
-
-If HTTPS, path assets, or redirects fail, remove the repository custom domain, restore the GitHub Pages build environment to the `/dbterm` base, republish, and only then remove the DNS record. Never leave a dangling DNS record pointing at Pages.
+1. Follow the [deployment checks](cloudflare-hosting.md#verify-a-deployment) against the published commit. Keep the canonical host consistent in the README, metadata, packages and portfolio.
+2. Inspect `/`, `/features/` and `/backup/` in Google Search Console. Check the selected canonical, rendered captions and image resources, then submit the updated sitemap. Request a recrawl once for materially changed pages.
+3. Verify the canonical property in Bing Webmaster Tools and submit the sitemap there.
+4. Compare equal 28-day windows for Web and Image search separately. Record the landing page, query, clicks, impressions and any indexing exclusions. Count unique image URLs separately from repeated placements. Keep historical checks in the [distribution log](distribution-log.md).
 
 ## Technical search plan
 
@@ -171,7 +130,7 @@ Publish original, tested workflow guides. Each should contain real commands, sup
 | P1 | `/guides/database-backup-agent-systemd-launchd-windows/` | Explain desktop/user vs server/system scheduling and when each scope is correct. |
 | P1 | `/guides/encrypted-database-backups-age/` | End-to-end threat model, X25519 recipient/key custody, compression order, independent off-site copies, and recovery test. |
 | P1 | `/guides/terminal-sql-client-workflow/` | Table pins, object palette, typed filters, foreign-key navigation, and streamed export as one practical walkthrough. |
-| P2 | `/guides/cloudflare-d1-turso-backups/` | Clearly separate D1 native export and Turso transaction-backed logical export, limitations, and inspect-only restore status. |
+| P2 | `/guides/cloudflare-d1-turso-backups/` | Separate D1 native export and Turso transaction-backed logical export; demonstrate an isolated SQLite recovery drill. |
 | P2 | `/releases/` | Human-readable release notes with visible dates, changed workflows, upgrade notes, and links to GitHub artifacts. |
 
 Keep the existing comparison page factual and sourced. Update the review date only when competitor facts are actually rechecked.
@@ -183,7 +142,7 @@ Use a consistent relationship, not repetitive name stuffing:
 - Product footer and README: “Created and maintained by Shreyam Adhikari · @shreyam1008.”
 - JSON-LD: dbterm `author`, `creator`, and `maintainer` point to the same `Person` URL; use `sameAs` for the real GitHub profile.
 - GitHub profile: pin dbterm and keep the repository About text, homepage, topics, and social preview current.
-- Personal site: add a dedicated `/projects/dbterm` case study with the problem, design decisions, current capabilities, safety model, screenshots, and canonical link to dbterm. This page must be unique, not a copy of the dbterm homepage.
+- Personal site: keep the [case study](https://shreyam1008.com.np/log/building-dbterm/) focused on design decisions and lessons, with real screenshots and a link to the full tour.
 - dbterm site: link back to the personal site once in the footer/open-source page. More repeated links do not add more identity.
 - Social profiles: use the same author spelling, handle, product URL, and icon.
 
@@ -194,9 +153,9 @@ Backlinks are useful when they are editorially deserved and send relevant people
 ### Highest-fit placements
 
 1. **GitHub discovery** — accurate description, homepage, social preview, and topics: `terminal`, `tui`, `database`, `sql`, `postgresql`, `mysql`, `sqlite`, `turso`, `cloudflare-d1`, `database-client`, `database-backup`, `backup`, `golang`, `cross-platform`, `developer-tools`.
-2. **Awesome TUIs** — open a small, standards-compliant PR placing dbterm next to the database clients, with one neutral sentence and no superlatives.
-3. **Terminal Trove** — submit after producing a current PNG and short GIF. It explicitly prefers cross-platform standalone binaries and requires a preview.
-4. **AlternativeTo** — suggest dbterm, then accurately relate it to DBeaver, Harlequin, rainfrog, LazySQL, and similar tools without claiming parity with desktop features.
+2. **Awesome TUIs** — follow [the existing listing update](https://github.com/rothgar/awesome-tuis/pull/1096) and verify its mirrors after merge.
+3. **Terminal Trove** — locate the original email before following up with a public preview. Avoid a duplicate submission.
+4. **AlternativeTo** — maintain the [existing record](https://alternativeto.net/software/dbterm/about/). DBeaver is already listed as an alternative. Only suggest relevant comparisons.
 5. **Package ecosystems** — keep APT, Debian, Homebrew, Scoop, WinGet, AUR, and `pkg.go.dev` metadata consistent; these pages become durable discovery/referral surfaces when packages are accepted.
 6. **Personal project case study** — the strongest controlled backlink and authorship source because it adds original context.
 7. **Release coverage** — ask maintainers/newsletters that already cover terminal tools to evaluate the actual product. Provide a demo and facts; do not ask only for a link.
@@ -219,7 +178,19 @@ Treat these as editable drafts. Tailor each post to the community and answer que
 
 ### GitHub About description
 
-> Keyboard-first terminal database workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and D1—with server-wide discovery, typed data workflows, local services, and verified local/remote backups.
+> Keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. Follow foreign keys, inspect rows, compare checkpoints and verify backups.
+
+### SaaSHub listing update — 13 December 2026
+
+Submitted for moderation against [v0.13.0](https://github.com/shreyam1008/dbterm/tree/v0.13.0#what-ships-today):
+
+> Terminal database explorer and SQL client with row-level change tracking and scheduled backups.
+>
+> dbterm is an open-source terminal database explorer for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. It runs on Linux, macOS and Windows.
+>
+> Browse tables, follow a foreign key to a related row, filter results and export matching records to CSV. The results grid is read-only. A separate SQL editor uses the permissions of the connected database account.
+>
+> Use Change Profiler to compare rows before and after an import or deployment. A checkpoint reports net changes; it does not undo them. For recovery, create an instant or scheduled backup, check its manifest and verify a restore on an isolated target. Built-in restore supports PostgreSQL, MySQL/MariaDB and local SQLite.
 
 ### Show HN
 
@@ -231,7 +202,7 @@ Body:
 
 > I built dbterm because I wanted the database loop to stay in one terminal: save a PostgreSQL/MySQL server login, browse every database that account can access, query and inspect data, follow foreign keys, filter/export rows, and then protect the same local or remote source without introducing a hosted control plane.
 >
-> The part that grew beyond a normal SQL TUI is Backup Center. It uses native engine dumps, private staging, verification, compression, optional age encryption, SHA-256 history, conservative retention, SMTP alerts, and systemd/launchd/Task Scheduler agents. Sources and destinations can each be local or remote. Restore is content-inspected and currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
+> Backup Center creates verified artifacts on local or mounted storage. Its native agent runs schedules after the terminal closes. Separate copy jobs support local copies, SFTP pushes and pulls, and rclone pulls. Restore targets PostgreSQL, MySQL/MariaDB and local SQLite.
 >
 > It is MIT-licensed, ships as one binary for Linux/macOS/Windows on amd64/arm64, and the website has a real in-browser SQLite demo. I would especially value feedback on the server-first connection model and the backup/restore safety boundaries.
 
@@ -262,7 +233,7 @@ Tagline:
 
 Description:
 
-> Browse every database behind a saved server login, run and inspect SQL, follow foreign keys, filter and export rows, operate local services, and schedule verified local or remote backups from one cross-platform TUI.
+> Browse databases behind a saved server login, run SQL, follow foreign keys, compare checkpoints and schedule verified backups to local or mounted storage from one cross-platform TUI.
 
 Standout features:
 
@@ -283,7 +254,7 @@ Maker comment opening:
 
 ### Personal/LinkedIn post
 
-> dbterm has grown from a focused SQL TUI into a complete terminal database workbench. Save a PostgreSQL or MySQL server login once, browse every accessible database, query and inspect data, and create local or remote-source backups on local/OS-mounted storage. The native agent keeps scheduled jobs running after the TUI closes, with verification, portable manifests, compression, age encryption, retention, alerts, inspection, and guarded restore. v0.6.4 is open source and available for Linux, macOS, and Windows: https://github.com/shreyam1008/dbterm
+> I built dbterm to follow related rows, check what changed after a deployment and schedule verified backups from one terminal. It is open source and runs on Linux, macOS and Windows: https://github.com/shreyam1008/dbterm
 
 ## Assets to prepare before the public launch
 
@@ -295,8 +266,8 @@ Maker comment opening:
    - apply a typed filter or follow a foreign key;
    - open instant backup / Backup Center;
    - end on verified artifact history.
-2. A 1280×640 social image with the dbterm mark, primary message, supported engines, and a real current UI crop. Keep essential text within the central safe area.
-3. Three focused screenshots: server/database browser, data workflow, backup progress/history.
+2. [1280×640 social image](../site/public/media/dbterm-terminal-database-explorer.png): real grid and checkpoint crops. To refresh with website dependencies installed, run `google-chrome --headless --hide-scrollbars --window-size=1280,640 --screenshot="$PWD/site/public/media/dbterm-terminal-database-explorer.png" "file://$PWD/site/scripts/social-preview.html"` from the repository root. Inspect the crops after any recapture. Upload separately in GitHub repository settings.
+3. Select current images from the [paired tour](../README.md#screenshot-tour) and keep the build label visible.
 4. One simple architecture diagram: source → private native dump → verify → compress/encrypt → hash/publish → retain/notify → inspect/restore.
 5. A two-minute narrated demo for YouTube and the personal project page. Show limitations as well as the happy path.
 
@@ -335,16 +306,17 @@ Record a baseline before a launch and review 7, 30, and 90 days later. Use campa
 - [x] Rewrite homepage and README around the full current product.
 - [x] Add Features, backup routing/pipeline, complete sitemap, current metadata, creator identity, and custom 404.
 - [x] Update GitHub description and topics.
-- [ ] Verify the current GitHub Pages sitemap in Google Search Console and Bing Webmaster Tools; request recrawl of the four key pages.
+- [ ] Verify the published image sitemap in Google Search Console and Bing Webmaster Tools.
 - [ ] Capture baseline search/referral/release metrics.
-- [ ] Create the current GIF, social image, and three screenshots.
+- [x] Prepare the social image and paired terminal screenshots.
+- [ ] Create the short workflow GIF.
 - [x] Verify `shreyam1008.com.np` in GitHub Pages account settings and prepare the DNS record.
 
 ### Days 8–30: canonical domain and launch
 
 - [x] Execute the custom-domain runbook in one controlled window.
-- [x] Add the personal `/projects/dbterm` case study and update the GitHub repository homepage.
-- [x] Submit to Awesome TUI and email the Terminal Trove curator; public listings are still unverified.
+- [x] Publish the case study at `/log/building-dbterm/` and update the GitHub repository homepage.
+- [x] Submit to Awesome TUI and email the Terminal Trove curator. [Awesome TUI](https://awesometui.com/dbterm) is live. Follow up on Terminal Trove in the original thread.
 - [ ] Publish the remote PostgreSQL backup and server-first MySQL guides.
 - [x] Publish the tailored `r/tui` project post.
 - [ ] Wait for moderator approval of the submitted `r/golang` post; do not repost while pending.
@@ -354,7 +326,7 @@ Record a baseline before a launch and review 7, 30, and 90 days later. Use campa
 ### Days 31–60: proof and useful content
 
 - [ ] Publish SQLite restore and native-agent guides.
-- [x] Submit AlternativeTo with accurate product scope, platforms, license, source, and media; public listing is still unverified.
+- [x] Verify the [public AlternativeTo listing](https://alternativeto.net/software/dbterm/about/) and existing screenshots.
 - [ ] Turn repeated support questions into FAQ/guide improvements.
 - [ ] Add real, attributable user quotes only with permission.
 - [ ] Check canonical migration, redirects, coverage, Core Web Vitals, and referral quality.

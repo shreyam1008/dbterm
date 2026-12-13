@@ -125,6 +125,9 @@ func (s *service) resolveConnection(id string) (config.ConnectionConfig, error) 
 }
 
 func (s *service) connect(ctx context.Context, cfg config.ConnectionConfig) (*sql.DB, context.Context, context.CancelFunc, error) {
+	if cfg.Type == config.DuckDB {
+		return nil, nil, nil, fmt.Errorf("DuckDB profiles currently support the terminal and backup CLI only")
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.limits.queryTimeout)
 	connectCfg := cfg
 	if cfg.Type == config.SQLite {

@@ -27,9 +27,21 @@ const (
 	PostgreSQL   DBType = "postgresql"
 	MySQL        DBType = "mysql"
 	SQLite       DBType = "sqlite"
+	DuckDB       DBType = "duckdb"
 	Turso        DBType = "turso"
 	CloudflareD1 DBType = "d1"
 )
+
+// IsSQLiteFamily reports whether values use SQLite's dynamic storage classes.
+func (engine DBType) IsSQLiteFamily() bool {
+	return engine == SQLite || engine.IsRemoteSQLite()
+}
+
+// IsRemoteSQLite identifies the adapters whose generated queries must
+// preserve SQLite values across a JSON transport (also used for libSQL file:).
+func (engine DBType) IsRemoteSQLite() bool {
+	return engine == Turso || engine == CloudflareD1
+}
 
 // ConnectionConfig holds all info for a saved database connection
 type ConnectionConfig struct {
@@ -42,7 +54,7 @@ type ConnectionConfig struct {
 	Password   string `json:"password,omitempty"`
 	Database   string `json:"database,omitempty"`
 	ReadOnly   bool   `json:"read_only,omitempty"`
-	FilePath   string `json:"file_path,omitempty"`   // SQLite only
+	FilePath   string `json:"file_path,omitempty"`   // SQLite or DuckDB
 	SSLMode    string `json:"ssl_mode,omitempty"`    // PostgreSQL only
 	AccountID  string `json:"account_id,omitempty"`  // Cloudflare D1 only
 	DatabaseID string `json:"database_id,omitempty"` // Cloudflare D1 only
@@ -229,39 +241,7 @@ func (s *Store) saveConnections() error {
 }
 
 func lockConfigFile(configPath string) (func(), error) {
-	path := configPath + ".lock"
-	name := filepath.Base(configPath)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("prepare directory for %s: %w", name, err)
-	}
-	// Keep the file in place so concurrent processes always lock the same inode.
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open %s lock: %w", name, err)
-	}
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, fmt.Errorf("%s lock must be a regular file", name)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		locked, err := persist.TryLockFile(file)
-		if err != nil {
-			_ = file.Close()
-			return nil, fmt.Errorf("lock %s: %w", name, err)
-		}
-		if locked {
-			return func() {
-				_ = persist.UnlockFile(file)
-				_ = file.Close()
-			}, nil
-		}
-		if time.Now().After(deadline) {
-			_ = file.Close()
-			return nil, fmt.Errorf("another process is updating %s; retry when it finishes", name)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	return persist.LockConfigFile(configPath)
 }
 
 // RecoveryNotice reports when LoadStore restored the primary connection file
@@ -666,7 +646,7 @@ func (c *ConnectionConfig) DriverName() string {
 // DisplayLabel returns a human-friendly label for the connection
 func (c *ConnectionConfig) DisplayLabel() string {
 	switch c.Type {
-	case SQLite:
+	case SQLite, DuckDB:
 		return fmt.Sprintf("[%s] %s (%s)", c.Type, c.Name, c.FilePath)
 	case Turso:
 		return fmt.Sprintf("[%s] %s (%s)", c.Type, c.Name, c.Host)
@@ -686,6 +666,8 @@ func (c *ConnectionConfig) TypeLabel() string {
 		return "MySQL"
 	case SQLite:
 		return "SQLite"
+	case DuckDB:
+		return "DuckDB"
 	case Turso:
 		return "Turso"
 	case CloudflareD1:

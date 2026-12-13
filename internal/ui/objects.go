@@ -357,6 +357,8 @@ func (a *App) defaultObjectNamespace(namespace string) string {
 	switch a.dbType {
 	case config.PostgreSQL:
 		return "public"
+	case config.DuckDB:
+		return "main"
 	case config.MySQL:
 		if cfg := a.currentConnectionConfig(); cfg != nil {
 			return cfg.Database

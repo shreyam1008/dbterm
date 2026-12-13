@@ -18,9 +18,47 @@ The existing `dbterm-discovery` Worker route adds discovery headers and serves
 `product.md` for homepage requests accepting Markdown. Its origin fetch must
 continue to work with Pages; check both normal HTML and Markdown after DNS changes.
 
-GitHub Pages hosting was disabled on 9 September 2026. Keep the `gh-pages`
-artifact branch and Website/release workflows: Cloudflare still depends on them.
+## Verify a deployment
 
-Rollback now requires re-enabling and successfully deploying GitHub Pages before
-restoring its DNS target; changing DNS alone is not sufficient. Retiring GitHub
-Pages also retires the old github.io-hosted URLs and redirects.
+Check out the exact source commit named by the `site: publish …` commit on
+`gh-pages`. From the repository root, with the website dependencies installed:
+
+```sh
+bun run --cwd site verify
+# After Cloudflare Pages has deployed that gh-pages commit:
+bun run --cwd site verify:live
+```
+
+The second command reads the **canonical site**, not a preview. It checks
+direct responses, content types, indexing directives, canonical and social
+metadata, HTML and structured screenshots, PNG bytes, the image sitemap,
+`robots.txt`, product data and Markdown negotiation. A build ahead of production
+should fail this comparison. Check the deployed commit and cache before
+republishing. A pass proves availability, not search indexing. In a browser,
+also try the SQLite demo and open, advance and dismiss a tour image. Verify
+the [signed APT repository](apt-signing.md) separately.
+
+## Hosting check — 13 December 2026
+
+GitHub Pages was disabled on 9 September, but the repository again reports a
+Pages source of `gh-pages` at `/`. Both [Cloudflare Pages](https://github.com/shreyam1008/dbterm/runs/145979134698)
+and [GitHub's deployment](https://github.com/shreyam1008/dbterm/actions/runs/47616895269)
+succeeded for `fec5a60`. The custom domain, `dbterm.pages.dev` and that
+Cloudflare preview served identical sitemap, status and signed `InRelease`
+bytes. The preview returned `X-Robots-Tag: noindex`. Public HTTP redirected
+to HTTPS and the homepage returned HTML or `product.md` according to `Accept`.
+The demo returned ten orders and the literal `नेपाल` under the live edge scripts.
+In a separate local simulation, the production Rocket Loader script ran on
+transformed development HTML. The viewer opened, wrapped in both directions,
+decoded the next image and restored focus on Escape on the homepage, Features
+and Backup. With scripts disabled, the link still opened the full-size PNG.
+Repeat this on the public tour after deployment.
+
+GitHub's separate Pages API reported `errored`, `https_enforced: false` and
+a `bad_authz` certificate expired on 14 November. The legacy `github.io/dbterm/features/`
+redirect passed through HTTP. Neither a successful deployment nor Cloudflare's
+valid public certificate establishes that GitHub can serve as a direct TLS
+fallback. Keep the working proxy. Before any hosting change, confirm the
+actual DNS target and Worker route in Cloudflare, the fallback certificate,
+path redirects, canonical metadata and signed packages. A DNS toggle alone
+is not a rollback.

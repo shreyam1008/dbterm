@@ -730,6 +730,18 @@ func withLoadingCancelOutcome(cancelText string, onCancel func()) loadingModalOp
 	}
 }
 
+// tview.Modal uses a third of the screen width plus six framing rows.
+// Preserve a complete cancellation hint when the preferred message wraps.
+func (a *App) fitCancellableLoader(full, compact string) string {
+	w, h := a.getScreenSize()
+	width, lines := max(1, w/3), max(1, h-6)
+	if len(tview.WordWrap(full, width)) <= lines {
+		return full
+	}
+	content := tview.WordWrap(compact, width)
+	return strings.Join(content[:min(len(content), lines-1)], "\n") + "\nEsc cancels"
+}
+
 // showLoadingModal displays a loading spinner with optional cancellation and
 // returns an ownership token. Async completions must finish with that token so
 // an older worker can never dismiss a newer operation's overlay.
@@ -758,6 +770,9 @@ func (a *App) showLoadingModal(message string, options ...loadingModalOption) ui
 	}
 
 	modalText := fmt.Sprintf("\n%s %s\n\n%s", iconRefresh, tview.Escape(message), tview.Escape(opts.cancelText))
+	if opts.onCancel != nil {
+		modalText = a.fitCancellableLoader(modalText, tview.Escape(message))
+	}
 	modal := tview.NewModal().
 		SetText(modalText).
 		SetBackgroundColor(bg).
@@ -771,7 +786,9 @@ func (a *App) showLoadingModal(message string, options ...loadingModalOption) ui
 				if !cancelRequested {
 					cancelRequested = true
 					if opts.waitForDone {
-						modal.SetText(fmt.Sprintf("\n%s Cancel requested\n\nWaiting for the current step to reach a safe stopping point.\n\nThe final outcome will appear here.", iconWarn))
+						// The request can race a successful commit. Keep that distinction
+						// visible even when tview wraps the modal at 13 columns.
+						modal.SetText("Cancel requested\n\nWaiting for final status.")
 						a.updateStatusBar("[yellow]Cancel requested; waiting for a safe stopping point.[-]", 0)
 						cancel()
 					} else if a.finishLoadingModal(token) {

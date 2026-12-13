@@ -67,7 +67,7 @@ func BenchmarkWorkspaceCatalog(b *testing.B) {
 		grid.SetCell(i, 0, tview.NewTableCell(fmt.Sprint(i)))
 	}
 	snap := &tableResultSnapshot{
-		request: &tableResultRequest{selectedTable: a.selectedTable, selection: defaultResultSelectionState()},
+		request: &tableResultRequest{tableQuerySpec: a.currentTableQuery(), selection: defaultResultSelectionState()},
 		results: grid, rowCount: 100, pageLimit: 100, hasMore: true, columnNames: []string{"id"},
 	}
 	if !a.applyTableResultSnapshot(snap) {

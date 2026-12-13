@@ -12,18 +12,27 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
+	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/readsql"
 )
 
 // Capture the history, checkpoint and warning destinations together before
 // another connection can replace the workspace.
 type queryTarget struct {
 	name, historyKey, profilerLabel string
+	engine                          config.DBType
+	tab                             int
 	checkpoint                      profiler.Target
 	readOnly                        bool
+	selection                       *config.ConnectionConfig
 }
 
 // ExecuteQuery runs a SQL query and displays results or affected row count.
 func (a *App) ExecuteQuery(query string) {
+	a.executeEditorQuery(query, false)
+}
+
+func (a *App) executeEditorQuery(query string, selection bool) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return
@@ -47,8 +56,16 @@ func (a *App) ExecuteQuery(query string) {
 	startedAt := a.queryStartedAt
 	historyKey, _ := a.activeConnectionKey()
 	target := queryTarget{
-		name: a.dbName, historyKey: historyKey, profilerLabel: a.profilerConnectionLabel(),
+		engine: a.dbType,
+		tab:    a.notebook.activeID(),
+		name:   a.dbName, historyKey: historyKey, profilerLabel: a.profilerConnectionLabel(),
 		checkpoint: a.checkpointTarget(), readOnly: a.activeConn != nil && a.activeConn.ReadOnly,
+	}
+	if selection {
+		target.selection = &config.ConnectionConfig{Type: a.dbType, ReadOnly: target.readOnly}
+		if a.activeConn != nil {
+			target.selection.ID = a.activeConn.ID
+		}
 	}
 	go a.executeQueryWorker(ctx, finish, db, resultGeneration, requestedLimit, startedAt, target, query)
 }
@@ -56,7 +73,7 @@ func (a *App) ExecuteQuery(query string) {
 func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB, resultGeneration uint64, requestedLimit int, startedAt time.Time, target queryTarget, query string) {
 	connectionName := target.name
 	firstToken := firstSQLToken(query)
-	isRead := isReadSQLToken(firstToken)
+	isRead := target.selection != nil || isReadSQLToken(firstToken)
 	var update func()
 	var readSucceeded, writeSucceeded bool
 	var interruptionWarning string
@@ -134,7 +151,17 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 		}
 	}
 	if isRead {
-		rows, err := db.QueryContext(queryCtx, query)
+		var rows *sql.Rows
+		var err error
+		if target.selection != nil {
+			var release func()
+			rows, release, err = readsql.Query(queryCtx, db, *target.selection, query)
+			if err == nil {
+				defer release()
+			}
+		} else {
+			rows, err = db.QueryContext(queryCtx, query)
+		}
 		if err != nil {
 			failure(err, func() { a.showQueryError(err, query) })
 			return
@@ -151,7 +178,7 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 
 		previewLimit := resolvedResultLimit(requestedLimit, len(columnNames))
 		newResults := newResultTable()
-		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit)
+		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit, target.engine, tableProjection{})
 		if err != nil {
 			failure(err, func() {
 				a.ShowAlert(fmt.Sprintf("%s Error reading results:\n\n%s", iconWarn, tview.Escape(err.Error())), "main")
@@ -166,18 +193,19 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 			a.tableResultsActive = false
 			a.refreshTableMarker(a.activeTable)
 			a.activeTable = ""
+			a.pageProjection = nil
 			a.resultColumnSearch = ""
 			a.clearResultNavigation()
 			a.resetSort()
 			a.clearColumnOverrides()
 			a.publishGrid(newResults)
-			a.resultCaption = resultCaption{elapsed: formatDuration(elapsed), truncated: truncated}
+			a.resultCaption = resultCaption{elapsed: formatDuration(elapsed), truncated: truncated, queryTab: target.tab}
 			a.updateResultTitle()
 			a.results.ScrollToBeginning()
 			// A new query may have a different shape from the previous grid.
 			a.results.Select(min(rowCount, 1), 0)
 			a.applyColumnWidths()
-			if page, _ := a.pages.GetFrontPage(); page == "main" {
+			if page, _ := a.pages.GetFrontPage(); page == "main" && target.tab == a.notebook.activeID() {
 				a.setFocusWithColor(a.results)
 			}
 			if truncated {

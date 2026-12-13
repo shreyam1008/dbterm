@@ -10,6 +10,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 const pageResultFilter = "resultFilter"
@@ -690,7 +691,7 @@ func resultFilterClause(dbType config.DBType, column string) string {
 
 // resultFilterSQL renders an ordered AND expression and its parameter values.
 // Identifiers are quoted and values remain query parameters on every engine.
-func resultFilterSQL(dbType config.DBType, filter *resultValueFilter) (string, []any) {
+func resultFilterSQL(dbType config.DBType, filter *resultValueFilter, columnTypes map[string]string) (string, []any) {
 	if filter == nil {
 		return "", nil
 	}
@@ -707,6 +708,11 @@ func resultFilterSQL(dbType config.DBType, filter *resultValueFilter) (string, [
 			continue
 		}
 		column := quoteIdentifier(dbType, predicate.column)
+		if dbType == config.DuckDB && resultFilterOperatorNeedsValue(predicate.operator) {
+			if expr := database.DuckDBNestedSQL(predicate.column, columnTypes[predicate.column]); expr != "" {
+				column = expr
+			}
+		}
 		switch predicate.operator {
 		case resultFilterIsNull:
 			conditions = append(conditions, column+" IS NULL")
@@ -724,12 +730,16 @@ func resultFilterSQL(dbType config.DBType, filter *resultValueFilter) (string, [
 			args = append(args, value)
 		default:
 			placeholder := numberedResultFilterPlaceholder(dbType, len(args)+1)
+			if dbType.IsRemoteSQLite() {
+				placeholder, args = database.AppendRemoteSQLiteParameter(args, dbType, predicate.value)
+			} else {
+				args = append(args, predicate.value)
+			}
 			operator := string(predicate.operator)
 			if predicate.operator == resultFilterNotEqual {
 				operator = "<>"
 			}
 			conditions = append(conditions, fmt.Sprintf("%s %s %s", column, operator, placeholder))
-			args = append(args, predicate.value)
 		}
 	}
 	if len(conditions) == 0 {

@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io"
@@ -44,7 +45,7 @@ func TestPlanForRejectsServerProfileWithoutSpecificDatabase(t *testing.T) {
 }
 
 func TestCreateNativeBackupCloudflareD1DownloadsNativeExport(t *testing.T) {
-	const exportedSQL = "PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\nCREATE TABLE users(id INTEGER PRIMARY KEY);\nCOMMIT;\n"
+	const exportedSQL = "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE users(id INTEGER PRIMARY KEY);\nINSERT INTO \"users\" (\"id\") VALUES(1);\n"
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/native-export.sql" {
 			t.Errorf("download request = %s %s", request.Method, request.URL.Path)
@@ -59,7 +60,13 @@ func TestCreateNativeBackupCloudflareD1DownloadsNativeExport(t *testing.T) {
 		AccountID: "account-id", DatabaseID: "11111111-2222-3333-4444-555555555555", AuthToken: "api-token",
 	}
 	var exportRequested bool
+	var exportWarning string
 	options := NativeOptions{
+		Progress: func(event ProgressEvent) {
+			if event.Phase == "warning" {
+				exportWarning = event.Message
+			}
+		},
 		d1HTTPClient: server.Client(),
 		d1ExportURL: func(ctx context.Context, accountID, authToken, databaseID string) (string, error) {
 			exportRequested = true
@@ -79,12 +86,195 @@ func TestCreateNativeBackupCloudflareD1DownloadsNativeExport(t *testing.T) {
 	if !exportRequested {
 		t.Fatal("Cloudflare native export API was not requested")
 	}
+	if !strings.Contains(exportWarning, "large integers") {
+		t.Fatalf("download omitted the D1 fidelity warning: %q", exportWarning)
+	}
 	payload, err := os.ReadFile(output)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(payload) != exportedSQL {
 		t.Fatalf("downloaded D1 export = %q", payload)
+	}
+	// Runner records sqlite_sql in the sidecar. Inspection must independently
+	// recognize the bytes, including on replay from the private restore stage.
+	manifest := validTestArtifactManifest()
+	manifest.Engine, manifest.Format = cfg.Type, string(FormatSQLiteSQL)
+	manifest.Compression, manifest.Encryption, manifest.Encrypted = CompressionNone, EncryptionSchemeNone, false
+	manifest.SizeBytes, manifest.SHA256 = int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256(payload))
+	if err := os.WriteFile(output+ArtifactManifestSuffix, mustEncodeInspectionManifest(t, manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := Inspect(t.Context(), output, InspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.Engine != config.SQLite || inspection.Manifest == nil || inspection.Manifest.Engine != cfg.Type || inspection.SourceService() != "Cloudflare D1" ||
+		!containsString(inspection.Warnings, "large integers") {
+		t.Fatalf("D1 export lost source, replay engine or precision guidance: %+v", inspection)
+	}
+	if _, err := BuildRestorePlan(inspection, cfg, RestoreOptions{}); err == nil {
+		t.Fatal("offered hosted D1 restore")
+	}
+	target := &config.ConnectionConfig{Type: config.SQLite, FilePath: filepath.Join(t.TempDir(), "isolated.sqlite")}
+	plan, err := BuildRestorePlan(inspection, target, RestoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := materializeRestorePayload(t.Context(), plan.Inspection, plan.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.cleanup()
+	if got := mustReadRestoreFile(t, stage.path); string(got) != exportedSQL {
+		t.Fatal("staging changed the native export")
+	}
+}
+
+func TestD1NativeDownloadRefusesEmptyOrAmbiguousPublication(t *testing.T) {
+	cfg := &config.ConnectionConfig{
+		Type: config.CloudflareD1, AccountID: "account-id", AuthToken: "api-token",
+		DatabaseID: "11111111-2222-3333-4444-555555555555",
+	}
+	for _, sql := range []string{"PRAGMA defer_foreign_keys=TRUE;\n", "CREATE TABLE orders(id INT);\n", d1NULFixture(0), d1NULFixture(payloadPeekBytes)} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(sql))
+		}))
+		dir := t.TempDir()
+		err := CreateNativeBackup(t.Context(), cfg, filepath.Join(dir, "d1.sql"), NativeOptions{
+			d1HTTPClient: server.Client(),
+			d1ExportURL: func(context.Context, string, string, string) (string, error) {
+				return server.URL + "/export", nil
+			},
+		})
+		server.Close()
+		if err == nil || !strings.Contains(err.Error(), "no recovery point was published") {
+			t.Fatalf("unexpected result for %d export bytes: %v", len(sql), err)
+		}
+		if strings.ContainsRune(sql, 0) && !strings.Contains(err.Error(), "NUL") {
+			t.Fatalf("missing NUL explanation: %v", err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
+			t.Fatalf("unusable download left files: %v, %v", entries, err)
+		}
+	}
+}
+
+func d1NULFixture(padding int) string {
+	return "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE orders(note TEXT);\nINSERT INTO orders VALUES('" + strings.Repeat("a", padding) + "left\x00right');\n"
+}
+
+func TestD1RejectsNULInExistingRecoveryPoints(t *testing.T) {
+	server := newCopySFTPTestServer(t)
+	endpoint := server.endpoint(CopyEndpointSFTP)
+	server.makeDirectory(t, endpoint, "/vault")
+	client := server.client(t, endpoint)
+	defer client.Close()
+	for _, padding := range []int{0, payloadPeekBytes} {
+		data := []byte(d1NULFixture(padding))
+		for _, payload := range [][]byte{data, gzipFixture(t, data)} {
+			path := writeInspectionFixture(t, "d1.dump", payload)
+			if _, err := Inspect(t.Context(), path, InspectOptions{}); err == nil || !strings.Contains(err.Error(), "NUL") {
+				t.Errorf("inspection missed NUL (padding %d, bytes %d): %v", padding, len(payload), err)
+			}
+		}
+		manifest := ArtifactManifest{Engine: config.CloudflareD1, Compression: CompressionNone, Format: string(FormatSQLiteSQL),
+			SizeBytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+		local := writeInspectionFixture(t, "orders.sql", data)
+		if err := verifyLocalCopyCandidate(t.Context(), localCopyCandidate{artifactPath: local, manifest: manifest}); err == nil || !strings.Contains(err.Error(), "NUL") {
+			t.Errorf("local format verification missed NUL (padding %d): %v", padding, err)
+		}
+		remote := fmt.Sprintf("/vault/orders-%d.sql", padding)
+		if err := writeSFTPTestFile(client.client, remote, data); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifySFTPArtifact(t.Context(), client.client, remote, manifest, CopyVerificationSHA256Format); err == nil || !strings.Contains(err.Error(), "NUL") {
+			t.Errorf("SFTP format verification missed NUL (padding %d): %v", padding, err)
+		}
+		if _, err := verifyRecordedSFTPCopyArtifact(t.Context(), client.client, remote, CopyArtifactResult{}, &manifest); err == nil || !strings.Contains(err.Error(), "unreplayable") || strings.Contains(err.Error(), "changed") {
+			t.Errorf("SFTP retention should distinguish matching but unreplayable SQL from a changed file: %v", err)
+		}
+	}
+}
+
+func TestD1BundleRecoveryRechecksSQLAndRetainsWarnings(t *testing.T) {
+	ctx := t.Context()
+	cfg := &config.ConnectionConfig{Type: config.CloudflareD1}
+	plan, err := PlanFor(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeFileSetTestFile(t, root, "attachment.txt", "attached")
+	sets := []FileSet{{Label: "data", Root: root, Include: []string{"**"}, Required: true}}
+	for _, tc := range []struct {
+		name, sql string
+		valid     bool
+	}{
+		{"native", "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE orders(note TEXT);\n", true},
+		{"other SQLite marker", "CREATE TABLE orders(id INTEGER PRIMARY KEY) WITHOUT ROWID;\n", true},
+		{"generic", "CREATE TABLE orders(note TEXT);\n", false},
+		{"empty", "PRAGMA defer_foreign_keys=TRUE;\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			native := filepath.Join(t.TempDir(), "native.sql")
+			if err := os.WriteFile(native, []byte(tc.sql), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			bundle, err := buildDBTermBundle(ctx, t.TempDir(), native, cfg, plan, sets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := gzipFixture(t, mustReadRestoreFile(t, bundle.path))
+			artifact := filepath.Join(t.TempDir(), "orders.dbterm.gz")
+			if err := os.WriteFile(artifact, payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			base := validTestArtifactManifest()
+			job := Job{ID: base.JobID, Compression: CompressionGzip}
+			manifest, err := buildArtifactManifestWithFileSets(job, cfg, base.RunID, base.ArtifactID, base.ProducerID, base.DBTermVersion, base.CreatedAt,
+				string(FormatDBTermBundle), int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256(payload)), bundle.fileSets, bundle.warnings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !containsString(manifest.Warnings, "large integers") {
+				t.Fatal("portable D1 manifest lacks the export warning")
+			}
+			if err := os.WriteFile(artifact+ArtifactManifestSuffix, mustEncodeInspectionManifest(t, manifest), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			inspection, err := Inspect(ctx, artifact, InspectOptions{})
+			if !tc.valid {
+				if err == nil || !strings.Contains(err.Error(), "does not match its declared engine and format") {
+					t.Fatalf("trusted a bundle declaration over its ambiguous contents: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tool, ok := inspection.RestoreToolSummary(); !ok || tool != "sqlite3" || inspection.SourceService() != "Cloudflare D1" ||
+				strings.Count(strings.Join(inspection.Warnings, "\n"), "large integers") != 1 {
+				t.Fatalf("bundle lost replay tool or repeated an export warning: %+v", inspection)
+			}
+			stage, err := materializeRestorePayload(ctx, inspection, RestoreOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stage.cleanup()
+			if string(mustReadRestoreFile(t, stage.path)) != tc.sql || len(stage.restoreFiles) != 0 {
+				t.Fatal("database-only recovery changed the native payload or staged application files")
+			}
+			// The recovery engine is SQLite for both sources, but the inner
+			// bundle metadata still distinguishes D1 from Turso.
+			manifest.Engine = config.Turso
+			if err := os.WriteFile(artifact+ArtifactManifestSuffix, mustEncodeInspectionManifest(t, manifest), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Inspect(ctx, artifact, InspectOptions{}); err == nil || !strings.Contains(err.Error(), "bundle source engine") {
+				t.Fatalf("conflicting source declaration reached recovery: %v", err)
+			}
+		})
 	}
 }
 
@@ -205,11 +395,13 @@ func TestLogicalDumpRoundTripsMixedValuesIncludingNULText(t *testing.T) {
 			(NULL), (''), ('O''Brien'), ('नमस्ते 🌏'),
 			(CAST(X'6265666F7265006166746572' AS TEXT)),
 			(CAST(X'00' AS TEXT)), (X'0001FF'), (X''),
-			(-9223372036854775808), (9223372036854775807), (1.25);
+			(-9223372036854775808), (9223372036854775807), (1.25),
+			(CAST(X'8081' AS TEXT)), (CAST(X'FF' AS TEXT)), (42.0),
+			(1.0000000000000002), (1e999), (-1e999), ('x61'), ('i123');
 	`)
-	for id := 1; id <= 11; id++ {
+	for id := 1; id <= 19; id++ {
 		var sourceType, sourceValue, restoredType, restoredValue string
-		query := `SELECT typeof(value), hex(value) FROM samples WHERE id = ?`
+		query := `SELECT typeof(value), CASE WHEN typeof(value)='real' THEN printf('%!.26g',value) ELSE hex(value) END FROM samples WHERE id = ?`
 		if err := source.QueryRow(query, id).Scan(&sourceType, &sourceValue); err != nil {
 			t.Fatal(err)
 		}

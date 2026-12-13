@@ -165,34 +165,7 @@ func printCopyInspection(job backupcore.CopyJob, artifact backupcore.CopyArtifac
 		return
 	}
 	fmt.Printf("Copy job: %s (%s)\nArtifact ID: %s\nCopy source: %s\nRecovery copy: %s\n", job.Name, job.ID, artifact.ArtifactID, artifact.Source, artifact.Destination)
-	fmt.Printf("Path: %s\nSize: %d bytes\nSHA-256: %s\nFormat: %s\nEngine: %s\nConfidence: %s\n", inspection.Path, inspection.Size, inspection.SHA256, inspection.Format, inspection.Engine, inspection.Confidence)
-	if inspection.Format == backupcore.FormatDBTermBundle {
-		fmt.Printf("Database format: %s\n", inspection.DatabaseFormat)
-		if len(inspection.FileSets) == 0 {
-			fmt.Println("Included file sets: none")
-		} else {
-			fmt.Printf("Included file sets: %d\n", len(inspection.FileSets))
-			for _, set := range inspection.FileSets {
-				fmt.Printf("  %s: %d files, %d bytes\n", set.Label, set.FileCount, set.SizeBytes)
-			}
-		}
-	}
-	if inspection.Manifest != nil {
-		fmt.Printf("Completion manifest: schema %d, artifact %s, producer %s, verification %s\n", inspection.Manifest.SchemaVersion, inspection.Manifest.ArtifactID, inspection.Manifest.ProducerID, inspection.Manifest.VerificationLevel)
-	}
-	if len(inspection.Wrappers) > 0 {
-		fmt.Printf("Wrappers: %v\n", inspection.Wrappers)
-	}
-	if inspection.Locked {
-		fmt.Println("Restore tools: unknown until the age backup is unlocked")
-	} else if len(inspection.RequiredTools) > 0 {
-		fmt.Printf("Restore tools: %s\n", strings.Join(inspection.RequiredTools, ", "))
-	} else {
-		fmt.Println("Restore tools: built into dbterm")
-	}
-	for _, warning := range inspection.Warnings {
-		fmt.Printf("Warning: %s\n", warning)
-	}
+	printBackupInspection(inspection)
 }
 
 func backupCopyListCommand(args []string) error {

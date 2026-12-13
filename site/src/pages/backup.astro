@@ -1,9 +1,11 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import ScreenshotTour from "../components/ScreenshotTour.astro";
+import { backupScreens, imageObjects } from "../lib/tour";
 
-const title = "Verified Database Backups, Push, Pull & Restore | dbterm";
+const title = "Schedule, Verify and Compare Database Backups | dbterm";
 const description =
-  "Create verified full database backups, add safe application-file bundles, and keep independent local, SFTP, or rclone-pulled recovery copies with age encryption and guarded restore.";
+  "Schedule PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1 backups. Inspect recovery copies, verify hashes and preview SQLite backup comparison without a restore.";
 const baseUrl = import.meta.env.BASE_URL;
 const withBase = (path: string) => {
   const trimmedBase = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
@@ -65,6 +67,10 @@ const faq = [
     a: "Yes. Save a reachable PostgreSQL, MySQL, Turso, or Cloudflare D1 connection, then create its full recovery point in an absolute local folder or OS-mounted volume. An independent copy job can move completed artifacts afterward."
   },
   {
+    q: "Can I restore a Turso or Cloudflare D1 backup locally?",
+    a: "Yes, when inspection identifies SQLite SQL. Use sqlite3 and a separate, writable SQLite target. dbterm does not restore into the hosted service. v0.13.0 Tamor may reject ordinary D1 exports as ambiguous. The development preview also recognizes the D1 header followed by schema or data and stops downloads containing literal NUL bytes that sqlite3 cannot replay."
+  },
+  {
     q: "Does the TUI have to stay open?",
     a: "No. A small native backup agent reads the durable job catalog. Desktop mode follows the user session; server mode is installed explicitly for boot-time operation."
   },
@@ -92,6 +98,7 @@ const jsonLd = [
     description,
     url: "https://dbterm.shreyam1008.com.np/backup/",
     isAccessibleForFree: true,
+    screenshot: imageObjects(Astro.site, "backup/"),
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }
   },
   {
@@ -106,7 +113,7 @@ const jsonLd = [
 ];
 ---
 
-<BaseLayout title={title} description={description} jsonLd={jsonLd} markdownUrl={withBase("/backup.md")}>
+<BaseLayout title={title} description={description} jsonLd={jsonLd} socialScreen={backupScreens[0].screens[1]} markdownUrl={withBase("/backup.md")}>
   <section class="border-b border-[var(--line)] py-16 sm:py-20 lg:py-24">
     <div class="site-container grid items-center gap-12 lg:grid-cols-[minmax(0,.92fr)_minmax(430px,1.08fr)] lg:gap-16">
       <div class="min-w-0">
@@ -117,7 +124,8 @@ const jsonLd = [
           <a class="button primary" href={withBase('/#install')}>Install dbterm</a>
           <a class="button outline" href={withBase('/guide/#back-up-and-restore-databases')}>Read setup guide</a>
         </div>
-        <p class="mt-5 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">Alt+B instant · Alt+K plans · C copies · daily 01:00 + 13:00</p>
+        <p class="mt-5 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">Alt+B instant · Alt+K plans · C copies · default daily 02:00 local</p>
+        <a href="#tour-compare-backups">Preview a SQLite backup comparison →</a>
         <p class="mt-2 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">PostgreSQL · MySQL / MariaDB · SQLite · Turso · Cloudflare D1</p>
       </div>
 
@@ -145,6 +153,14 @@ const jsonLd = [
     </div>
   </section>
 
+  <ScreenshotTour backupsOnly />
+  <section class="site-container pb-14" aria-labelledby="compare-images">
+    <h2 id="compare-images" class="text-3xl tracking-tight">Compare two snapshots from the CLI</h2>
+    <p class="max-w-3xl">Development build: use two standalone SQLite images or, with the optional Linux build, two DuckDB images. The CLI uses a temporary report. Add <code>--rows</code> instead of <code>--json</code> for a summary followed by each changed row.</p>
+    <pre class="overflow-x-auto"><code>dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst</code></pre>
+    <p class="max-w-3xl"><a href={withBase('/first-workflow/#walkthrough')}>Try the SQLite walkthrough</a> to create both backups and check the result against a live checkpoint.</p>
+    <p class="max-w-3xl">For PostgreSQL, MySQL/MariaDB, Turso and D1, use a live checkpoint to compare data and a separate test restore to verify recoverability. <a href={withBase('/backup.md')}>Backup formats and limits →</a></p>
+  </section>
   <section class="border-b border-[var(--line)] bg-[var(--brand-pale)] py-16 sm:py-20" aria-labelledby="routing-title">
     <div class="site-container grid gap-12 lg:grid-cols-[.8fr_1.2fr] lg:gap-16">
       <div>
@@ -228,8 +244,10 @@ const jsonLd = [
         <p class="mb-3 font-mono text-[.68rem] font-semibold tracking-[.14em] text-[var(--brand-strong)] uppercase">Recovery, not hope</p>
         <h2 class="text-[clamp(2.5rem,5vw,4.6rem)] leading-none tracking-[-.06em]">Know what the file is first.</h2>
         <p class="mt-5 leading-relaxed text-[var(--ink-soft)]">Extensions are hints. dbterm unwraps supported compression, age, and bundle layers, validates portable manifests, lists file sets, detects the database format from bytes, and previews the restore plan.</p>
+        <h3 class="mt-7 text-xl">Does the data match the source?</h3>
+        <p class="mt-3 leading-relaxed text-[var(--ink-soft)]">A checksum verifies the file you received. A native D1 export can change large integers or mix up literal <code>\n</code> and <code>\r</code> with real line breaks before that check. In a <a href="#tour-recovery">local recovery drill</a>, compare IDs as text and important fields byte for byte, even if SQLite reports a healthy database.</p>
       </div>
-      <div class="rounded-xl border border-[var(--line)] bg-[var(--bg-deep)] p-5 text-[var(--ink)] shadow-sm sm:p-6">
+      <div class="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--bg-deep)] p-5 text-[var(--ink)] shadow-sm sm:p-6">
         <pre class="m-0 overflow-x-auto font-mono text-[.72rem] leading-7"><code>dbterm backup keycheck \
   --identity ./recovery-key.txt \
   --recipient age1...

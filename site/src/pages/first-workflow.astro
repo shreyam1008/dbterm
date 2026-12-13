@@ -1,31 +1,89 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { Content } from '../../../docs/first-workflow.md';
-const title = 'Back up, edit and compare a SQLite database with dbterm';
-const description = 'A practical dbterm walkthrough: navigate with the keyboard, back up a SQLite database, change two rows and review the before-and-after report.';
+const headline = 'Back up SQLite and compare row changes in the terminal';
+const title = `${headline} | dbterm`;
+const description = 'Follow a four-task SQLite example in dbterm. Take a backup, record a checkpoint and check which rows changed. Preview the same diff from two backup files.';
 const media = `${import.meta.env.BASE_URL}media/dbterm-workflow/`;
+const poster = `${media}poster-v2.jpg`;
+const video = `${media}dbterm-workflow-v2.mp4`;
+const published = '2026-09-07T15:45:04Z';
+const article = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline,
+  description,
+  mainEntityOfPage: new URL(Astro.url.pathname, Astro.site).href,
+  datePublished: published,
+  dateModified: '2026-12-13',
+  author: { '@type': 'Person', name: 'Shreyam Adhikari', url: 'https://shreyam1008.com.np/' },
+  image: new URL(poster, Astro.site).href,
+  video: {
+    '@type': 'VideoObject',
+    name: 'What did that query change? A SQLite backup and checkpoint in dbterm',
+    description: 'A captioned dbterm v0.11.0 walkthrough of a SQLite backup, a snapshot comparison and the before-and-after values for an updated task.',
+    uploadDate: published,
+    duration: 'PT54S',
+    thumbnailUrl: new URL(poster, Astro.site).href,
+    contentUrl: new URL(video, Astro.site).href,
+    inLanguage: 'en'
+  }
+};
 ---
-<BaseLayout title={title} description={description}>
-  <section class="hero-panel docs-hero" aria-labelledby="workflow-title">
-    <p class="eyebrow">Your first dbterm workflow</p>
-    <h1 id="workflow-title">Back up. Make a change. Check the result.</h1>
-    <p>A small SQLite example you can follow from your terminal.</p>
-    <p>By <a href="https://shreyam1008.com.np/">Shreyam Adhikari</a> · 7 September 2026</p>
+<BaseLayout title={title} description={description} jsonLd={article}>
+  <section class="site-container grid items-center gap-7 py-8 sm:py-12 lg:grid-cols-[.85fr_1.15fr] lg:gap-12" aria-labelledby="workflow-title">
+    <div>
+      <p class="eyebrow">Your first dbterm workflow</p>
+      <h1 id="workflow-title">{article.headline}</h1>
+      <p class="mt-4 max-w-lg text-[var(--ink-soft)] sm:text-lg">Watch the 54-second demo, then try it on a practice file.</p>
+      <div class="mt-5 flex flex-wrap gap-2 sm:gap-3">
+        <a class="button primary" href="#walkthrough">Follow the SQL steps</a>
+        <a class="button outline" href={`${media}transcript-v2.txt`}>Transcript</a>
+      </div>
+    </div>
+    <figure class="min-w-0">
+      <video controls playsinline preload="none" poster={poster} width="1920" height="1080" aria-label={article.video.name}>
+        <source src={video} type="video/mp4" />
+        <track kind="captions" src={`${media}captions-v2.vtt`} srclang="en" label="English instructions" />
+        <a href={video}>Download the walkthrough video</a>
+      </video>
+      <figcaption class="mt-3 text-sm leading-relaxed text-[var(--ink-soft)]">dbterm v0.11.0 · Animated example data and a captured report. The video scans a snapshot with <kbd>S</kbd>. The steps below stop an incremental journal with <kbd>F</kbd>.</figcaption>
+    </figure>
   </section>
-  <figure class="workflow-video">
-    <video controls playsinline preload="none" poster={`${media}poster-v2.jpg`} width="1920" height="1080" aria-label="54-second dbterm backup and change comparison tutorial">
-      <source src={`${media}dbterm-workflow-v2.mp4`} type="video/mp4" />
-      <track kind="captions" src={`${media}captions-v2.vtt`} srclang="en" label="English instructions" />
-      <a href={`${media}dbterm-workflow-v2.mp4`}>Download the walkthrough video</a>
-    </video>
-    <figcaption>54 seconds · dbterm v0.11.0 · animated example data and a captured report from the released app. Works with sound off. <a href={`${media}transcript-v2.txt`}>Read the transcript</a> or follow the steps below.</figcaption>
-  </figure>
-  <article class="docs-content workflow-article" aria-label="dbterm practical walkthrough"><Content /></article>
+  <article id="walkthrough" class="site-container docs-content mb-20 max-w-4xl" aria-label="dbterm practical walkthrough">
+    <Content />
+    <footer class="mt-8 border-t border-[var(--line)] pt-5 text-sm text-[var(--ink-soft)]">
+      By <a href={article.author.url}>{article.author.name}</a> · Published <time datetime={published}>7 September 2026</time> · Updated <time datetime={article.dateModified}>13 December 2026</time>
+    </footer>
+  </article>
+  <script is:inline>
+    // Register one statement per button before BaseLayout binds the shared copy handler.
+    document.querySelectorAll("#walkthrough pre > code").forEach((code, index) => {
+      code.id = `example-${index + 1}`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button small";
+      button.dataset.copyTarget = code.id;
+      button.dataset.defaultLabel = button.textContent = "Copy";
+      button.setAttribute("aria-describedby", code.id);
+      code.after(button);
+    });
+  </script>
 </BaseLayout>
 <style>
-  .workflow-article { max-width: 56rem; margin: 2rem auto 5rem; padding: 0 1.25rem; }
-  .workflow-video { max-width: 72rem; margin: 2rem auto; padding: 0 1.25rem; }
+  h1 { font-size: clamp(2rem, 5vw, 4rem); line-height: 1.04; text-wrap: balance; }
   video { display: block; width: 100%; height: auto; border-radius: 12px; background: #10151e; }
-  figcaption { margin-top: .8rem; color: var(--ink-soft); line-height: 1.6; }
+  article :global(a) { text-decoration: underline; }
+  article :global(ul) { padding-inline-start: 1.25rem; list-style: disc; }
+  article :global(p + p), article :global(ul) { margin-top: 1rem; }
+  article :global(ul), article :global(pre) { margin-bottom: 1rem; }
+  article :global(pre) { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  article :global(pre code) { flex: 1; }
+  article :global(pre button) { font-family: var(--font-sans); }
+  @media (max-width: 520px) {
+    article :global(pre) { flex-direction: column; align-items: stretch; }
+    article :global(pre button) { align-self: end; }
+  }
+  @media print { article :global(button) { display: none; } }
 </style>
 
