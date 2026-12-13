@@ -117,10 +117,10 @@ func TestProfilerHighlightsVisibleUpdatedAndInsertedRows(t *testing.T) {
 }
 
 func TestProfilerProgressRendersPercentAndPosition(t *testing.T) {
-	text := renderProfilerProgress(profiler.Progress{
+	text := strings.Join(profilerProgressLines(profiler.Progress{
 		Phase: "capturing", Table: "registrations", TableIndex: 2, TableCount: 5,
 		Rows: 500, EstimatedRows: 1000, Bytes: 4096, Percent: 40, Approximate: true,
-	}, 12*time.Second, 2*time.Second, 20)
+	}, 12*time.Second, 2*time.Second, 20), "\n")
 	for _, wanted := range []string{"CAPTURING", "table 2/5", "registrations", "~40%", "500 / ~1000 rows", "4.0 KB", "elapsed 12s", "250 rows/s", "table ETA 2s"} {
 		if !strings.Contains(text, wanted) {
 			t.Fatalf("progress missing %q:\n%s", wanted, text)
@@ -141,23 +141,16 @@ func TestBackupComparisonFitsSmallTerminal(t *testing.T) {
 		key(tcell.KeyTab)
 	}
 	key(tcell.KeyTab)
-	screen.SetSize(60, 16)
-	a.applyResponsiveLayout(60, 16)
-	a.app.ForceDraw()
-	text := backupSimulationScreenText(screen)
-	for _, want := range []string{"before.db", "after.db", "Saves changed values locally", "No restore", "Compare     Cancel"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing %q at the point of confirmation:\n%s", want, text)
+	for _, size := range [][2]int{{60, 16}, {40, 12}, {80, 24}} {
+		screen.SetSize(size[0], size[1])
+		a.applyResponsiveLayout(size[0], size[1])
+		a.app.ForceDraw()
+		text := backupSimulationScreenText(screen)
+		for _, want := range []string{"before.db", "after.db", "locally", "No restore", "Compare     Cancel", "Esc Cancel"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q at the point of confirmation:\n%s", want, text)
+			}
 		}
-	}
-	progress := profiler.Progress{Phase: "comparing", Table: "order_details", TableIndex: 487, TableCount: 1000, Percent: 49}
-	a.showLoadingModal("Comparing backups")
-	modal := a.pages.GetPage("loading").(*tview.Modal)
-	modal.SetText(profilerLoadingText("Comparing backups", "Esc cancels comparison. Both backups stay unchanged.", progress, time.Second, 0, 60, 16))
-	a.app.ForceDraw()
-	text = backupSimulationScreenText(screen)
-	if !strings.Contains(text, "|  49%") || !strings.Contains(text, "Esc cancels") {
-		t.Fatalf("progress or cancellation hint clipped:\n%s", text)
 	}
 }
 
@@ -169,8 +162,11 @@ func TestProfilerProgressCoalescesBurstsAndPreservesCancel(t *testing.T) {
 		a := &App{app: tview.NewApplication(), pages: tview.NewPages()}
 		draws := 0
 		a.app.SetScreen(screen).SetRoot(a.pages, true).SetAfterDrawFunc(func(tcell.Screen) { draws++ })
-		token := a.showLoadingModal("Comparing", withLoadingCancelOutcome("Esc cancels", cancel))
-		publish := a.profilerLoadingProgress(ctx, token, "Comparing", "Esc cancels")
+		screen.SetSize(60, 16)
+		a.lastScreenW, a.lastScreenH = screen.Size()
+		const hint = "Esc cancels comparison. Both backups stay unchanged."
+		token := a.showLoadingModal("Comparing backups", withLoadingCancelOutcome(hint, cancel))
+		publish := a.profilerLoadingProgress(ctx, token, "Comparing backups", hint)
 		done := make(chan error, 1)
 		go func() { done <- a.app.Run() }()
 		defer func() {
@@ -182,16 +178,43 @@ func TestProfilerProgressCoalescesBurstsAndPreservesCancel(t *testing.T) {
 		synctest.Wait()
 		initial := draws
 		for i := 1; i <= 100; i++ {
-			publish(profiler.Progress{Phase: "inspecting", TableIndex: i, TableCount: 100})
+			publish(profiler.Progress{Phase: "inspecting", TableIndex: i, TableCount: 100, Percent: i})
 		}
 		time.Sleep(time.Second) // Virtual time; allow one frame after a burst.
 		synctest.Wait()
 		if got := draws - initial; got != 1 {
 			t.Fatalf("100 progress events triggered %d redraws, want 1", got)
 		}
-		if text := backupSimulationScreenText(screen); !strings.Contains(text, "table 100/100") {
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "table 100/100") || !strings.Contains(text, "|  100%") || !strings.Contains(text, "Esc cancels") {
 			t.Fatalf("latest progress was lost:\n%s", text)
 		}
+
+		// Checking an encrypted image may emit nothing until the next phase.
+		publish(profiler.Progress{Phase: "checking after backup"})
+		time.Sleep(2500 * time.Millisecond)
+		synctest.Wait()
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "elapsed 3s") || strings.Contains(text, "0%") {
+			t.Fatalf("elapsed time froze or showed a fabricated percentage:\n%s", text)
+		}
+		a.app.QueueUpdateDraw(func() {
+			screen.SetSize(40, 12)
+			a.lastScreenW, a.lastScreenH = screen.Size()
+		})
+		publish(profiler.Progress{
+			Phase: "comparing", Table: "order_details", TableIndex: 1713, TableCount: 4000,
+			Rows: 400, EstimatedRows: 1000, Bytes: 4096, Percent: 43,
+		})
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		for _, want := range []string{"1713/4000", "43%", "elapsed 4s", "Esc cancels"} {
+			if text := backupSimulationScreenText(screen); !strings.Contains(text, want) {
+				t.Fatalf("missing %q after resize:\n%s", want, text)
+			}
+		}
+		a.app.QueueUpdateDraw(func() {
+			screen.SetSize(80, 24)
+			a.lastScreenW, a.lastScreenH = screen.Size()
+		})
 
 		// A slow terminal can have a paint queued while Esc is being handled.
 		release := make(chan struct{})

@@ -41,7 +41,7 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	anchor, err := store.Start(ctx, source, profiler.StartRequest{Name: "Report review", ConnectionKey: "fixture", Engine: config.SQLite, Tables: plans}, nil)
+	anchor, err := store.Start(ctx, source, profiler.StartRequest{Name: "Report review before and after the warehouse migration", ConnectionKey: "fixture", Engine: config.SQLite, Tables: plans}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +107,16 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	if !strings.Contains(grid.GetTitle(), "1–1 of 1") {
 		t.Fatal("changing tables did not reset the report page")
 	}
-	for _, size := range [][2]int{{80, 24}, {120, 30}, {160, 45}} {
+	for _, size := range [][2]int{{40, 12}, {80, 24}, {120, 30}, {160, 45}} {
 		screen.SetSize(size[0], size[1])
 		a.app.ForceDraw()
+		lines := strings.Split(backupSimulationScreenText(screen), "\n")
+		if !strings.Contains(lines[0], "+0  ~426  -0  Δ0") || !strings.Contains(lines[len(lines)-1], "Esc") {
+			t.Fatalf("report clipped the totals or exit key at %v:\n%s", size, strings.Join(lines, "\n"))
+		}
+		if size[0] >= 80 && !strings.Contains(lines[0], anchor.Name) {
+			t.Fatalf("report name missing after resize: %s", lines[0])
+		}
 		_, _, gridWidth, _ := grid.GetRect()
 		if size[0] == 80 && gridWidth != 80 {
 			t.Fatalf("small-terminal report grid width=%d, want full 80 columns", gridWidth)

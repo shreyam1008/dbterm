@@ -838,7 +838,15 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	footer.SetBackgroundColor(crust)
 	screenW, _ := a.getScreenSize()
-	footer.SetText(profilerReportFooterText(screenW))
+	heading := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextAlign(tview.AlignCenter)
+	totals := fmt.Sprintf("[green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]",
+		anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges)
+	named := totals + "   " + tview.Escape(resultValuePreview(anchor.Name, 100))
+	setLabels := func(width int) {
+		heading.SetText(footerTextThatFits(width, named, totals))
+		footer.SetText(profilerReportFooterText(width))
+	}
+	setLabels(screenW)
 	var diffRows []profiler.DiffRow
 	selectedTable, offset, hasMore := 0, 0, false
 	loadPage := func() {
@@ -942,22 +950,22 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	list.SetInputCapture(handleReportKey)
 	loadPage()
 	body := tview.NewFlex().AddItem(list, 0, 2, true).AddItem(grid, 0, 5, false)
-	body.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
-		if width < 100 {
-			body.SetDirection(tview.FlexRow).ResizeItem(list, min(8, max(6, height/4)), 0).ResizeItem(grid, 0, 1)
-		} else {
-			body.SetDirection(tview.FlexColumn).ResizeItem(list, 0, 2).ResizeItem(grid, 0, 5)
-		}
-		footer.SetText(profilerReportFooterText(width))
-		return x, y, width, height
-	})
-	heading := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextAlign(tview.AlignCenter)
-	heading.SetText(fmt.Sprintf("[green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]   %s",
-		anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges, tview.Escape(resultValuePreview(anchor.Name, 100))))
 	container := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(heading, 1, 0, false).
 		AddItem(body, 0, 1, true).
 		AddItem(footer, 1, 0, false)
+	container.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		if width < 100 {
+			body.SetDirection(tview.FlexRow).ResizeItem(list, clamp((height-2)/4, 6, 8), 0).ResizeItem(grid, 0, 1)
+		} else {
+			body.SetDirection(tview.FlexColumn).ResizeItem(list, 0, 2).ResizeItem(grid, 0, 5)
+		}
+		if screenW != width {
+			screenW = width
+			setLabels(width)
+		}
+		return x, y, width, height
+	})
 	a.pages.AddPage(pageProfilerReport, container, true, true)
 	a.app.SetFocus(list)
 }
@@ -1033,7 +1041,9 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 			table.SetCell(index+1, column, cell)
 		}
 	}
-	table.SetBorder(true).SetTitle(fmt.Sprintf(" %s · Enter full cell · Esc back ", title)).SetTitleColor(mauve).SetBorderColor(surface1)
+	caption := footerTextThatFits(modalW-2, " "+title+" · Enter full cell · Esc back ",
+		" "+title+" · Enter cell · Esc ", " Enter full cell · Esc back ")
+	table.SetBorder(true).SetTitle(caption).SetTitleColor(mauve).SetBorderColor(surface1)
 	table.Select(1, 1)
 	grid := tview.NewGrid().SetColumns(0, modalW, 0).SetRows(0, modalH, 0).AddItem(table, 1, 1, 1, 1, 0, 0, true)
 	returnFocus := a.app.GetFocus()
@@ -1087,7 +1097,10 @@ func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tvie
 			first = 0
 		}
 		view.SetText(content).ScrollToBeginning()
-		view.SetTitle(fmt.Sprintf(" Value %d–%d/%d B · [/] page · C copy all · Esc back ", first, end, len(value)))
+		width, _ := a.getScreenSize()
+		view.SetTitle(footerTextThatFits(width-2,
+			fmt.Sprintf(" Value %d–%d/%d B · [/] page · C copy all · Esc back ", first, end, len(value)),
+			" [/] page · C copy all · Esc back "))
 	}
 	loadPage()
 	view.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -1115,7 +1128,8 @@ func (a *App) showProfilerCellDetail(value string, binary bool, returnFocus tvie
 		}
 		if matchesPlainShortcut(event, 'c') {
 			a.copyValueAsync(value, nil)
-			view.SetTitle(" Full value copied in dbterm · [/] page · Esc back ")
+			width, _ := a.getScreenSize()
+			view.SetTitle(footerTextThatFits(width-2, " Full value copied in dbterm · [/] page · Esc back ", " Copied · [/] page · Esc back "))
 			return nil
 		}
 		return event
@@ -1207,7 +1221,7 @@ func changeProfilerFooterText(width int) string {
 	full := " [yellow]N[-] New  │  [yellow]S[-] Scan  │  [yellow]F[-] Stop / finish  │  [yellow]Enter[-] Report  │  [yellow]Tab[-] Details  │  [yellow]E[-] Rename  │  [yellow]D[-] Delete  │  [yellow]Esc[-] Back "
 	medium := " [yellow]N[-] New  │  [yellow]F[-] Stop / finish  │  [yellow]Enter[-] Report  │  [yellow]Tab[-] Details  │  [yellow]Esc[-] Back "
 	short := " [yellow]N[-] New  │  [yellow]F[-] Stop  │  [yellow]Tab[-] Details  │  [yellow]Esc[-] Back "
-	return footerTextThatFits(width, full, medium, short)
+	return footerTextThatFits(width, full, medium, short, "[yellow]N[-] New  [yellow]F[-] Stop  [yellow]Enter[-] Report  [yellow]Esc[-] Back")
 }
 
 func profilerTableReviewFooterText(width int) string {
@@ -1221,7 +1235,7 @@ func profilerReportFooterText(width int) string {
 	full := " [yellow]Tab[-] Switch panel  │  [yellow][ / ][-] Previous/next page  │  [yellow]Enter[-] Row detail  │  [yellow]Esc[-] Anchors "
 	short := " [yellow]Tab[-] Panel  │  [yellow][ / ][-] Page  │  [yellow]Enter[-] Detail  │  [yellow]Esc[-] Back "
 	minimal := " [yellow]Tab[-] Panel  [yellow][ / ][-] Page  [yellow]Enter[-] Detail  [yellow]Esc[-] Back "
-	return footerTextThatFits(width, full, short, minimal)
+	return footerTextThatFits(width, full, short, minimal, "[yellow]Tab[-] Panel  [yellow]Enter[-] Detail  [yellow]Esc[-] Back")
 }
 
 func profilerStatusLabel(status profiler.Status) string {
@@ -1310,25 +1324,46 @@ func (a *App) profilerLoadingProgress(ctx context.Context, token uint64, title, 
 	var mu sync.Mutex
 	var latest profiler.Progress
 	var rowElapsed time.Duration
-	var pending bool
+	var dirty bool
 	paint := func() {
 		if ctx.Err() != nil || a.loadingGeneration.Load() != token {
 			return
 		}
-		a.app.QueueUpdateDraw(func() {
+		mu.Lock()
+		progress, rowTime := latest, rowElapsed
+		dirty = false
+		mu.Unlock()
+		if modal, ok := a.pages.GetPage("loading").(*tview.Modal); ok {
+			width, height := a.getScreenSize()
+			modal.SetText(profilerLoadingText(title, cancelText, progress, time.Since(started), rowTime, width, height))
+		}
+	}
+	go func() {
+		const interval = 100 * time.Millisecond
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		lastPaint := started
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
 			if ctx.Err() != nil || a.loadingGeneration.Load() != token {
 				return
 			}
+			// Staging and decryption may take seconds between progress events.
+			// Keep the elapsed clock live without redrawing static text at 10 Hz.
 			mu.Lock()
-			progress, rowTime := latest, rowElapsed
-			pending = false
+			changed := dirty
 			mu.Unlock()
-			if modal, ok := a.pages.GetPage("loading").(*tview.Modal); ok {
-				width, height := a.getScreenSize()
-				modal.SetText(profilerLoadingText(title, cancelText, progress, time.Since(started), rowTime, width, height))
+			if changed || time.Since(lastPaint) >= time.Second {
+				a.app.QueueUpdateDraw(paint)
+				lastPaint = time.Now()
 			}
-		})
-	}
+			timer.Reset(interval)
+		}
+	}()
 	return func(progress profiler.Progress) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1340,10 +1375,7 @@ func (a *App) profilerLoadingProgress(ctx context.Context, token uint64, title, 
 		}
 		rowElapsed = now.Sub(rowStart)
 		latest = progress
-		if !pending {
-			pending = true
-			time.AfterFunc(100*time.Millisecond, paint)
-		}
+		dirty = true
 	}
 }
 
@@ -1352,17 +1384,29 @@ func profilerLoadingText(title, cancelText string, progress profiler.Progress, e
 	// rows of framing. Reserve space for the bar delimiters and "  ~100%".
 	columns := max(1, width/3)
 	progress.Table = resultValuePreview(progress.Table, columns)
-	body := renderProfilerProgress(progress, elapsed, rowElapsed, min(34, columns-9))
+	parts := profilerProgressLines(progress, elapsed, rowElapsed, min(34, columns-9))
+	body := strings.Join(parts, "\n")
 	full := fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), body, tview.Escape(cancelText))
 	if len(tview.WordWrap(full, columns)) <= height-6 {
 		return full
 	}
 	lines := tview.WordWrap(tview.Escape(title)+"\n"+body, columns)
-	return strings.Join(lines[:min(len(lines), max(1, height-7))], "\n") + "\nEsc cancels"
+	available := max(1, height-7)
+	if len(lines) > available {
+		lines = tview.WordWrap(body, columns)
+	}
+	if len(lines) > available {
+		// Replace the final statistics line with a complete elapsed time rather
+		// than cutting a label off from its value on short terminals.
+		lines = tview.WordWrap(strings.Join(parts[:len(parts)-1], "\n"), columns)
+		clock := formatBackupProgressDuration(elapsed)
+		lines = append(lines[:min(len(lines), available-1)], footerTextThatFits(columns, "elapsed "+clock, clock))
+	}
+	return strings.Join(lines, "\n") + "\nEsc cancels"
 }
 
-func renderProfilerProgress(progress profiler.Progress, elapsed, rowElapsed time.Duration, width int) string {
-	width = max(width, 6)
+func profilerProgressLines(progress profiler.Progress, elapsed, rowElapsed time.Duration, width int) []string {
+	width = max(width, 4)
 	percent := max(0, min(progress.Percent, 100))
 	filled := int(math.Round(float64(percent) / 100 * float64(width)))
 	bar := make([]byte, width)
@@ -1387,9 +1431,13 @@ func renderProfilerProgress(progress profiler.Progress, elapsed, rowElapsed time
 	if table == "" {
 		table = "database"
 	}
-	position := ""
 	if progress.TableIndex > 0 && progress.TableCount > 0 {
-		position = fmt.Sprintf("table %d/%d · ", progress.TableIndex, progress.TableCount)
+		position := fmt.Sprintf("%d/%d", progress.TableIndex, progress.TableCount)
+		if width < 11 {
+			table = position
+		} else {
+			table = "table " + position + " · " + table
+		}
 	} else if progress.TableCount > 0 {
 		table = fmt.Sprintf("%d tables", progress.TableCount)
 	}
@@ -1416,9 +1464,9 @@ func renderProfilerProgress(progress profiler.Progress, elapsed, rowElapsed time
 		}
 	}
 	// Checking an image or reducing a journal has no known denominator.
-	lines := []string{tview.Escape(phase), tview.Escape(position + table)}
+	lines := []string{tview.Escape(phase), tview.Escape(table)}
 	if progress.TableIndex > 0 || progress.Percent > 0 {
 		lines = append(lines, fmt.Sprintf("|%s|  %s", bar, percentLabel))
 	}
-	return strings.Join(append(lines, strings.Join(statistics, "  •  ")), "\n")
+	return append(lines, strings.Join(statistics, "  •  "))
 }

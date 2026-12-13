@@ -78,12 +78,15 @@ Each SQLite file had 100 tables named `tbl0000` through `tbl0099`, each with `(i
 | Path | Three runs (ms) | Median (ms) |
 | --- | --- | ---: |
 | TUI, `3931e16` | 6,104 / 10,216 / 9,654 | 9,654 |
-| TUI, coalesced progress | 87 / 81 / 82 | 82 |
+| TUI, coalesced progress (`b5ccc51`) | 87 / 81 / 82 | 82 |
+| TUI, coalesced progress with elapsed clock | 87 / 84 / 87 | 87 |
 | CLI, `3931e16`, fresh `backup compare --rows` process | 82 / 91 / 82 | 82 |
 
-The old worker waited for the terminal while holding a catalog transaction. The three runs showed 355–480 distinct progress states. The new worker keeps one latest sample and schedules at most one pending redraw per operation, 100 ms apart. A fast comparison goes straight to the report. This measures a rendering bottleneck on a many-table fixture, not a faster database scan. CLI time includes process startup and JSONL output; the TUI saves a persistent report.
+The old worker waited for the terminal while holding a catalog transaction. The three runs showed 355–480 distinct progress states. The new worker keeps one latest sample. A separate timer allows at most one pending redraw per operation, at least 100 ms apart. When checking or decrypting a file produces no new samples, the elapsed clock still updates about once a second. A fast comparison goes straight to the report. This measures a rendering bottleneck on a many-table fixture, not a faster database scan. CLI time includes process startup and JSONL output; the TUI saves a persistent report.
 
-Both builds used byte-identical inputs. Checked every saved table name, ID, changed column and before/after value, both SHA-256 digests, catalog integrity and empty staging. A 60×16 run with 1,000 tables kept both paths visible at confirmation and saved 1,000 correct updates. Cancelling during comparison of 4,000 tables at 80×24 left the catalog and staging empty. In a shorter 1,500-table run the operation finished before cancellation took effect; the complete report remained available with all 1,500 changes.
+All three builds used byte-identical inputs. Checked every saved table name, ID, changed column and before/after value, both SHA-256 digests, catalog integrity and empty staging. A 60×16 run with 1,000 tables kept both paths visible at confirmation and saved 1,000 correct updates. Cancelling during comparison of 4,000 tables at 80×24 left the catalog and staging empty. In a shorter 1,500-table run the operation finished before cancellation took effect; the complete report remained available with all 1,500 changes.
+
+At 40×12, tabbing to Compare originally scrolled both names and the local-storage notice out of view. After tightening the form and progress display, repeated the 4,000-table run to completion at that size. Checked both filenames, local-save and no-restore notices, table position, percentage, elapsed time and cancel key, then opened a changed row, inspected the full cell and reopened the saved report. Verified all 4,000 changes independently in the catalog. Long paths still scroll within their fields.
 
 ### Turso and D1: verify the fields, not just totals
 
