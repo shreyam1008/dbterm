@@ -6,166 +6,103 @@ export interface Props {
 const { class: className = "" } = Astro.props;
 ---
 
-<div
+<dbterm-shader
   class:list={["shader-field", className]}
   data-shader-field
   aria-hidden="true"
-></div>
+></dbterm-shader>
 
 <script>
-  import {
-    ShaderFitOptions,
-    ShaderMount,
-    getShaderColorFromString,
-    neuroNoiseFragmentShader,
-  } from "@paper-design/shaders";
-
-  interface NetworkInformationLike {
-    saveData?: boolean;
-  }
-
   interface NavigatorWithHints extends Navigator {
-    connection?: NetworkInformationLike;
+    connection?: EventTarget & { saveData?: boolean };
     deviceMemory?: number;
   }
 
-  const active = new Map<HTMLElement, ShaderMount>();
+  class HeroField extends HTMLElement {
+    private controller?: AbortController;
 
-  const isDark = () => {
-    const root = document.documentElement;
-    return root.dataset.theme === "dark" || root.classList.contains("dark");
-  };
+    connectedCallback() {
+      const { connection, deviceMemory, hardwareConcurrency } = navigator as NavigatorWithHints;
+      if ((deviceMemory ?? Infinity) <= 2 || hardwareConcurrency <= 2 ||
+          !window.IntersectionObserver || !window.ResizeObserver || !window.WebGL2RenderingContext) return;
 
-  const sizingUniforms = {
-    u_fit: ShaderFitOptions.none,
-    u_scale: 1.08,
-    u_rotation: -7,
-    u_originX: 0.5,
-    u_originY: 0.5,
-    u_offsetX: 0.18,
-    u_offsetY: -0.08,
-    u_worldWidth: 0,
-    u_worldHeight: 0,
-  };
-
-  const themeUniforms = () =>
-    isDark()
-      ? {
-          u_colorFront: getShaderColorFromString("rgba(126, 211, 150, 0.32)"),
-          u_colorMid: getShaderColorFromString("rgba(238, 171, 108, 0.2)"),
-          u_colorBack: getShaderColorFromString("rgba(9, 18, 13, 0)"),
-          u_brightness: 0.42,
-          u_contrast: 0.58,
-        }
-      : {
-          u_colorFront: getShaderColorFromString("rgba(26, 112, 72, 0.28)"),
-          u_colorMid: getShaderColorFromString("rgba(207, 118, 67, 0.18)"),
-          u_colorBack: getShaderColorFromString("rgba(248, 246, 238, 0)"),
-          u_brightness: 0.34,
-          u_contrast: 0.62,
-        };
-
-  function shouldUseShader() {
-    const navigatorHints = navigator as NavigatorWithHints;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const compactViewport = window.matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-    const lowPower =
-      (navigatorHints.deviceMemory !== undefined && navigatorHints.deviceMemory <= 2) ||
-      (navigator.hardwareConcurrency !== undefined && navigator.hardwareConcurrency <= 2);
-
-    return !(
-      reducedMotion ||
-      compactViewport ||
-      lowPower ||
-      navigatorHints.connection?.saveData
-    );
-  }
-
-  function mountShader(element: HTMLElement) {
-    if (active.has(element) || !shouldUseShader()) return;
-
-    try {
-      const mount = new ShaderMount(
-        element,
-        neuroNoiseFragmentShader,
-        { ...sizingUniforms, ...themeUniforms() },
-        {
-          alpha: true,
-          antialias: false,
-          depth: false,
-          stencil: false,
-          premultipliedAlpha: true,
-          powerPreference: "low-power",
-        },
-        0.12,
-        1600,
-        0.75,
-        480_000,
+      const controller = new AbortController();
+      this.controller = controller;
+      const { signal } = controller;
+      const useCSS = matchMedia(
+        "(max-width: 760px), (pointer: coarse), (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active)",
       );
-      active.set(element, mount);
-      element.dataset.shaderReady = "true";
-    } catch {
-      // The layered CSS background remains when WebGL2 is unavailable.
-      element.dataset.shaderReady = "fallback";
+      let field: ReturnType<typeof import("../lib/heroShader").createHeroShader> | undefined;
+      let activated = false;
+      let visible = false;
+      let loading = false;
+      const allowed = () => !signal.aborted && !useCSS.matches && !connection?.saveData;
+      const playing = () => allowed() && activated && visible && !document.hidden;
+      const dispose = () => {
+        field?.dispose();
+        field = undefined;
+        delete this.dataset.shaderReady;
+      };
+      const fallback = () => {
+        if (signal.aborted) return;
+        controller.abort();
+        // The library inserts its canvas before requesting a WebGL context.
+        this.replaceChildren();
+        this.dataset.shaderReady = "fallback";
+      };
+      const update = async () => {
+        if (!allowed()) return dispose();
+        if (!playing()) return field?.pause();
+        if (field) return field.play();
+        if (loading) return;
+        loading = true;
+        try {
+          const { createHeroShader } = await import("../lib/heroShader");
+          // Preferences, visibility or the page itself can change during fetch.
+          if (!playing()) return;
+          field = createHeroShader(this, fallback);
+          field.play();
+          this.dataset.shaderReady = "true";
+        } catch {
+          fallback();
+        } finally {
+          loading = false;
+        }
+      };
+
+      const observer = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        update();
+      });
+      observer.observe(this);
+      document.addEventListener("visibilitychange", update, { signal });
+      useCSS.addEventListener("change", update, { signal });
+      connection?.addEventListener?.("change", update, { signal });
+
+      // Paint the CSS immediately. Keep the shader out of the initial download.
+      const activate = () => {
+        if (activated) return;
+        activated = true;
+        window.clearTimeout(timer);
+        update();
+      };
+      const timer = window.setTimeout(activate, 5_000);
+      for (const event of ["pointermove", "pointerdown", "keydown"]) {
+        window.addEventListener(event, activate, { once: true, passive: true, signal });
+      }
+      signal.addEventListener("abort", () => {
+        window.clearTimeout(timer);
+        observer.disconnect();
+        dispose();
+      });
+    }
+
+    disconnectedCallback() {
+      this.controller?.abort();
     }
   }
 
-  function initialize() {
-    document.querySelectorAll<HTMLElement>("[data-shader-field]").forEach(mountShader);
-  }
-
-  let idleTimer = 0;
-
-  function scheduleInitialize() {
-    const activate = () => {
-      window.clearTimeout(idleTimer);
-      initialize();
-    };
-
-    // The CSS field paints immediately. WebGL joins after real user intent, or
-    // well after the critical rendering path on an untouched page.
-    window.addEventListener("pointermove", activate, { once: true, passive: true });
-    window.addEventListener("pointerdown", activate, { once: true, passive: true });
-    window.addEventListener("keydown", activate, { once: true });
-    idleTimer = window.setTimeout(() => {
-      if ("requestIdleCallback" in window) {
-        window.requestIdleCallback(initialize, { timeout: 2_000 });
-      } else {
-        initialize();
-      }
-    }, 5_000);
-  }
-
-  function updateTheme() {
-    active.forEach((mount) => mount.setUniforms(themeUniforms()));
-  }
-
-  function dispose() {
-    active.forEach((mount, element) => {
-      mount.dispose();
-      delete element.dataset.shaderReady;
-    });
-    active.clear();
-  }
-
-  scheduleInitialize();
-
-  const themeObserver = new MutationObserver(updateTheme);
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class", "data-theme"],
-  });
-
-  document.addEventListener("astro:page-load", scheduleInitialize);
-  document.addEventListener(
-    "astro:before-swap",
-    () => {
-      themeObserver.disconnect();
-      window.clearTimeout(idleTimer);
-      dispose();
-    },
-    { once: true },
-  );
+  customElements.define("dbterm-shader", HeroField);
 </script>
 
 <style>
