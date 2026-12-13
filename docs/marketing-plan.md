@@ -34,14 +34,14 @@ Why this choice:
 
 ### What is missing or underdeveloped
 
-- Comparable Web and Image measurements after the new tour is published. Search Console previously discovered eight pages; verify Bing separately.
+- Comparable Web and Image measurements after the 13 December tour deployment. Search Console previously discovered eight pages; verify Bing separately.
 - A stable acquisition baseline: track non-branded impressions, clicks, referral sources and release asset downloads separately. Downloads include automated activity.
-- The [social preview](../site/public/media/dbterm-terminal-database-explorer.png) is verified on GitHub. Check the public website's sharing metadata after deployment. A current short demo GIF is still pending.
+- The [social preview](../site/public/media/dbterm-terminal-database-explorer.png) is verified on GitHub and the public website. A current short demo GIF is still pending.
 - High-intent, problem-solving guides for individual workflows. The site explains features well, but has little content matching searches such as “backup remote PostgreSQL to local folder” or “terminal MySQL client list all databases.”
 - Keep existing directory listings and the [portfolio case study](https://shreyam1008.com.np/log/building-dbterm/) aligned with released features.
 - Testimonials or attributable user quotes. Do not manufacture ratings or reviews for structured data.
 
-On 13 December the live title was “dbterm — Terminal SQL Client and Database Browser.” The proposed title is “dbterm — Terminal Database Explorer & SQL Client.” Verify the deployed page before requesting a recrawl. Google chooses when and how to refresh title links and snippets.
+On 13 December the live title changed from “dbterm — Terminal SQL Client and Database Browser” to “dbterm — Terminal Database Explorer & SQL Client.” Google chooses when and how to refresh title links and snippets.
 
 ## Positioning that should remain consistent
 

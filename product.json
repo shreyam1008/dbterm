@@ -54,29 +54,29 @@
       "channel": "Homebrew tap",
       "status": "live",
       "url": "https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb",
-      "version": "0.13.0",
-      "verifiedAt": "2026-12-06"
+      "version": "0.14.0",
+      "verifiedAt": "2026-12-13"
     },
     {
       "channel": "Scoop bucket",
       "status": "live",
       "url": "https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json",
-      "version": "0.13.0",
-      "verifiedAt": "2026-12-06"
+      "version": "0.14.0",
+      "verifiedAt": "2026-12-13"
     },
     {
       "channel": "WinGet",
       "status": "live",
       "url": "https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm",
       "version": "0.13.0",
-      "verifiedAt": "2026-12-06"
+      "verifiedAt": "2026-12-13"
     },
     {
       "channel": "Microsoft Store listing",
       "status": "live",
       "url": "https://apps.microsoft.com/detail/9P0RG2ZJ47M8",
       "version": "0.11.1.0",
-      "verifiedAt": "2026-12-06"
+      "verifiedAt": "2026-12-13"
     }
   ]
 }

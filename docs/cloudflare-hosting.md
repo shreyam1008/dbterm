@@ -52,7 +52,18 @@ In a separate local simulation, the production Rocket Loader script ran on
 transformed development HTML. The viewer opened, wrapped in both directions,
 decoded the next image and restored focus on Escape on the homepage, Features
 and Backup. With scripts disabled, the link still opened the full-size PNG.
-Repeat this on the public tour after deployment.
+
+The [Arun website workflow](https://github.com/shreyam1008/dbterm/actions/runs/49131709554)
+published `f4219e7` as `dc31f86` on top of the signed APT commit `1e81486`.
+[Cloudflare](https://github.com/shreyam1008/dbterm/runs/151136450251) and
+[GitHub Pages](https://github.com/shreyam1008/dbterm/actions/runs/49131767851)
+both deployed it. `verify:live` passed for the eight HTML pages, 37 PNGs,
+sitemap, crawler policy, product data and Markdown. In Chrome, the public
+background animated before SQLite loaded and paused offscreen. The demo
+returned `नेपाल` and ten orders, rejected a delete and still counted ten.
+The gallery opened and wrapped in both directions on Home (1440 px),
+Features (390 px) and Backup (320 px), decoded the images and returned
+focus on Escape. The direct full-size link worked without JavaScript.
 
 GitHub's separate Pages API reported `errored`, `https_enforced: false` and
 a `bad_authz` certificate expired on 14 November. The legacy `github.io/dbterm/features/`

@@ -1,6 +1,6 @@
 # Maintainer: Shreyam Adhikari <shreyam1008@gmail.com>
 pkgname=dbterm-bin
-pkgver=0.8.0
+pkgver=0.14.0
 pkgrel=1
 pkgdesc="Keyboard-first terminal database client for PostgreSQL, MySQL, SQLite, Turso, and Cloudflare D1"
 arch=('x86_64' 'aarch64')
@@ -15,8 +15,8 @@ source_x86_64=("dbterm-linux-amd64::https://github.com/shreyam1008/dbterm/releas
 source_aarch64=("dbterm-linux-arm64::https://github.com/shreyam1008/dbterm/releases/download/v${pkgver}/dbterm-linux-arm64")
 
 sha256sums=('a98cfa788e15cae19c08dad8d612c12f21f755d4ea2289b48e4d47ad236664f2')
-sha256sums_x86_64=('ffc2bca1ee6e4f51c8b7ec9664297af5bb9a2674a613d023bed767afca818b7e')
-sha256sums_aarch64=('285d907ec32470028be48046e37c94b8bdaee4cf1099370b67969b36bc0275dd')
+sha256sums_x86_64=('d2a6a4c20234aa25acb1adf804239ac9a9c94c1eb0b234bb1ab6361aacb37e32')
+sha256sums_aarch64=('b38562c54babf759e10ef9c58cf2a276f34a72c40189abd376a21a251bf72a1b')
 
 package() {
     cd "$srcdir"
@@ -41,7 +41,7 @@ package() {
 #      makepkg --printsrcinfo > .SRCINFO
 # 6. Commit and push:
 #      git add PKGBUILD .SRCINFO
-#      git commit -m "Initial release v0.8.0"
+#      git commit -m "Package dbterm v0.14.0"
 #      git push
 # 7. Test install before pushing:
 #      makepkg -si
