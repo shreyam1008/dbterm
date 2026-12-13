@@ -9,6 +9,7 @@ export const staticDocument = (body: string, contentType: string) =>
 const readmeLinkTargets = new Map([
   ["docs/apt-signing.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md"],
   ["docs/reviews/read-only-workbench.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md"],
+  ["docs/reviews/sqlite-playground.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/sqlite-playground.md"],
   ["docs/reviews/terminal-explorer.md", "https://dbterm.shreyam1008.com.np/comparison.md"],
   [
     "docs/reviews/assets/workbench-after-120x34.png",

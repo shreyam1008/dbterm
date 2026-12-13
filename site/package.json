@@ -14,13 +14,16 @@
     "preview": "astro preview",
     "check": "astro check",
     "verify:discovery": "bun run scripts/verify-discovery.mjs",
+    "verify:playground": "bun run scripts/verify-playground.mjs",
+    "verify:browser": "node scripts/verify-playground-browser.mjs",
     "verify:live": "bun run scripts/verify-discovery.mjs --live",
-    "verify": "bun run check && bun run build && bun run verify:discovery"
+    "verify": "bun run check && bun run build && bun run verify:discovery && bun run verify:playground"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.10",
     "@tailwindcss/vite": "4.3.3",
     "astro": "7.2.0",
+    "playwright-core": "1.65.2",
     "tailwindcss": "4.3.3",
     "typescript": "6.0.3",
     "vite": "8.2.1"

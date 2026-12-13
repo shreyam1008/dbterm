@@ -1,616 +1,185 @@
 ---
 import { currentRelease } from "../lib/release";
+import "../styles/playground.css";
+
+const shortcuts = [
+  ["Tab / Shift+Tab", "Cycle panels. Esc leaves the grid, then the demo."],
+  ["Alt+T / Q / R", "Focus Tables, Query or Results. Use Tab if Option types a character."],
+  ["Ctrl+P", "Find a command, table, column or saved query."],
+  ["← / → in Tables", "Collapse or expand columns. Type to find a table."],
+  ["Space / Alt+M", "Pin a table or inspect its schema."],
+  ["↑ from row 1", "Select the header. Type to find a column."],
+  ["F → Enter", "Follow a declared key. Repeat to build a chain."],
+  ["F → V", "Find the same value in same-named columns."],
+  ["Backspace", "Return one hop, including filters, page and cursor."],
+  ["Enter", "Inspect a row. ↑/↓ field, P/N row, F format JSON."],
+  ["C / Shift+C", "Copy a complete value or column name."],
+  ["/ or V", "Filter a column or use the clipboard value."],
+  ["Ctrl+F · n / N", "Find text in loaded cells; next or previous match."],
+  ["Space → ↓ → D", "Mark a row and compare with another."],
+  ["Alt+A / Alt+C", "Mark the page or clear marks."],
+  ["Y / Alt+E", "Copy JSON, CSV or Markdown, or export CSV."],
+  ["S / A", "Sort by this column or save the page’s current fit."],
+  ["+ / − / 0", "Widen, narrow or reset widths. > and < resize all."],
+  ["PgUp / PgDn", "Page through a table. Home/End jump to first/last."],
+  ["Alt+F / F5", "Expand Results or reload the table."],
+  ["Enter in Query", "Run one read. Shift+Enter adds a line."],
+  ["Ctrl+Space", "Suggest SQL, tables and columns."],
+  ["F2 / F3 / F4", "New, next or close draft. Shift+F3 goes back."],
+  ["F6 / F7", "Run the selection or explain a read query."],
+  ["F8 / Alt+Y", "Toggle a favorite or recall saved and recent SQL."]
+];
 ---
 
-<section
-  class="dbt-demo"
-  id="playground"
-  data-dbt-playground
-  aria-labelledby="playground-title"
-  aria-busy="false"
-  tabindex="-1"
->
+<section id="playground" class="dbt-demo" data-dbt-playground aria-labelledby="playground-title" tabindex="-1">
   <header class="demo-intro">
     <div>
-      <p>Browser demo</p>
+      <p class="eyebrow">Interactive SQLite demo</p>
       <h2 id="playground-title">Try dbterm.</h2>
     </div>
-    <div class="demo-intro-copy">
-      <p>Real read-only SQLite. The same workspace and core keys as dbterm.</p>
-      <span>Press Ctrl+P anywhere on this page, or click inside for contextual keys.</span>
-    </div>
+    <p>
+      Who placed order <strong>1041</strong>? On <strong>customer_id 201</strong>, choose <strong>Related</strong> or press <kbd>F</kbd> then <kbd>Enter</kbd>.
+      Repeat on the customer’s ID to see their orders. <kbd>Backspace</kbd> retraces each hop.
+    </p>
   </header>
 
-  <div class="demo-browser-bar">
-    <span><i aria-hidden="true"></i> sample SQLite session · data stays in this browser</span>
-    <button type="button" data-demo-reset><span aria-hidden="true">↻</span> Reset sample</button>
+  <noscript>Enable JavaScript for SQLite, or <a href="#quick-tour">follow the same order in the screenshot tour</a>.</noscript>
+  <div class="demo-examples" aria-label="Sample workflows">
+    <button type="button" data-example="related">Follow a foreign key <span aria-hidden="true">→</span></button>
+    <button type="button" data-example="compare">Compare two orders</button>
+    <button type="button" data-example="json">Inspect shipment JSON</button>
+    <button type="button" data-example="query">Try a query</button>
+    <button type="button" data-demo-reset title="Reset the sample and clear drafts, history and favorites">↻ Reset</button>
   </div>
 
-  <div class="demo-terminal" data-demo-terminal data-focus="tables">
-    <div class="demo-terminal-titlebar" aria-hidden="true">
-      <span>dbterm 132×40</span>
-      <span>{currentRelease.label}</span>
+  <div class="demo-terminal" data-demo-terminal data-focus="results">
+    <div class="demo-top">
+      <b>dbterm</b>
+      <span data-demo-engine data-state="idle">SQLite</span>
+      <strong>Trailhead Supply</strong>
+      <span class="demo-guard">Read-only</span>
+      <button type="button" data-action="palette" data-demo-open-palette><kbd>Ctrl+P</kbd> Palette</button>
+      <button type="button" data-action="help" data-demo-open-help><kbd>Alt+H</kbd> Guide</button>
     </div>
-
     <div class="demo-workspace" data-demo-workspace>
-      <aside
-        class="demo-panel demo-tables-panel"
-        data-demo-panel="tables"
-        data-active="true"
-        aria-label="Sample database tables"
-        tabindex="0"
-      >
-        <div class="demo-panel-title">
-          <span aria-hidden="true">📚</span>
-          <span data-demo-tables-title>Tables (4)</span>
-          <em>(Alt+T)</em>
+      <aside class="demo-panel demo-tables" data-demo-panel="tables" aria-label="Sample database objects">
+        <div class="demo-line">
+          <button type="button" data-action="tables" aria-controls="demo-objects" data-demo-tables-title>Tables</button>
+          <button type="button" data-action="schema"><kbd>Alt+M</kbd> Schema</button>
         </div>
-        <div class="demo-table-list" role="listbox" aria-label="Tables">
-          <button type="button" role="option" data-demo-table="users" aria-selected="true" tabindex="0">
-            <span data-demo-table-label>users</span><small data-demo-table-count="users">8</small>
-          </button>
-          <button type="button" role="option" data-demo-table="orders" aria-selected="false" tabindex="-1">
-            <span data-demo-table-label>orders</span><small data-demo-table-count="orders">10</small>
-          </button>
-          <button type="button" role="option" data-demo-table="payments" aria-selected="false" tabindex="-1">
-            <span data-demo-table-label>payments</span><small data-demo-table-count="payments">10</small>
-          </button>
-          <button type="button" role="option" data-demo-table="products" aria-selected="false" tabindex="-1">
-            <span data-demo-table-label>products</span><small data-demo-table-count="products">6</small>
-          </button>
-        </div>
+        <div id="demo-objects" data-demo-objects role="group" aria-label="Tables and views"></div>
+        <div class="demo-tree-tip">← → Schema · Space Pin</div>
       </aside>
-
-      <div class="demo-right">
-        <section class="demo-panel demo-query-panel" data-demo-panel="query" data-active="false" aria-labelledby="demo-query-title">
-          <div class="demo-panel-title">
-            <span aria-hidden="true">📝</span>
-            <span id="demo-query-title">Query</span>
-            <em>(Alt+Q)</em>
+      <section class="demo-panel demo-query" data-demo-panel="query" aria-label="SQL editor">
+        <div class="demo-line">
+          <div data-demo-drafts aria-label="Query drafts"></div>
+          <button type="button" data-action="new" title="New draft (F2)" aria-label="New SQL draft">+</button>
+          <button type="button" data-action="history" title="Favorites and recent SQL (Alt+Y)">History</button>
+          <button type="button" data-action="plan"><kbd>F7</kbd> Plan</button>
+          <button type="button" data-action="run" data-demo-run><kbd>Enter</kbd> Run ▶</button>
+        </div>
+        <div data-demo-inputs>
+          <textarea aria-label="SQL query" data-demo-editor spellcheck="false" autocapitalize="off" autocomplete="off"
+            placeholder="Write SQL here · Enter to run · Ctrl+Space for ideas"></textarea>
+        </div>
+        <div data-demo-suggestions hidden></div>
+      </section>
+      <section class="demo-panel demo-results" data-demo-panel="results" aria-label="Results" tabindex="-1">
+        <div class="demo-line demo-scope">
+          <span data-demo-results-title>Results</span>
+          <button type="button" data-action="clear" data-demo-filter-chip title="Clear all filters (Esc)" hidden></button>
+          <span data-demo-row-count></span>
+          <span data-demo-duration></span>
+        </div>
+        <div class="demo-path" data-demo-path hidden></div>
+        <div class="demo-actions">
+          <button type="button" data-action="related" data-demo-related><kbd>F</kbd> Related</button>
+          <button type="button" data-action="back" data-demo-back disabled><kbd>⌫</kbd> Back</button>
+          <button type="button" data-action="inspect"><kbd>Enter</kbd> Inspect</button>
+          <button type="button" data-action="filter" data-demo-open-filter><kbd>/</kbd> Filter</button>
+          <button type="button" data-action="find"><kbd>Ctrl+F</kbd> Find</button>
+          <button type="button" data-action="sort"><kbd>S</kbd> Sort</button>
+          <button type="button" data-action="mark"><kbd>Space</kbd> Mark</button>
+          <button type="button" data-action="compare"><kbd>D</kbd> Compare</button>
+          <button type="button" data-action="copyRows"><kbd>Y</kbd> Copy rows</button>
+          <button type="button" data-action="export" data-demo-export><kbd>Alt+E</kbd> CSV</button>
+        </div>
+        <div data-demo-empty>
+          <div>
+            <strong data-demo-empty-title>SQLite is standing by</strong>
+            <p data-demo-empty-message>Opening order 1041…</p>
           </div>
-          <label class="sr-only" for="dbterm-demo-query">SQL query</label>
-          <textarea
-            id="dbterm-demo-query"
-            data-demo-editor
-            spellcheck="false"
-            autocapitalize="off"
-            autocomplete="off"
-            placeholder="Write SQL here — Enter to run, Shift+Enter for newline"
-          ></textarea>
-        </section>
-
-        <section class="demo-panel demo-results-panel" data-demo-panel="results" data-active="false" aria-labelledby="demo-results-title" tabindex="-1">
-          <div class="demo-panel-title demo-results-title">
-            <span aria-hidden="true">📊</span>
-            <span id="demo-results-title" data-demo-results-title>Results</span>
-            <span class="demo-filter-chip" data-demo-filter-chip hidden>
-              <span data-demo-filter-text></span>
-              <button type="button" data-demo-clear-filter aria-label="Clear all result filters">×</button>
-            </span>
+          <button type="button" data-demo-dismiss-error hidden>Dismiss ×</button>
+        </div>
+        <div class="demo-scroller" data-demo-result-scroller>
+          <table data-demo-result-table hidden>
+            <caption class="sr-only">SQLite results. Use arrows to move and F for related rows.</caption>
+            <thead data-demo-result-head></thead>
+            <tbody data-demo-result-body></tbody>
+          </table>
+        </div>
+        <div class="demo-line demo-grid-footer">
+          <span data-demo-position></span>
+          <div data-demo-pagination hidden>
+            <button type="button" data-action="previous" aria-label="Previous page" title="Previous page (PgUp)">‹</button>
+            <span data-demo-page></span>
+            <button type="button" data-action="next" aria-label="Next page" title="Next page (PgDn)">›</button>
           </div>
-
-          <div class="demo-result-scroller" data-demo-result-scroller>
-            <table class="demo-result-table" data-demo-result-table hidden>
-              <caption class="sr-only">SQLite query results. Select a cell with the arrow keys.</caption>
-              <thead data-demo-result-head></thead>
-              <tbody data-demo-result-body></tbody>
-            </table>
-            <div class="demo-empty" data-demo-empty>
-              <strong data-demo-empty-title>SQLite is standing by</strong>
-              <p data-demo-empty-message>Opening the users table…</p>
-            </div>
-          </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
-
-    <div class="demo-statusbar">
-      <span class="demo-engine" data-demo-engine data-state="idle">
-        <b>◆ SQLite</b><i aria-hidden="true"></i><span data-demo-engine-label>starting</span>
-      </span>
-      <span>🔌 local-demo</span>
-      <span>4 tables</span>
-      <span data-demo-row-count>— rows</span>
-      <span data-demo-duration>— ms</span>
-      <span data-demo-engine-version hidden>SQLite WASM</span>
-      <span data-demo-sort-status>sort: none</span>
-      <button type="button" data-demo-run><kbd>Enter</kbd> Run ▶</button>
-      <button type="button" data-demo-open-palette><kbd>Ctrl+P</kbd> Palette</button>
-      <button type="button" data-demo-open-help><kbd>Alt+H</kbd> Guide</button>
-      <span class="demo-live" data-demo-status role="status" aria-live="polite">Tables focused · Space pin/unpin · type to find</span>
+    <div class="demo-bottom">
+      <span data-demo-status role="status" aria-live="polite">Select a cell · F Related · Enter Inspect · / Filter · Esc Tables</span>
+      <button type="button" data-action="expand"><kbd>Alt+F</kbd> <span data-demo-expand>Expand</span></button>
     </div>
-
-    <div class="demo-loading" data-demo-loading hidden aria-hidden="true">
-      <div>
-        <strong><span aria-hidden="true">↻</span> <span data-demo-loading-title>Loading…</span></strong>
-        <p data-demo-loading-message>Press Esc to cancel.</p>
-      </div>
+    <div data-demo-loading hidden>
+      <span>Opening SQLite in this browser…</span>
+      <button type="button" data-action="cancel"><kbd>Esc</kbd> Cancel</button>
     </div>
   </div>
+  <div class="demo-aftercare">
+    <span>Read-only SQLite · 100 rows per page · Reset or reload clears drafts, history and favorites.</span>
+    <a href="#quick-tour">See the terminal in {currentRelease.label} →</a>
+  </div>
 
-  <p class="demo-aftercare">
-    Try <kbd>Space</kbd> to pin a table, <kbd>Ctrl P</kbd>, table type-ahead, <kbd>/</kbd>, <kbd>C</kbd>, <kbd>V</kbd>, <kbd>F</kbd>, and <kbd>Backspace</kbd>.
-    <a href="./guide/">All shortcuts →</a>
-  </p>
-
-  <dialog class="demo-dialog demo-palette" data-demo-palette-dialog aria-labelledby="demo-palette-title">
-    <div class="demo-modal-shell">
-      <label class="demo-search-frame">
-        <span id="demo-palette-title">Command &amp; Object Palette <em>(Ctrl+P)</em></span>
-        <span class="demo-search-row"><b>Search</b><input data-demo-palette-input type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="demo-palette-listbox" placeholder="commands, tables, and workflows…" autocomplete="off" /></span>
-      </label>
-      <section class="demo-modal-panel demo-matches-panel" aria-label="Command matches">
-        <h3>Matches</h3>
-        <div class="demo-palette-list" id="demo-palette-listbox" data-demo-palette-list role="listbox"></div>
-      </section>
-      <section class="demo-modal-panel demo-selected-panel" aria-label="Selected command details">
-        <h3>Selected Item</h3>
-        <div data-demo-palette-detail></div>
-      </section>
-      <footer><kbd>Type</kbd> Search <i>│</i> <kbd>↑/↓</kbd> Navigate <i>│</i> <kbd>Enter</kbd> Open <i>│</i> <kbd>Esc</kbd> Close</footer>
-    </div>
+  <dialog data-demo-help-dialog aria-labelledby="demo-help-title">
+    <header><h3 id="demo-help-title">Browser shortcuts</h3><button type="button" data-close>Close ×</button></header>
+    <dl class="demo-guide">
+      {shortcuts.map(([key, label]) => <div><dt><kbd>{key}</kbd></dt><dd>{label}</dd></div>)}
+    </dl>
+    <footer>One SQLite read at a time. The installed app adds saved connections, checkpoints, backups and recovery.</footer>
   </dialog>
 
-  <dialog class="demo-dialog demo-filter-dialog" data-demo-filter-dialog aria-labelledby="demo-filter-title">
-    <form class="demo-modal-shell" data-demo-filter-form>
-      <section class="demo-filter-frame">
-        <h3 id="demo-filter-title" data-demo-filter-title>📊 Filters</h3>
-        <label><span>Value</span><input data-demo-filter-value type="text" placeholder="type a comparison value" autocomplete="off" /></label>
-        <label><span>Operator</span><select data-demo-filter-operator>
-          <option value="equals">=</option>
-          <option value="not-equals">!=</option>
-          <option value="greater">&gt;</option>
-          <option value="greater-equal">&gt;=</option>
-          <option value="less">&lt;</option>
-          <option value="less-equal">&lt;=</option>
-          <option value="contains">contains</option>
-          <option value="starts">starts-with</option>
-          <option value="is-null">IS NULL</option>
-          <option value="is-not-null">IS NOT NULL</option>
-        </select></label>
-        <label class="sr-only"><span>Column</span><select data-demo-filter-column></select></label>
-        <div class="demo-filter-actions">
-          <button type="submit">Apply</button>
-          <button type="button" data-demo-filter-add>Add AND</button>
-          <button type="button" data-demo-filter-clipboard>Use Clipboard</button>
-          <button type="button" data-demo-filter-remove>Remove Last</button>
-          <button type="button" data-demo-filter-reset>Clear All</button>
-          <button type="button" data-demo-filter-close>Cancel</button>
-        </div>
-      </section>
-      <div class="demo-active-filters" data-demo-active-filters>Active filters: none</div>
-      <footer><kbd>Enter</kbd> Apply <i>│</i> <kbd>Tab / Shift+Tab</kbd> Move <i>│</i> <kbd>Esc</kbd> Cancel</footer>
+  <dialog data-demo-filter-dialog aria-labelledby="demo-filter-title">
+    <header><h3 id="demo-filter-title">Filter column</h3><button type="button" data-close>Cancel ×</button></header>
+    <form data-demo-filter-form>
+      <label>Column<select data-demo-filter-column></select></label>
+      <label>Operator<select data-demo-filter-operator>
+        {["=", "!=", ">", ">=", "<", "<=", "contains", "starts with", "IS NULL", "IS NOT NULL"].map(op => <option>{op}</option>)}
+      </select></label>
+      <label>Value<input type="text" data-demo-filter-value autocomplete="off" maxlength="4000" /></label>
+      <div class="demo-options">
+        <button type="submit" value="apply">Apply</button>
+        <button type="submit" value="add">Add AND</button>
+        <button type="submit" value="paste">Paste</button>
+        <button type="submit" value="undo">Remove last</button>
+        <button type="submit" value="clear">Clear all</button>
+      </div>
+      <p data-demo-active-filters></p>
     </form>
   </dialog>
 
-  <dialog class="demo-dialog demo-help-dialog" data-demo-help-dialog aria-labelledby="demo-help-title">
-    <div class="demo-modal-shell">
-      <section class="demo-help-frame">
-        <div class="demo-help-heading"><h3 id="demo-help-title">❓ Guide &amp; SQL Reference</h3><button type="button" data-demo-help-close aria-label="Close guide">×</button></div>
-        <div class="demo-help-grid">
-          <div><kbd>Tab</kbd><span>Cycle Tables → Query → Results</span></div>
-          <div><kbd>Alt+T/Q/R</kbd><span>Focus a panel</span></div>
-          <div><kbd>Enter</kbd><span>Run SQL / open row details</span></div>
-          <div><kbd>Shift+Enter</kbd><span>New query line</span></div>
-          <div><kbd>Ctrl+P</kbd><span>Command &amp; object palette</span></div>
-          <div><kbd>Space (Tables)</kbd><span>Pin / unpin highlighted table</span></div>
-          <div><kbd>/</kbd><span>Filter selected column</span></div>
-          <div><kbd>C / V</kbd><span>Copy cell / filter by clipboard</span></div>
-          <div><kbd>F / Backspace</kbd><span>Explore related rows / return</span></div>
-          <div><kbd>S</kbd><span>Sort selected column</span></div>
-          <div><kbd>Alt+E</kbd><span>Export visible rows to CSV</span></div>
-          <div><kbd>Alt+F</kbd><span>Fullscreen Results</span></div>
-          <div><kbd>Esc</kbd><span>Clear search or filters</span></div>
-        </div>
-      </section>
-      <footer><kbd>Esc / Alt+H</kbd> Close</footer>
-    </div>
-  </dialog>
-
-  <dialog class="demo-dialog demo-detail-dialog" data-demo-detail-dialog aria-labelledby="demo-detail-title">
-    <div class="demo-modal-shell">
-      <section class="demo-detail-frame">
-        <div class="demo-help-heading"><h3 id="demo-detail-title">📄 Row Details</h3><button type="button" data-demo-detail-close aria-label="Close row details">×</button></div>
-        <dl data-demo-detail-list></dl>
-      </section>
-      <footer><kbd>↑/↓</kbd> Scroll <i>│</i> <kbd>Esc / Enter</kbd> Close</footer>
-    </div>
+  <dialog data-demo-find-dialog aria-labelledby="demo-find-title">
+    <header><h3 id="demo-find-title">Find in loaded cells</h3><button type="button" data-close>Close ×</button></header>
+    <form data-demo-find-form>
+      <input type="search" placeholder="Try Kyoto" aria-label="Find text" autocomplete="off" maxlength="512" />
+      <button type="submit">Find next</button>
+    </form>
+    <footer><kbd>n</kbd> Next · <kbd>N</kbd> Previous · Submit an empty search to clear</footer>
   </dialog>
 </section>
 
 <script>
   import { mountInteractiveDemo } from "../scripts/interactive-demo";
-  document.querySelectorAll("[data-dbt-playground]").forEach((node) => {
-    if (node instanceof HTMLElement) mountInteractiveDemo(node);
-  });
+  document.querySelectorAll<HTMLElement>("[data-dbt-playground]").forEach(mountInteractiveDemo);
 </script>
-
-<style>
-  .dbt-demo {
-    --tui-base: #1e1e2e;
-    --tui-mantle: #181825;
-    --tui-crust: #11111b;
-    --tui-surface-0: #313244;
-    --tui-surface-1: #45475a;
-    --tui-text: #cdd6f4;
-    --tui-subtext: #a6adc8;
-    --tui-overlay: #6c7086;
-    --tui-green: #a6e3a1;
-    --tui-blue: #89b4fa;
-    --tui-mauve: #cba6f7;
-    --tui-peach: #ffb496;
-    --tui-yellow: #f9e2af;
-    --tui-teal: #94e2d5;
-    --tui-red: #f38ba8;
-    color: var(--ink);
-  }
-
-  .demo-intro {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, .72fr);
-    gap: clamp(2rem, 7vw, 7rem);
-    align-items: end;
-    margin-bottom: 1.75rem;
-  }
-
-  .demo-intro > div:first-child > p {
-    margin: 0 0 .65rem;
-    color: var(--brand-strong);
-    font: 650 .68rem/1.2 var(--font-mono);
-    letter-spacing: .14em;
-    text-transform: uppercase;
-  }
-
-  .demo-intro h2 {
-    margin: 0;
-    font-size: clamp(2.6rem, 6vw, 5.2rem);
-    line-height: .95;
-    letter-spacing: -.06em;
-  }
-
-  .demo-intro-copy p {
-    margin: 0 0 .4rem;
-    color: var(--ink-soft);
-    font-size: 1.02rem;
-    line-height: 1.55;
-  }
-
-  .demo-intro-copy span {
-    color: var(--ink-faint);
-    font: .68rem/1.4 var(--font-mono);
-  }
-
-  .demo-browser-bar {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    align-items: center;
-    min-height: 2.55rem;
-    border: 1px solid var(--line-strong);
-    border-bottom: 0;
-    border-radius: .8rem .8rem 0 0;
-    background: var(--surface);
-    padding: .5rem .8rem;
-    color: var(--ink-soft);
-    font: .65rem/1.2 var(--font-mono);
-  }
-
-  .demo-browser-bar span { display: flex; align-items: center; gap: .45rem; }
-  .demo-browser-bar i { width: .45rem; height: .45rem; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 12%, transparent); }
-  .demo-browser-bar button { border: 0; background: transparent; color: var(--brand-strong); font: inherit; font-weight: 650; cursor: pointer; }
-
-  .demo-terminal {
-    position: relative;
-    overflow: hidden;
-    border: 1px solid #45475a;
-    border-radius: 0 0 .8rem .8rem;
-    background: var(--tui-base);
-    color: var(--tui-text);
-    box-shadow: 0 28px 80px rgb(24 24 37 / 20%);
-    font-family: var(--font-mono);
-  }
-
-  .demo-terminal kbd {
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    padding: 0;
-    color: inherit;
-    font: inherit;
-  }
-
-  .demo-terminal-titlebar {
-    display: flex;
-    justify-content: center;
-    min-height: 1.7rem;
-    padding: .28rem .65rem;
-    background: #b30000;
-    color: #fff;
-    font-size: .68rem;
-  }
-
-  .demo-terminal-titlebar span:last-child { margin-left: auto; color: #fff; }
-
-  .demo-workspace {
-    display: grid;
-    grid-template-columns: clamp(12.5rem, 22vw, 17rem) minmax(0, 1fr);
-    min-height: 34rem;
-    padding: .55rem .3rem .3rem;
-  }
-
-  .demo-right {
-    display: grid;
-    grid-template-rows: minmax(7.2rem, .22fr) minmax(0, 1fr);
-    min-width: 0;
-  }
-
-  .demo-panel {
-    position: relative;
-    min-width: 0;
-    margin: .28rem;
-    border: 1px solid var(--tui-surface-1);
-    background: var(--tui-base);
-    outline: none;
-  }
-
-  .demo-panel-title {
-    position: absolute;
-    z-index: 2;
-    top: -.66rem;
-    left: 50%;
-    display: flex;
-    max-width: calc(100% - 1rem);
-    align-items: center;
-    gap: .35rem;
-    transform: translateX(-50%);
-    background: var(--tui-base);
-    padding: 0 .5rem;
-    color: var(--tui-peach);
-    font-size: .72rem;
-    white-space: nowrap;
-  }
-
-  .demo-panel-title em { color: var(--tui-subtext); font-style: normal; }
-  .demo-panel[data-demo-panel="tables"][data-active="true"] { border-color: var(--tui-mauve); }
-  .demo-panel[data-demo-panel="query"][data-active="true"] { border-color: var(--tui-blue); }
-  .demo-panel[data-demo-panel="results"][data-active="true"] { border-color: var(--tui-green); }
-
-  .demo-table-list { display: grid; align-content: start; padding: 1rem .2rem .35rem; }
-  .demo-table-list button {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: .7rem;
-    width: 100%;
-    border: 0;
-    background: transparent;
-    padding: .28rem .35rem;
-    color: var(--tui-text);
-    text-align: left;
-    font: .72rem/1.35 var(--font-mono);
-    cursor: pointer;
-  }
-
-  .demo-table-list button small { color: var(--tui-subtext); font: inherit; }
-  .demo-table-list button:hover { background: var(--tui-surface-0); }
-  .demo-table-list button[aria-selected="true"] { background: var(--tui-blue); color: var(--tui-crust); }
-  .demo-table-list button[aria-selected="true"] small { color: var(--tui-crust); }
-  .demo-table-list button[data-pinned="true"] [data-demo-table-label]::before { content: "📌 "; }
-  :global(.dbt-demo .demo-table-list mark) { background: var(--tui-yellow); color: var(--tui-crust); font-weight: 700; }
-
-  .demo-query-panel textarea {
-    width: 100%;
-    height: 100%;
-    min-height: 7rem;
-    resize: none;
-    border: 0;
-    outline: 0;
-    background: #00363d;
-    padding: 1rem .75rem .5rem;
-    color: var(--tui-text);
-    caret-color: var(--tui-green);
-    font: .75rem/1.45 var(--font-mono);
-  }
-
-  .demo-query-panel textarea::placeholder { color: #4f7684; opacity: 1; }
-  .demo-results-title { max-width: calc(100% - 2rem); }
-  .demo-filter-chip { display: inline-flex; min-width: 0; align-items: center; gap: .25rem; color: var(--tui-yellow); }
-  .demo-filter-chip > span { max-width: 26rem; overflow: hidden; text-overflow: ellipsis; }
-  .demo-filter-chip button { border: 0; background: transparent; color: var(--tui-red); cursor: pointer; font: inherit; }
-
-  .demo-result-scroller {
-    height: 100%;
-    min-height: 24rem;
-    overflow: auto;
-    padding-top: .55rem;
-    scrollbar-color: var(--tui-surface-1) var(--tui-base);
-  }
-
-  .demo-result-table {
-    width: max-content;
-    min-width: 100%;
-    border-collapse: collapse;
-    color: var(--tui-text);
-    font: .69rem/1.35 var(--font-mono);
-  }
-
-  :global(.dbt-demo .demo-result-table th),
-  :global(.dbt-demo .demo-result-table td) { border: 1px solid #a6adc8; padding: 0; white-space: nowrap; }
-  :global(.dbt-demo .demo-result-table th) { position: sticky; z-index: 1; top: 0; min-width: 8rem; background: var(--tui-mantle); padding: .36rem .48rem; color: var(--tui-peach); text-align: left; text-transform: uppercase; }
-  :global(.dbt-demo .demo-result-table th:first-child) { min-width: 4.5rem; }
-  :global(.dbt-demo .demo-result-table td > button) { display: block; width: 100%; min-width: 8rem; max-width: 20rem; overflow: hidden; border: 0; background: transparent; padding: .38rem .5rem; color: var(--tui-text); text-align: left; text-overflow: ellipsis; white-space: nowrap; font: inherit; cursor: cell; }
-  :global(.dbt-demo .demo-result-table td:first-child > button) { min-width: 4.5rem; }
-  :global(.dbt-demo .demo-result-table td > button[data-selected="true"]) { background: var(--tui-blue); color: var(--tui-crust); }
-  :global(.dbt-demo .demo-result-table td > button.is-null) { color: var(--tui-overlay); font-style: italic; }
-  :global(.dbt-demo .demo-result-table td > button.is-number:not([data-selected="true"])) { color: var(--tui-teal); }
-  :global(.dbt-demo .demo-result-table td > button.is-linkable:not([data-selected="true"])) { color: var(--tui-teal); }
-  :global(.dbt-demo .demo-result-table tr[data-row-selected="true"] td:first-child) { box-shadow: 3px 0 0 var(--tui-yellow) inset; }
-  :global(.dbt-demo .demo-no-matches) { padding: 1rem !important; color: var(--tui-overlay); text-align: center; }
-
-  .demo-empty { display: grid; min-height: 23rem; place-content: center; gap: .3rem; padding: 2rem; color: var(--tui-subtext); text-align: center; }
-  .demo-empty strong { color: var(--tui-yellow); font-size: .8rem; }
-  .demo-empty p { margin: 0; font-size: .7rem; }
-  .demo-empty[data-state="error"] strong { color: var(--tui-red); }
-
-  .demo-statusbar {
-    display: flex;
-    min-height: 1.65rem;
-    align-items: center;
-    overflow-x: auto;
-    background: var(--tui-crust);
-    color: var(--tui-subtext);
-    font-size: .64rem;
-    scrollbar-width: none;
-    white-space: nowrap;
-  }
-
-  .demo-statusbar > * { flex: none; border-right: 1px solid var(--tui-surface-1); padding: .25rem .6rem; }
-  .demo-statusbar button { border-block: 0; border-left: 0; background: transparent; color: var(--tui-text); font: inherit; cursor: pointer; }
-  .demo-statusbar button:hover { background: var(--tui-surface-0); }
-  .demo-statusbar kbd { color: var(--tui-yellow); }
-  .demo-engine { display: inline-flex; align-items: center; gap: .35rem; }
-  .demo-engine b { color: var(--tui-green); font-weight: 400; }
-  .demo-engine [data-demo-engine-label] { display: none; }
-  .demo-engine i { width: .42rem; height: .42rem; border-radius: 50%; background: var(--tui-overlay); }
-  .demo-engine[data-state="loading"] i { background: var(--tui-yellow); animation: demo-pulse .9s infinite alternate; }
-  .demo-engine[data-state="ready"] i { background: var(--tui-green); }
-  .demo-engine[data-state="error"] i { background: var(--tui-red); }
-  .demo-live { color: var(--tui-green); }
-
-  .demo-loading {
-    position: absolute;
-    z-index: 20;
-    inset: 1.7rem 0 1.65rem;
-    display: grid;
-    place-items: center;
-    background: rgb(17 17 27 / 62%);
-  }
-
-  .demo-loading[hidden] { display: none; }
-  .demo-loading > div { width: min(30rem, calc(100% - 2rem)); border: 1px solid var(--tui-mauve); background: var(--tui-base); padding: 1.3rem; box-shadow: 0 20px 60px rgb(0 0 0 / 45%); text-align: center; }
-  .demo-loading strong { color: var(--tui-mauve); font-size: .82rem; }
-  .demo-loading strong span:first-child { display: inline-block; animation: demo-spin 1s linear infinite; }
-  .demo-loading p { margin: .7rem 0 0; color: var(--tui-subtext); font-size: .68rem; }
-
-  .demo-aftercare { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem 1.5rem; margin: 1rem 0 0; color: var(--ink-faint); font: .66rem/1.5 var(--font-mono); }
-  .demo-aftercare kbd { color: var(--brand-strong); font-weight: 700; }
-  .demo-aftercare a { color: var(--brand-strong); }
-
-  .demo-dialog {
-    width: min(62rem, calc(100vw - 1.5rem));
-    max-height: calc(100vh - 1.5rem);
-    overflow: auto;
-    border: 1px solid var(--tui-mauve);
-    border-radius: 0;
-    background: var(--tui-base);
-    padding: 0;
-    color: var(--tui-text);
-    box-shadow: 0 30px 100px rgb(0 0 0 / 60%);
-    font-family: var(--font-mono);
-  }
-
-  .demo-dialog::backdrop { background: rgb(17 17 27 / 72%); backdrop-filter: blur(2px); }
-  .demo-modal-shell { display: grid; gap: .8rem; background: var(--tui-base); padding: .85rem; }
-  .demo-search-frame, .demo-modal-panel, .demo-filter-frame, .demo-help-frame, .demo-detail-frame { position: relative; display: block; border: 1px solid var(--tui-surface-1); background: var(--tui-base); padding: 1rem .55rem .55rem; }
-  .demo-search-frame > span:first-child, .demo-modal-panel > h3, .demo-filter-frame > h3, .demo-help-frame h3, .demo-detail-frame h3 { position: absolute; top: -.63rem; left: 50%; transform: translateX(-50%); margin: 0; background: var(--tui-base); padding: 0 .5rem; color: var(--tui-mauve); font-size: .72rem; font-weight: 400; white-space: nowrap; }
-  .demo-search-frame em { color: var(--tui-overlay); font-style: normal; }
-  .demo-search-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .55rem; border: 1px solid var(--tui-blue); background: var(--tui-mantle); padding: .35rem .45rem; }
-  .demo-search-row b { color: var(--tui-peach); font-size: .7rem; font-weight: 400; }
-  .demo-search-row input, .demo-filter-frame input, .demo-filter-frame select { min-width: 0; border: 0; outline: 0; background: var(--tui-mantle); color: var(--tui-text); font: .72rem/1.4 var(--font-mono); }
-  .demo-search-row input { width: 100%; }
-  .demo-search-row input::placeholder, .demo-filter-frame input::placeholder { color: var(--tui-overlay); }
-  .demo-matches-panel { min-height: 16rem; }
-  .demo-palette-list { display: grid; align-content: start; }
-  :global(.dbt-demo .demo-palette-list [role="option"]) { display: grid; grid-template-columns: 6.8rem minmax(0, 1fr) auto; gap: .55rem; padding: .28rem .4rem; color: var(--tui-text); font-size: .7rem; cursor: pointer; }
-  :global(.dbt-demo .demo-palette-list [role="option"][aria-selected="true"]) { background: var(--tui-surface-0); color: var(--tui-green); }
-  :global(.dbt-demo .demo-command-icon) { color: var(--tui-yellow); text-transform: uppercase; }
-  :global(.dbt-demo .demo-command-copy) { display: contents; }
-  :global(.dbt-demo .demo-command-copy strong) { overflow: hidden; text-overflow: ellipsis; font-weight: 400; white-space: nowrap; }
-  :global(.dbt-demo .demo-command-copy small) { color: var(--tui-subtext); text-align: right; white-space: nowrap; }
-  :global(.dbt-demo .demo-command-copy mark) { background: var(--tui-yellow); color: var(--tui-crust); }
-  :global(.dbt-demo .demo-palette-empty) { color: var(--tui-overlay); font-size: .7rem; }
-  .demo-selected-panel { min-height: 4.5rem; background: var(--tui-mantle); }
-  .demo-selected-panel > h3 { background: var(--tui-mantle); }
-  [data-demo-palette-detail] { display: grid; gap: .35rem; color: var(--tui-subtext); font-size: .68rem; }
-  :global(.dbt-demo [data-demo-palette-detail] strong) { color: var(--tui-text); font-weight: 600; }
-  :global(.dbt-demo [data-demo-palette-detail] kbd) { color: var(--tui-yellow); }
-  .demo-modal-shell > footer { padding: .25rem; background: var(--tui-crust); color: var(--tui-subtext); text-align: center; font-size: .64rem; }
-  .demo-modal-shell > footer kbd { color: var(--tui-yellow); }
-  .demo-modal-shell > footer i { color: var(--tui-surface-1); font-style: normal; }
-
-  .demo-filter-dialog { width: min(52rem, calc(100vw - 1.5rem)); }
-  .demo-filter-frame { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; padding: 1.4rem 1rem 1rem; }
-  .demo-filter-frame label { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); align-items: center; gap: .55rem; color: var(--tui-text); font-size: .7rem; }
-  .demo-filter-frame input, .demo-filter-frame select { width: 100%; border-bottom: 1px solid var(--tui-surface-1); padding: .35rem; }
-  .demo-filter-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .45rem; }
-  .demo-filter-actions button { border: 0; background: var(--tui-surface-1); padding: .38rem .7rem; color: var(--tui-green); font: .67rem/1 var(--font-mono); cursor: pointer; }
-  .demo-filter-actions button:hover, .demo-filter-actions button:focus-visible { background: var(--tui-blue); color: var(--tui-crust); }
-  .demo-active-filters { min-height: 2.2rem; background: var(--tui-mantle); padding: .55rem .7rem; color: var(--tui-subtext); font-size: .66rem; }
-
-  .demo-help-dialog { width: min(56rem, calc(100vw - 1.5rem)); }
-  .demo-help-frame, .demo-detail-frame { padding: 1.4rem 1rem 1rem; }
-  .demo-help-heading button { position: absolute; top: .35rem; right: .45rem; border: 0; background: transparent; color: var(--tui-red); font: 1rem/1 var(--font-mono); cursor: pointer; }
-  .demo-help-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
-  .demo-help-grid > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: .5rem; border-bottom: 1px solid var(--tui-surface-0); padding: .5rem .2rem; color: var(--tui-subtext); font-size: .67rem; }
-  .demo-help-grid kbd { color: var(--tui-yellow); }
-  .demo-detail-frame dl { display: grid; grid-template-columns: minmax(8rem, .35fr) minmax(0, 1fr); margin: 0; font-size: .7rem; }
-  :global(.dbt-demo .demo-detail-frame dt), :global(.dbt-demo .demo-detail-frame dd) { margin: 0; border-bottom: 1px solid var(--tui-surface-0); padding: .5rem; }
-  :global(.dbt-demo .demo-detail-frame dt) { color: var(--tui-peach); }
-  :global(.dbt-demo .demo-detail-frame dd) { overflow-wrap: anywhere; color: var(--tui-text); }
-
-  .dbt-demo[data-fullscreen="true"] .demo-tables-panel,
-  .dbt-demo[data-fullscreen="true"] .demo-query-panel { display: none; }
-  .dbt-demo[data-fullscreen="true"] .demo-workspace { display: block; }
-  .dbt-demo[data-fullscreen="true"] .demo-right { display: block; height: min(70vh, 46rem); }
-  .dbt-demo[data-fullscreen="true"] .demo-results-panel { height: calc(100% - .55rem); }
-
-  @keyframes demo-spin { to { transform: rotate(360deg); } }
-  @keyframes demo-pulse { to { opacity: .35; } }
-
-  @media (max-width: 760px) {
-    .demo-intro { grid-template-columns: 1fr; gap: 1rem; }
-    .demo-intro h2 { font-size: clamp(2.5rem, 14vw, 4rem); }
-    .demo-browser-bar span { max-width: 70%; }
-    .demo-workspace { display: block; min-height: 0; padding-inline: .25rem; }
-    .demo-tables-panel { min-height: 8.5rem; }
-    .demo-table-list { grid-template-columns: 1fr 1fr; }
-    .demo-right { display: block; }
-    .demo-query-panel { min-height: 8.5rem; }
-    .demo-results-panel { min-height: 24rem; }
-    .demo-result-scroller { min-height: 23rem; max-height: 28rem; }
-    .demo-terminal-titlebar span:last-child { display: none; }
-    .demo-filter-frame, .demo-help-grid { grid-template-columns: 1fr; }
-    .demo-filter-actions { grid-column: auto; }
-    :global(.dbt-demo .demo-palette-list [role="option"]) { grid-template-columns: 5.5rem minmax(0, 1fr); }
-    :global(.dbt-demo .demo-command-copy small) { display: none; }
-    .demo-detail-frame dl { grid-template-columns: 1fr; }
-    :global(.dbt-demo .demo-detail-frame dd) { padding-top: 0; }
-  }
-
-  @media (max-width: 480px) {
-    .demo-browser-bar { align-items: flex-start; font-size: .58rem; }
-    .demo-browser-bar button { white-space: nowrap; }
-    .demo-table-list button { font-size: .66rem; }
-    .demo-panel-title { font-size: .65rem; }
-    .demo-statusbar { font-size: .58rem; }
-    .demo-aftercare { display: block; }
-    .demo-aftercare a { display: block; margin-top: .5rem; }
-    .demo-filter-actions button { flex: 1 1 8rem; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .dbt-demo *, .dbt-demo *::before, .dbt-demo *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
-  }
-
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-</style>
