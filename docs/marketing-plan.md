@@ -36,7 +36,7 @@ Why this choice:
 
 - Comparable Web and Image measurements after the new tour is published. Search Console previously discovered eight pages; verify Bing separately.
 - A stable acquisition baseline: track non-branded impressions, clicks, referral sources and release asset downloads separately. Downloads include automated activity.
-- Upload the [prepared social preview](../site/public/media/dbterm-terminal-database-explorer.png) to GitHub and check the rendered result. A current short demo GIF is still pending.
+- The [social preview](../site/public/media/dbterm-terminal-database-explorer.png) is verified on GitHub. Check the public website's sharing metadata after deployment. A current short demo GIF is still pending.
 - High-intent, problem-solving guides for individual workflows. The site explains features well, but has little content matching searches such as “backup remote PostgreSQL to local folder” or “terminal MySQL client list all databases.”
 - Keep existing directory listings and the [portfolio case study](https://shreyam1008.com.np/log/building-dbterm/) aligned with released features.
 - Testimonials or attributable user quotes. Do not manufacture ratings or reviews for structured data.

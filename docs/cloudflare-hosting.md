@@ -48,6 +48,11 @@ Cloudflare preview served identical sitemap, status and signed `InRelease`
 bytes. The preview returned `X-Robots-Tag: noindex`. Public HTTP redirected
 to HTTPS and the homepage returned HTML or `product.md` according to `Accept`.
 The demo returned ten orders and the literal `नेपाल` under the live edge scripts.
+In a separate local simulation, the production Rocket Loader script ran on
+transformed development HTML. The viewer opened, wrapped in both directions,
+decoded the next image and restored focus on Escape on the homepage, Features
+and Backup. With scripts disabled, the link still opened the full-size PNG.
+Repeat this on the public tour after deployment.
 
 GitHub's separate Pages API reported `errored`, `https_enforced: false` and
 a `bad_authz` certificate expired on 14 November. The legacy `github.io/dbterm/features/`

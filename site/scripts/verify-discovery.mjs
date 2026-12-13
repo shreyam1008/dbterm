@@ -257,7 +257,9 @@ assert(indexHtml.includes(releaseUrl), "home release URL differs from the releas
 assert(indexHtml.split(releaseLabel).length - 1 >= 3, "home release labels differ from the release manifest");
 assert(indexHtml.includes('href="/guide/#browse-a-database"'), "home must link the keyboard browsing guide");
 assert(guideHtml.includes(`"softwareVersion":"${releaseVersion}"`), "guide structured data version differs from the release manifest");
-assert(guideHtml.includes(`Complete manual · dbterm ${releaseLabel}`), "guide visible release differs from the release manifest");
+assert(guideHtml.includes(`Source manual · Latest release: dbterm ${releaseLabel}`) &&
+  guideHtml.includes(`href="https://github.com/shreyam1008/dbterm/blob/v${releaseVersion}/docs/user-guide.md"`),
+  "guide visible release or manual link differs from the release manifest");
 const fullDocumentation = await readDist("llms-full.txt");
 assert(
   fullDocumentation.includes(`Canonical full-text context for dbterm v${releaseVersion} “${releaseName}”`),

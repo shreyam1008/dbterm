@@ -74,11 +74,12 @@ const breadcrumbJsonLd = {
   markdownUrl={withBase("/guide.md")}
 >
   <section class="hero-panel docs-hero" aria-labelledby="guide-title">
-    <p class="eyebrow">Complete manual · dbterm {currentRelease.label}</p>
+    <p class="eyebrow">Source manual · Latest release: dbterm {currentRelease.label}</p>
     <h1 id="guide-title">dbterm documentation</h1>
     <p>
-      One operational reference for installing dbterm, connecting every supported database,
-      using the TUI and CLI, protecting data, and connecting trusted local agents.
+      Install dbterm, browse a database, compare changes and verify a backup.
+      Features marked Preview are available in the source build. Using a downloaded binary?
+      Read the <a href={`https://github.com/shreyam1008/dbterm/blob/v${currentRelease.version}/docs/user-guide.md`}>v{currentRelease.version} manual</a>.
     </p>
     <div class="docs-actions" aria-label="Documentation formats and focused guides">
       <a class="button primary" href="#start-here">Read the manual</a>
