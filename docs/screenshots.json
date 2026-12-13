@@ -102,6 +102,12 @@
       "preview": true
     },
     {
+      "id": "recovery", "label": "Recovery drill", "keys": "Alt+K · I · Tab",
+      "title": "Check a Cloudflare D1 export in SQLite",
+      "body": "Inspect a compressed orders export, then review a restore to a separate local SQLite file. A matching hash checks the file. Compare large IDs and line breaks with the source to check the exported data.",
+      "preview": true
+    },
+    {
       "id": "duckdb", "label": "DuckDB", "keys": "Linux · CGO · -tags duckdb",
       "title": "Inspect a standalone DuckDB file",
       "body": "The optional Linux source build reads local DuckDB files, browses schemas and views, and compares checkpoints or two DuckDB backups. Close the writer first. Standard downloads do not include DuckDB.",
@@ -268,6 +274,16 @@
       "section": "reports", "path": "site/public/screenshots/backup-order-changes.png",
       "alt": "Orders report listing inserted, updated and deleted IDs and the changed column names",
       "workflow": "Follow each change by order ID."
+    },
+    {
+      "section": "recovery", "path": "site/public/screenshots/d1-backup-inspection.png",
+      "alt": "Backup inspection showing a gzip Cloudflare D1 export, SQLite SQL format, SHA-256 and a warning about large integers and line breaks",
+      "workflow": "Identify the SQL format and required sqlite3 client."
+    },
+    {
+      "section": "recovery", "path": "site/public/screenshots/sqlite-restore-review.png",
+      "alt": "Final restore review for orders-d1.sql.gz with merge mode, a separate orders-check.sqlite3 target and Restore now and Cancel actions",
+      "workflow": "Check the local destination before approving the restore."
     },
     {
       "section": "duckdb", "path": "site/public/screenshots/duckdb-terminal-browser.png",

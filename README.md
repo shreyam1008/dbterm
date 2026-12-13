@@ -248,6 +248,14 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Completed backup comparison showing both source file SHA-256 digests and net change counts](site/public/screenshots/backup-report-sha256.png)](site/public/screenshots/backup-report-sha256.png) | [![Orders report listing inserted, updated and deleted IDs and the changed column names](site/public/screenshots/backup-order-changes.png)](site/public/screenshots/backup-order-changes.png) |
 
+### Check a Cloudflare D1 export in SQLite (Preview)
+
+`Alt+K · I · Tab` — Inspect a compressed orders export, then review a restore to a separate local SQLite file. A matching hash checks the file. Compare large IDs and line breaks with the source to check the exported data.
+
+| Identify the SQL format and required sqlite3 client. | Check the local destination before approving the restore. |
+| --- | --- |
+| [![Backup inspection showing a gzip Cloudflare D1 export, SQLite SQL format, SHA-256 and a warning about large integers and line breaks](site/public/screenshots/d1-backup-inspection.png)](site/public/screenshots/d1-backup-inspection.png) | [![Final restore review for orders-d1.sql.gz with merge mode, a separate orders-check.sqlite3 target and Restore now and Cancel actions](site/public/screenshots/sqlite-restore-review.png)](site/public/screenshots/sqlite-restore-review.png) |
+
 ### Inspect a standalone DuckDB file (Preview)
 
 `Linux · CGO · -tags duckdb` — The optional Linux source build reads local DuckDB files, browses schemas and views, and compares checkpoints or two DuckDB backups. Close the writer first. Standard downloads do not include DuckDB.
@@ -564,7 +572,9 @@ PostgreSQL/MySQL backup and restore use their official clients; bounded-memory S
 
 Remote database sources work through saved connections, including reachable cloud databases. Backup generation publishes only to absolute local or OS-mounted folders, so local-to-local and remote-to-local/mounted backups use the verified pipeline. Independent copy jobs can push those completed artifacts to local or pinned-SFTP destinations, or pull them from local, pinned-SFTP, or rclone sources into a local vault. New `rclone://...` generation and rclone-push jobs remain rejected because generic rclone moves cannot provide a portable atomic create-if-absent guarantee.
 
-Turso logical exports keep schema and data reads on one source transaction. Virtual/FTS tables are rejected before publication because exporting their shadow tables independently can produce an unrestorable dump. Cloudflare D1 uses Cloudflare's native export API and streams its short-lived signed HTTPS result into dbterm's private staging area; Cloudflare can temporarily make the database unavailable while that export runs. Restore in this release targets PostgreSQL, MySQL/MariaDB, and local SQLite; Turso/D1 SQL backups remain inspectable artifacts.
+Turso logical exports read schema and data in one transaction and reject virtual/FTS tables. Cloudflare D1 uses the native export API, which may briefly make the database unavailable. dbterm downloads the SQL into private staging.
+
+**Testing recovery:** For trusted Turso or D1 dumps identified as `sqlite_sql`, use `sqlite3` and a separate, writable SQLite target. There is no hosted write-back. v0.13.0 Tamor can replay recognized SQLite SQL but may reject ordinary D1 exports as ambiguous. The preview recognizes D1's export header with a schema or data body. **Check large integers and mixed line breaks against the source:** a native D1 export can change them before hashing. See the [recovery drill](docs/backup.md) and [local test results](docs/reviews/terminal-explorer.md).
 
 ## Settings + keymap config
 

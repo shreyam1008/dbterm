@@ -11,8 +11,8 @@ const engines = [
   ["PostgreSQL", "Discover databases, schemas, views and composite keys.", "Custom pg_dump archive", "Snapshot or journal", "pg_restore"],
   ["MySQL / MariaDB", "Save a server login and switch databases.", "Single-database SQL dump", "Snapshot or journal", "SQL client"],
   ["SQLite", "Inspect a local file and follow related rows.", "VACUUM INTO snapshot", "Snapshot or journal", "Staged restore"],
-  ["Turso / libSQL", "Query a remote SQLite-compatible database.", "Transactional SQL export", "Snapshot or journal where supported", "Isolated SQLite target"],
-  ["Cloudflare D1", "Work with a database through the Cloudflare API.", "Cloudflare SQL export", "Best-effort snapshot", "Isolated SQLite target"]
+  ["Turso / libSQL", "Query a remote SQLite-compatible database.", "Transactional SQL export", "Snapshot or journal where supported", "Recognized SQL → local SQLite"],
+  ["Cloudflare D1", "Work with a database through the Cloudflare API.", "Cloudflare SQL export", "Best-effort snapshot", "Recognized SQL → local SQLite"]
 ];
 const more = [
   ["Local services", "Alt+S shows the local PostgreSQL and MySQL services. Check their status and connect with a saved database login.", "/guide/#operate-local-postgresql-and-mysql-services"],
@@ -60,7 +60,8 @@ const jsonLd = {
         </tbody>
       </table>
     </div>
-    <p class="mt-4 max-w-3xl text-sm">Snapshots read selected tables. Journals require permission to install source objects and have engine-specific limits. Turso and D1 exports can be tested locally; dbterm does not restore into the hosted service. The development build adds native MariaDB client selection and journal compatibility fixes. <a href={`${root}/change-profiler.md`}>Read the checkpoint guide →</a></p>
+    <p class="mt-4 max-w-3xl text-sm">Snapshots read selected tables. Journals require permission to install source objects and have engine-specific limits. The development build adds native MariaDB client selection and journal compatibility fixes. <a href={`${root}/change-profiler.md`}>Read the checkpoint guide →</a></p>
+    <p class="max-w-3xl text-sm">Use <code>sqlite3</code> to test recognized Turso and D1 SQL in a separate local file. There is no hosted restore. Tamor can reject ordinary D1 exports as ambiguous. The preview recognizes the native header with schema or data and flags possible changes to large integers and line breaks. <a href={`${root}/backup/#tour-recovery`}>See the recovery drill →</a></p>
   </section>
   <section class="site-container border-t border-[var(--line)] pt-10" aria-labelledby="more-title">
     <h2 id="more-title">Beyond the grid</h2>

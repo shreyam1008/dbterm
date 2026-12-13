@@ -145,7 +145,14 @@ function checkPage(route, html) {
     assert(visible.size === screens.size, `${label} needs all ${screens.size} screenshots`);
     for (const id of sectionIds) assert(html.includes(`id="tour-${id}"`), `${label} missing chapter: ${id}`);
   }
-  if (route === "backup/") assert(visible.size >= 6, "backup lacks the complete screenshot walkthrough");
+  if (route === "backup/") {
+    for (const id of ["backup", "compare-backups", "reports", "recovery"]) {
+      assert(sectionIds.has(id) && html.includes(`id="tour-${id}"`), `backup missing chapter: ${id}`);
+      for (const [url, screen] of screens) {
+        if (screen.section === id) assert(visible.has(url), `backup missing screenshot: ${url}`);
+      }
+    }
+  }
   const schemaImages = new Set();
   let video;
   for (const [, json] of html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {

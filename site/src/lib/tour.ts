@@ -12,7 +12,7 @@ export const tour = captures.sections.map((section) => ({
 }));
 
 export const explorer = tour.find((s) => s.id === "browse")!.screens[0];
-export const backupSections = ["backup", "compare-backups", "reports"];
+export const backupSections = ["backup", "compare-backups", "reports", "recovery"];
 export const backupScreens = tour.filter((s) => backupSections.includes(s.id));
 export const screensForRoute = (route: string) =>
   (route === "backup/" ? backupScreens : ["", "features/"].includes(route) ? tour : []).flatMap((s) => s.screens);

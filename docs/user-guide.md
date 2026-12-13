@@ -22,8 +22,8 @@ dbterm is local software. It connects directly from your computer to your databa
 | PostgreSQL | Yes | Custom `pg_dump` archive | Yes, content-detected | Yes |
 | MySQL / MariaDB | Yes | Single-database SQL dump | Yes, content-detected | Yes |
 | SQLite | Yes | Consistent built-in snapshot | Snapshot or streamed SQL | No service required |
-| Turso / LibSQL | Yes | Transaction-backed logical SQL | Isolated SQLite target only | No |
-| Cloudflare D1 | Yes | Cloudflare native SQL export | Isolated SQLite target only | No |
+| Turso / LibSQL | Yes | Transaction-backed logical SQL | Recognized SQL → local SQLite | No |
+| Cloudflare D1 | Yes | Cloudflare native SQL export | Recognized SQL → local SQLite; broader detection in Preview | No |
 | DuckDB (Preview, optional build) | Standalone files, read-only | Locked native image | No automated restore | No |
 
 ## Install, verify, update, and uninstall
@@ -379,7 +379,7 @@ Install only the native tools required by the databases and destinations you use
 - PostgreSQL backup requires `pg_dump`; import, inspection, and restore can require `pg_restore` and `psql`.
 - MySQL/MariaDB backup uses `mysqldump`; import and restore use `mysql`. **Preview:** MariaDB dumps and restores prefer `mariadb-dump` and `mariadb` respectively. Install clients matched to your server.
 - SQLite snapshot backup and snapshot restore are built in. Restoring a streamed SQLite SQL dump requires `sqlite3`.
-- Turso/LibSQL logical export and Cloudflare D1 native export do not require those database command-line clients.
+- Turso/LibSQL logical export and Cloudflare D1 native export need no database CLI. Replaying recognized SQLite SQL locally requires `sqlite3`.
 - New backup-generation jobs require an absolute local or OS-mounted destination. Legacy `rclone://...` records remain visible, but new rclone generation and remote retention fail closed.
 - SFTP push/pull is built into dbterm; it requires a dedicated unencrypted private key and a pinned SHA-256 server host-key fingerprint, not an external `scp` command.
 - A `rclone://remote/path` copy source requires `rclone` in the backup agent account's `PATH`. rclone push is not supported.
@@ -464,6 +464,10 @@ Desktop/user mode requires no administrator access and starts at login. Server/s
 Inspection unwraps at most three gzip, Zstandard, single-entry ZIP, or age layers in private OS temporary files, with a 1 GiB decoded limit per layer by default. It recognizes a dbterm bundle, validates its internal manifest and database payload, lists included file sets, identifies the database format from content, checks SHA-256 history when available, and warns about misleading extensions. Increase **Max Decoded GiB** only for a trusted larger artifact and provide enough temporary disk space.
 
 Restore is preview-first and always requires explicit consent. The detected engine must match the saved target. Merge is the default; clean restore is a separate destructive choice and requires the exact database name or normalized SQLite path. Bundle file sets are restored only when each label is explicitly mapped to an absolute target; database-only restore is the default, existing files are preserved unless overwrite is selected, and independent count/byte limits apply. Valid SQL can still perform any server-side action allowed to the selected database account, so restore only trusted files.
+
+**Preview: review a recovery point.** Press `Alt+K` → `I`. Scroll the inspection with the arrow keys or `PgUp`/`PgDn`, then `Tab` to **Restore…** for a supported format. Choose a writable, isolated target. Tab to the target text to scroll a long path. Choose **Review Restore** and read the plan. `Enter` on the explanation never starts a restore. Tab to **Restore now** to approve or press `Esc` to back out. During execution, `Esc` requests cancellation. Check the outcome before retrying: the database can finish before the request or before bundled files are published.
+
+**Turso and D1 recovery.** A dump identified as `sqlite_sql` can be tested in a separate local SQLite file. Tamor can reject ordinary D1 exports as ambiguous; the preview recognizes D1's leading `PRAGMA defer_foreign_keys=TRUE;` with a schema or data body. A D1 export may already have rounded large integers or changed text mixing literal `\n` or `\r` with real line breaks. Compare values with the source even when the checksum and database checks pass. See the [illustrated recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery).
 
 Generate one age X25519 identity with `dbterm backup keygen`, store it separately from encrypted backups, and place only the public recipient in unattended jobs. Before relying on it, run `dbterm backup keycheck --identity <identity.txt> --recipient <age1...>`; the command proves the pair with a disposable in-memory encrypt/decrypt challenge and does not create or modify a backup.
 
@@ -773,7 +777,7 @@ Read the startup notice and `dbterm --info`. dbterm preserves the unreadable ori
 - MCP database execution uses a separate read-only policy. In Query, **Read-Only Guard** checks only the first token. `WITH`, `EXPLAIN`, and `PRAGMA` can have side effects. Use database-enforced read-only credentials or grants for servers. **Preview:** guarded SQLite connections also open the main file read-only.
 - SQL import and restore can perform changes allowed by the target database account. Content detection and command guards do not make untrusted SQL safe.
 - Change Profiler reports differences, not an authenticated writer identity.
-- Turso/D1 backup artifacts are inspectable, but direct restore targets in this release are PostgreSQL, MySQL/MariaDB, and local SQLite.
+- Direct restore targets are PostgreSQL, MySQL/MariaDB and local SQLite. Turso and D1 exports must be recognized as SQLite SQL to replay locally. There is no hosted write-back.
 - The TUI prioritizes bounded previews and keyboard workflows. Use a desktop workbench when you need visual modeling, broad driver ecosystems, or GUI-heavy administration.
 
 Report vulnerabilities privately through the repository's [security advisory flow](https://github.com/shreyam1008/dbterm/security/advisories/new). Remove credentials, SQL data, paths, tokens, and encryption identities from diagnostics.

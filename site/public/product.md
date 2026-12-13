@@ -26,7 +26,7 @@ dbterm separates the database source from the artifact destination. A local or r
 
 The backup pipeline stages an engine-native dump or snapshot, verifies it, applies optional gzip/ZIP/zstd compression and age X25519 encryption, calculates SHA-256 and publishes without overwriting an existing artifact. Jobs can run through systemd, launchd or Windows Task Scheduler.
 
-Backup covers PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. Restore currently covers PostgreSQL, MySQL/MariaDB and local SQLite.
+Backup covers PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. Restore targets PostgreSQL, MySQL/MariaDB and local SQLite. Test recognized Turso or D1 SQL with `sqlite3` in an isolated SQLite file. There is no hosted write-back. v0.13.0 can reject ordinary D1 exports as ambiguous; the development preview recognizes the native D1 header with schema or data. Check large integers and mixed line breaks against the source, even when the artifact checksum matches. See the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery).
 
 ## Read more
 
