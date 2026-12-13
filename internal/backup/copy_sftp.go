@@ -753,7 +753,8 @@ func (runner CopyRunner) pullSFTPArtifact(ctx context.Context, client *sftp.Clie
 	}
 
 	hash := sha256.New()
-	reporter := &publicationProgressWriter{writer: io.MultiWriter(stage, hash), total: initial.Size(), message: "downloading verified artifact", progress: runner.Progress}
+	var check sqlNULCheck
+	reporter := &publicationProgressWriter{writer: io.MultiWriter(stage, hash, &check), total: initial.Size(), message: "downloading verified artifact", progress: runner.Progress}
 	written, err := io.CopyBuffer(reporter, &contextReader{ctx: ctx, reader: source}, make([]byte, 256*1024))
 	if err != nil {
 		return CopyArtifactResult{}, preferSFTPContextError(ctx, fmt.Errorf("download artifact %s: %w", candidate.artifactName, err))
@@ -778,7 +779,7 @@ func (runner CopyRunner) pullSFTPArtifact(ctx context.Context, client *sftp.Clie
 		return CopyArtifactResult{}, fmt.Errorf("close downloaded artifact staging file: %w", err)
 	}
 	stageClosed = true
-	if err := verifyCopiedArtifactEnvelopeContext(ctx, stagePath, candidate.manifest); err != nil {
+	if err := verifyCopiedArtifactEnvelope(ctx, stagePath, candidate.manifest, check.found); err != nil {
 		return CopyArtifactResult{}, err
 	}
 	return runner.publishVerifiedLocalCopy(ctx, candidate.manifest, sftpDisplayPath(endpoint, candidate.artifactName), candidate.artifactName, stagePath, finalArtifact, finalManifest)
@@ -1118,7 +1119,8 @@ func verifySFTPArtifact(ctx context.Context, client *sftp.Client, artifactPath s
 	}
 	hash := sha256.New()
 	prefix := &boundedPrefixWriter{remaining: payloadPeekBytes}
-	written, err := io.CopyBuffer(io.MultiWriter(hash, prefix), &contextReader{ctx: ctx, reader: file}, make([]byte, 256*1024))
+	var check sqlNULCheck
+	written, err := io.CopyBuffer(io.MultiWriter(hash, prefix, &check), &contextReader{ctx: ctx, reader: file}, make([]byte, 256*1024))
 	if err != nil {
 		return preferSFTPContextError(ctx, err)
 	}
@@ -1138,35 +1140,7 @@ func verifySFTPArtifact(ctx context.Context, client *sftp.Client, artifactPath s
 			}
 			return nil
 		}
-		return verifyCopyEnvelopePrefix(prefix.data, manifest)
-	}
-	return nil
-}
-
-func verifyCopyEnvelopePrefix(prefix []byte, manifest ArtifactManifest) error {
-	if manifest.Encrypted {
-		if !bytes.HasPrefix(prefix, []byte("age-encryption.org/v1\n")) {
-			return fmt.Errorf("copied artifact does not contain the age v1 envelope recorded by its manifest")
-		}
-		return nil
-	}
-	switch manifest.Compression {
-	case CompressionGzip:
-		if len(prefix) < 3 || prefix[0] != 0x1f || prefix[1] != 0x8b || prefix[2] != 0x08 {
-			return fmt.Errorf("copied artifact does not contain the gzip envelope recorded by its manifest")
-		}
-	case CompressionZip:
-		if !isZipPrefix(prefix) {
-			return fmt.Errorf("copied artifact does not contain the ZIP envelope recorded by its manifest")
-		}
-	case CompressionZstd:
-		if !isZstdPrefix(prefix) {
-			return fmt.Errorf("copied artifact does not contain the zstd envelope recorded by its manifest")
-		}
-	case CompressionNone:
-		return verifyUnwrappedCopyFormat(prefix, manifest)
-	default:
-		return fmt.Errorf("copied artifact manifest uses unsupported compression %q", manifest.Compression)
+		return verifyCopyEnvelopePrefix(prefix.data, manifest, check.found)
 	}
 	return nil
 }

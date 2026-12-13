@@ -109,7 +109,7 @@ func TestCreateNativeBackupCloudflareD1DownloadsNativeExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inspection.Engine != config.SQLite || inspection.Manifest == nil || inspection.Manifest.Engine != cfg.Type ||
+	if inspection.Engine != config.SQLite || inspection.Manifest == nil || inspection.Manifest.Engine != cfg.Type || inspection.SourceService() != "Cloudflare D1" ||
 		!containsString(inspection.Warnings, "large integers") {
 		t.Fatalf("D1 export lost source, replay engine or precision guidance: %+v", inspection)
 	}
@@ -136,7 +136,7 @@ func TestD1NativeDownloadRefusesEmptyOrAmbiguousPublication(t *testing.T) {
 		Type: config.CloudflareD1, AccountID: "account-id", AuthToken: "api-token",
 		DatabaseID: "11111111-2222-3333-4444-555555555555",
 	}
-	for _, sql := range []string{"PRAGMA defer_foreign_keys=TRUE;\n", "CREATE TABLE orders(id INT);\n"} {
+	for _, sql := range []string{"PRAGMA defer_foreign_keys=TRUE;\n", "CREATE TABLE orders(id INT);\n", d1NULFixture(0), d1NULFixture(payloadPeekBytes)} {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(sql))
 		}))
@@ -149,10 +149,47 @@ func TestD1NativeDownloadRefusesEmptyOrAmbiguousPublication(t *testing.T) {
 		})
 		server.Close()
 		if err == nil || !strings.Contains(err.Error(), "no recovery point was published") {
-			t.Fatalf("unexpected result for %q: %v", sql, err)
+			t.Fatalf("unexpected result for %d export bytes: %v", len(sql), err)
+		}
+		if strings.ContainsRune(sql, 0) && !strings.Contains(err.Error(), "NUL") {
+			t.Fatalf("missing NUL explanation: %v", err)
 		}
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
 			t.Fatalf("unusable download left files: %v, %v", entries, err)
+		}
+	}
+}
+
+func d1NULFixture(padding int) string {
+	return "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE orders(note TEXT);\nINSERT INTO orders VALUES('" + strings.Repeat("a", padding) + "left\x00right');\n"
+}
+
+func TestD1RejectsNULInExistingRecoveryPoints(t *testing.T) {
+	server := newCopySFTPTestServer(t)
+	endpoint := server.endpoint(CopyEndpointSFTP)
+	server.makeDirectory(t, endpoint, "/vault")
+	client := server.client(t, endpoint)
+	defer client.Close()
+	for _, padding := range []int{0, payloadPeekBytes} {
+		data := []byte(d1NULFixture(padding))
+		for _, payload := range [][]byte{data, gzipFixture(t, data)} {
+			path := writeInspectionFixture(t, "d1.dump", payload)
+			if _, err := Inspect(t.Context(), path, InspectOptions{}); err == nil || !strings.Contains(err.Error(), "NUL") {
+				t.Errorf("inspection missed NUL (padding %d, bytes %d): %v", padding, len(payload), err)
+			}
+		}
+		manifest := ArtifactManifest{Engine: config.CloudflareD1, Compression: CompressionNone, Format: string(FormatSQLiteSQL),
+			SizeBytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+		local := writeInspectionFixture(t, "orders.sql", data)
+		if err := verifyLocalCopyCandidate(t.Context(), localCopyCandidate{artifactPath: local, manifest: manifest}); err == nil || !strings.Contains(err.Error(), "NUL") {
+			t.Errorf("local format verification missed NUL (padding %d): %v", padding, err)
+		}
+		remote := fmt.Sprintf("/vault/orders-%d.sql", padding)
+		if err := writeSFTPTestFile(client.client, remote, data); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifySFTPArtifact(t.Context(), client.client, remote, manifest, CopyVerificationSHA256Format); err == nil || !strings.Contains(err.Error(), "NUL") {
+			t.Errorf("SFTP format verification missed NUL (padding %d): %v", padding, err)
 		}
 	}
 }
@@ -213,7 +250,7 @@ func TestD1BundleRecoveryRechecksSQLAndRetainsWarnings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tool, ok := inspection.RestoreToolSummary(); !ok || tool != "sqlite3" ||
+			if tool, ok := inspection.RestoreToolSummary(); !ok || tool != "sqlite3" || inspection.SourceService() != "Cloudflare D1" ||
 				strings.Count(strings.Join(inspection.Warnings, "\n"), "large integers") != 1 {
 				t.Fatalf("bundle lost replay tool or repeated an export warning: %+v", inspection)
 			}

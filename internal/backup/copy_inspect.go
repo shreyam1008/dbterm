@@ -250,16 +250,18 @@ func StageCopyArtifactForInspection(ctx context.Context, job CopyJob, result Cop
 	}()
 
 	var snapshot copyInspectionManifestSnapshot
+	var check sqlNULCheck
+	sink := io.MultiWriter(output, &check)
 	switch endpoint.Kind {
 	case CopyEndpointLocal:
-		snapshot, err = materializeLocalCopyForInspection(ctx, job, result, options.Location, artifactLocation, manifestLocation, output)
+		snapshot, err = materializeLocalCopyForInspection(ctx, job, result, options.Location, artifactLocation, manifestLocation, sink)
 	case CopyEndpointSSH, CopyEndpointSFTP:
-		snapshot, err = materializeSFTPCopyForInspection(ctx, job, result, options.Location, endpoint, artifactLocation, manifestLocation, output)
+		snapshot, err = materializeSFTPCopyForInspection(ctx, job, result, options.Location, endpoint, artifactLocation, manifestLocation, sink)
 	case CopyEndpointRclone:
 		if options.Location != CopyInspectionSource || job.Mode != CopyModePull {
 			err = fmt.Errorf("rclone copy inspection is supported only for a pull job source")
 		} else {
-			snapshot, err = materializeRcloneCopyForInspection(ctx, job, result, options.Location, artifactLocation, manifestLocation, output)
+			snapshot, err = materializeRcloneCopyForInspection(ctx, job, result, options.Location, artifactLocation, manifestLocation, sink)
 		}
 	default:
 		err = fmt.Errorf("copy endpoint kind %q cannot be staged for inspection", endpoint.Kind)
@@ -273,7 +275,7 @@ func StageCopyArtifactForInspection(ctx context.Context, job CopyJob, result Cop
 	if err := output.Close(); err != nil {
 		return nil, fmt.Errorf("close private copy-inspection artifact: %w", err)
 	}
-	if err := verifyCopiedArtifactEnvelope(staged.Path, snapshot.manifest); err != nil {
+	if err := verifyCopiedArtifactEnvelope(ctx, staged.Path, snapshot.manifest, check.found); err != nil {
 		return nil, fmt.Errorf("verify staged copy artifact format: %w", err)
 	}
 	if err := writeCopyInspectionManifest(staged.ManifestPath, snapshot.data); err != nil {
@@ -475,7 +477,7 @@ func newCopyInspectionStage(configuredRoot, artifactName string) (*StagedCopyArt
 	}, output, nil
 }
 
-func materializeLocalCopyForInspection(ctx context.Context, job CopyJob, result CopyArtifactResult, location CopyInspectionLocation, artifactPath, manifestPath string, output *os.File) (copyInspectionManifestSnapshot, error) {
+func materializeLocalCopyForInspection(ctx context.Context, job CopyJob, result CopyArtifactResult, location CopyInspectionLocation, artifactPath, manifestPath string, output io.Writer) (copyInspectionManifestSnapshot, error) {
 	first, err := readLocalCopyInspectionManifest(ctx, manifestPath)
 	if err != nil {
 		return copyInspectionManifestSnapshot{}, fmt.Errorf("read local copy completion manifest: %w", err)
@@ -549,7 +551,7 @@ func readLocalCopyInspectionManifest(ctx context.Context, manifestPath string) (
 	return decodeCopyInspectionManifest(data)
 }
 
-func materializeSFTPCopyForInspection(ctx context.Context, job CopyJob, result CopyArtifactResult, location CopyInspectionLocation, endpoint CopyEndpoint, artifactPath, manifestPath string, output *os.File) (copyInspectionManifestSnapshot, error) {
+func materializeSFTPCopyForInspection(ctx context.Context, job CopyJob, result CopyArtifactResult, location CopyInspectionLocation, endpoint CopyEndpoint, artifactPath, manifestPath string, output io.Writer) (copyInspectionManifestSnapshot, error) {
 	parsedEndpoint, err := parseSFTPCopyEndpoint(endpoint)
 	if err != nil {
 		return copyInspectionManifestSnapshot{}, err
@@ -635,7 +637,7 @@ func readSFTPCopyInspectionManifest(ctx context.Context, client *sftp.Client, ma
 	return decodeCopyInspectionManifest(data)
 }
 
-func materializeRcloneCopyForInspection(ctx context.Context, job CopyJob, result CopyArtifactResult, location CopyInspectionLocation, artifactPath, manifestPath string, output *os.File) (copyInspectionManifestSnapshot, error) {
+func materializeRcloneCopyForInspection(ctx context.Context, job CopyJob, result CopyArtifactResult, location CopyInspectionLocation, artifactPath, manifestPath string, output io.Writer) (copyInspectionManifestSnapshot, error) {
 	artifact, err := parseDestination(artifactPath)
 	if err != nil || artifact.kind != destinationRclone {
 		return copyInspectionManifestSnapshot{}, fmt.Errorf("parse rclone copy artifact")

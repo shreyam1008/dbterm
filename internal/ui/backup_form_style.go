@@ -139,7 +139,13 @@ func (a *App) showBackupReview(page, title, message, actionLabel, closeLabel str
 			return nil
 		case tcell.KeyTab, tcell.KeyBacktab:
 			if body.HasFocus() {
-				a.app.SetFocus(buttons)
+				// Form remembers its last button, including across a trip back
+				// through the review text. Enter at the edge in travel order.
+				index := 0
+				if event.Key() == tcell.KeyBacktab {
+					index = buttons.GetButtonCount() - 1
+				}
+				a.app.SetFocus(buttons.SetFocus(index))
 				return nil
 			}
 			_, index := buttons.GetFocusedItemIndex()

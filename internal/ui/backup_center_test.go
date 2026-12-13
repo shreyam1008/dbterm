@@ -413,8 +413,33 @@ func TestRestoreReviewRequiresActionAndPreservesOutcomeAtSmallSize(t *testing.T)
 	if text := backupSimulationScreenText(screen); !strings.Contains(text, "source.") || !strings.Contains(text, "Restore now") || !strings.Contains(text, "Cancel") {
 		t.Fatalf("warning or consent controls clipped:\n%s", text)
 	}
-	key(tcell.KeyTab)
-	key(tcell.KeyTab)
+	body := a.app.GetFocus()
+	for _, cycle := range []struct {
+		key           tcell.Key
+		first, second string
+	}{
+		{tcell.KeyTab, "Restore now", "Cancel"},
+		{tcell.KeyBacktab, "Cancel", "Restore now"},
+	} {
+		for range 2 {
+			for _, want := range []string{cycle.first, cycle.second} {
+				key(cycle.key)
+				button, ok := a.app.GetFocus().(*tview.Button)
+				if !ok || button.GetLabel() != want {
+					t.Fatalf("expected focus on %q, got %T:\n%s", want, a.app.GetFocus(), backupSimulationScreenText(screen))
+				}
+			}
+			key(cycle.key)
+			if a.app.GetFocus() != body {
+				t.Fatal("navigation did not wrap back to the review text")
+			}
+			key(tcell.KeyEnter)
+			if !a.pages.HasPage("restoreConfirm") || cleaned != 0 {
+				t.Fatal("returning to the explanation made Enter authorize or cancel the restore")
+			}
+		}
+	}
+	key(tcell.KeyBacktab)
 	key(tcell.KeyEnter)
 	if a.pages.HasPage("restoreConfirm") || cleaned != 1 {
 		t.Fatal("Cancel should release the stage exactly once")

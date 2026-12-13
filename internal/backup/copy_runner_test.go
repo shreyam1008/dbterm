@@ -278,7 +278,9 @@ func TestCopyUnwrappedDuckDBRequiresMatchingEnvelope(t *testing.T) {
 		if err := os.WriteFile(path, payload, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := verifyCopiedArtifactEnvelope(path, manifest); (err == nil) != valid {
+		digest := sha256.Sum256(payload)
+		manifest.SHA256 = hex.EncodeToString(digest[:])
+		if err := verifyLocalCopyCandidate(t.Context(), localCopyCandidate{artifactPath: path, manifest: manifest}); (err == nil) != valid {
 			t.Fatalf("valid=%t: %v", valid, err)
 		}
 	}

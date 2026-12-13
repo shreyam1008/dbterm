@@ -414,7 +414,15 @@ func backupInspectCommand(args []string) error {
 	if *jsonOutput {
 		return printJSON(inspection)
 	}
+	printBackupInspection(inspection)
+	return nil
+}
+
+func printBackupInspection(inspection *backupcore.Inspection) {
 	fmt.Printf("Path: %s\nSize: %d bytes\nSHA-256: %s\nFormat: %s\nEngine: %s\nConfidence: %s\n", inspection.Path, inspection.Size, inspection.SHA256, inspection.Format, inspection.Engine, inspection.Confidence)
+	if service := inspection.SourceService(); service != "" {
+		fmt.Printf("Source service (manifest): %s\n", service)
+	}
 	if inspection.Format == backupcore.FormatDBTermBundle {
 		fmt.Printf("Database format: %s\n", inspection.DatabaseFormat)
 		if len(inspection.FileSets) == 0 {
@@ -437,7 +445,6 @@ func backupInspectCommand(args []string) error {
 	for _, warning := range inspection.Warnings {
 		fmt.Printf("Warning: %s\n", warning)
 	}
-	return nil
 }
 
 func backupCompareCommand(args []string) error {

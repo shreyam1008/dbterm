@@ -806,7 +806,10 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges)
 	setLabels := func(width int) {
 		name := profilerReportName(anchor.Name, width-tview.TaggedStringWidth(totals)-3)
-		heading.SetText(footerTextThatFits(width, totals+"   "+tview.Escape(name), totals))
+		if name != "" {
+			name = "   " + tview.Escape(name)
+		}
+		heading.SetText(footerTextThatFits(width, totals+name, totals))
 		footer.SetText(profilerReportFooterText(width))
 	}
 	setLabels(screenW)

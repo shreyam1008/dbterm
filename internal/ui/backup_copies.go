@@ -692,11 +692,11 @@ func (a *App) showBackupCopyInspectForm(job backupcore.CopyJob) {
 	a.pages.RemovePage(pageBackupCopyInspect)
 	artifacts, err := a.backupStore.ListCopyArtifactsForInspection(context.Background(), job.ID)
 	if err != nil {
-		a.ShowAlert(fmt.Sprintf("%s Could not load copied recovery points:\n\n%v", iconFail, err), pageBackupCopies)
+		a.showBackupNotice("Cannot load recovery points", tview.Escape(err.Error()), pageBackupCopies)
 		return
 	}
 	if len(artifacts) == 0 {
-		a.ShowAlert(fmt.Sprintf("%s No completed, unpruned recovery copies are recorded for %s.\n\nRun the copy successfully, then inspect the verified result.", iconInfo, tview.Escape(job.Name)), pageBackupCopies)
+		a.showBackupNotice("No recovery points", fmt.Sprintf("No completed, unpruned recovery copies are recorded for %s.\n\nRun the copy successfully, then inspect the verified result.", tview.Escape(job.Name)), pageBackupCopies)
 		return
 	}
 
@@ -709,10 +709,10 @@ func (a *App) showBackupCopyInspectForm(job backupcore.CopyJob) {
 	}, closePicker)
 	help := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	help.SetBackgroundColor(crust)
-	help.SetText(" [yellow]Enter[-] Inspect selected recovery point · [yellow]Esc[-] Back ")
 	container := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(list, 0, 1, true).AddItem(help, 1, 0, false)
-	w, h := a.modalSize(76, 118, 14, 21)
-	grid := tview.NewGrid().SetColumns(0, w, 0).SetRows(0, h, 0).AddItem(container, 1, 1, 1, 1, 0, 0, true)
+	grid := newBackupFormModal(container, 118, 21, help, func(width int) string {
+		return footerTextThatFits(width, "[yellow]Enter[-] Inspect selected recovery point · [yellow]Esc[-] Back", "Enter Inspect · Esc Back")
+	})
 	a.pages.AddPage(pageBackupCopyInspect, grid, true, true)
 	a.app.SetFocus(list)
 }
@@ -787,25 +787,32 @@ func (a *App) showBackupCopyInspectOptions(job backupcore.CopyJob, artifact back
 	form.SetBackgroundColor(bg)
 	form.SetFieldBackgroundColor(mantle).SetFieldTextColor(text).SetLabelColor(text).
 		SetButtonBackgroundColor(surface1).SetButtonTextColor(green)
-	form.AddTextView("Copy", tview.Escape(job.Name), 0, 1, true, false)
 	main, _ := backupCopyArtifactPickerLabels(artifact)
-	form.AddTextView("Recovery point", main+"\n[#a6adc8]Exact ID: "+tview.Escape(artifact.ArtifactID)+"[-]", 0, 3, true, false)
-	form.AddInputField("age Identity (optional)", "", 72, nil, nil)
+	identityHint := tview.NewTextView().SetDynamicColors(true).SetSize(3, 0).SetScrollable(true).
+		SetText("Exact ID: " + tview.Escape(artifact.ArtifactID) + "\nCopy: " + tview.Escape(job.Name) + "\n" + main)
+	form.AddFormItem(&backupFormSection{identityHint})
+	keyFile := tview.NewInputField().SetLabel("Age key file").SetPlaceholder("Optional").
+		SetPlaceholderStyle(tcell.StyleDefault.Background(mantle).Foreground(subtext0))
+	form.AddFormItem(keyFile)
 	defaultDecodedGiB := (backupcore.DefaultMaxDecodedBytes + backupDecodedGiB - 1) / backupDecodedGiB
 	if defaultDecodedGiB < 1 {
 		defaultDecodedGiB = 1
 	}
 	form.AddInputField("Max Decoded GiB", strconv.FormatInt(defaultDecodedGiB, 10), 8, func(text string, _ rune) bool { return digitsOnly(text) }, nil)
+	styleBackupFormControls(form)
 	closeForm := func() {
 		a.showBackupCopyInspectForm(job)
 	}
 	form.AddButton("Stage + Inspect", func() {
 		maxDecodedBytes, err := parseBackupDecodedGiB(formInputValueByLabel(form, "Max Decoded GiB"))
 		if err != nil {
-			a.ShowAlert(fmt.Sprintf("%s Invalid decoded-size limit:\n\n%v", iconWarn, err), pageBackupCopyInspect)
+			a.showBackupNotice("Invalid decoded-size limit", tview.Escape(err.Error()), pageBackupCopyInspect)
 			return
 		}
-		identity := formInputValueByLabel(form, "age Identity (optional)")
+		identity := keyFile.GetText()
+		if strings.TrimSpace(identity) == "" {
+			identity = ""
+		}
 		a.pages.RemovePage(pageBackupCopyInspect)
 		a.inspectBackupCopyAsync(job, artifact, identity, maxDecodedBytes)
 	})
@@ -819,10 +826,15 @@ func (a *App) showBackupCopyInspectOptions(job backupcore.CopyJob, artifact back
 	})
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	footer.SetBackgroundColor(crust)
-	footer.SetText(" Manifest identity + size + SHA-256 + format are reverified in private staging before inspection ")
 	container := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(form, 0, 1, true).AddItem(footer, 1, 0, false)
-	w, h := a.modalSize(74, 116, 14, 18)
-	grid := tview.NewGrid().SetColumns(0, w, 0).SetRows(0, h, 0).AddItem(container, 1, 1, 1, 1, 0, 0, true)
+	grid := newBackupFormModal(container, 116, 18, footer, func(width int) string {
+		return footerTextThatFits(width, "Recheck manifest, size, SHA-256 and format in private staging · Tab Next · Esc Back",
+			"↑↓ Scroll ID · Tab Next · Esc Back", "Tab Next · Esc Back")
+	})
+	grid.heightHint = func() int {
+		_, height := a.getScreenSize()
+		return fitBackupFormHeight(form, height)
+	}
 	a.pages.RemovePage(pageBackupCopyInspect)
 	a.pages.AddPage(pageBackupCopyInspect, grid, true, true)
 	a.app.SetFocus(form)
@@ -857,15 +869,21 @@ func (a *App) inspectBackupCopyAsync(job backupcore.CopyJob, artifact backupcore
 				}
 				return
 			}
-			if canceled.Load() {
-				if staged != nil {
-					_ = staged.Close()
+			if err != nil {
+				title := "Copy inspection failed"
+				if canceled.Load() && errors.Is(err, context.Canceled) {
+					title = "Copy inspection canceled"
 				}
-				a.ShowAlert(fmt.Sprintf("%s Recovery-copy inspection canceled.", iconWarn), pageBackupCopies)
+				// Staging errors can include a cleanup failure even on cancel.
+				a.showBackupNotice(title, tview.Escape(err.Error()), pageBackupCopies)
 				return
 			}
-			if err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Recovery-copy inspection failed:\n\n%v", iconFail, err), pageBackupCopies)
+			if canceled.Load() {
+				if cleanupErr := staged.Close(); cleanupErr != nil {
+					a.showBackupNotice("Staging cleanup failed", tview.Escape(cleanupErr.Error()), pageBackupCopies)
+					return
+				}
+				a.showBackupNotice("Copy inspection canceled", "The recovery copy was not changed.", pageBackupCopies)
 				return
 			}
 			inspection.Warnings = append([]string{fmt.Sprintf("Privately staged from verified recovery copy %s at %s", artifact.ArtifactID, artifact.Destination)}, inspection.Warnings...)

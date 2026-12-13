@@ -533,9 +533,13 @@ func runCloudflareD1Export(ctx context.Context, cfg *config.ConnectionConfig, ou
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("download Cloudflare D1 export: server returned HTTP %d", response.StatusCode)
 	}
-	if _, err := io.CopyBuffer(output, &contextReader{ctx: ctx, reader: response.Body}, make([]byte, 128*1024)); err != nil {
+	checked := io.MultiWriter(&sqlNULCheck{reject: true}, output)
+	if _, err := io.CopyBuffer(checked, &contextReader{ctx: ctx, reader: response.Body}, make([]byte, 128*1024)); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("download Cloudflare D1 export: %w", ctx.Err())
+		}
+		if errors.Is(err, errSQLNUL) {
+			return fmt.Errorf("Cloudflare D1 export: %w; no recovery point was published", err)
 		}
 		return fmt.Errorf("write Cloudflare D1 export to private staging: %w", err)
 	}

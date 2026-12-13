@@ -1404,7 +1404,12 @@ func (a *App) runBackupJobNow(jobID string) {
 				if err != nil {
 					detail = "\n\nPost-backup outcome: " + tview.Escape(err.Error())
 				}
-				a.showBackupOutcome(fmt.Sprintf("%s An artifact was preserved.\n\nCancellation arrived during publication. Review Details before use.", iconWarn), fmt.Sprintf("%s Cancel arrived at the publication boundary. %s\n\n%s%s", iconWarn, outcome, tview.Escape(run.Artifact.Path), detail), pageBackupCenter)
+				message := fmt.Sprintf("%s Cancel arrived at the publication boundary. %s\n\n%s%s", iconWarn, outcome, tview.Escape(run.Artifact.Path), detail)
+				if exportWarning != "" {
+					a.showBackupNotice("Artifact preserved", tview.Escape(exportWarning)+"\n\n"+message, pageBackupCenter)
+					return
+				}
+				a.showBackupOutcome(fmt.Sprintf("%s An artifact was preserved.\n\nCancellation arrived during publication. Review Details before use.", iconWarn), message, pageBackupCenter)
 				return
 			}
 			if canceled.Load() && (run.Status == backupcore.RunCanceled || errors.Is(err, context.Canceled)) {
@@ -1744,7 +1749,7 @@ func (a *App) inspectBackupAsync(path, identity string, maxDecodedBytes int64) {
 			if !a.finishLoadingModal(token) {
 				return
 			}
-			if canceled.Load() {
+			if canceled.Load() && (err == nil || errors.Is(err, context.Canceled)) {
 				a.showBackupNotice("Inspection canceled", "The backup was not changed.", pageBackupCenter)
 				return
 			}
@@ -1799,6 +1804,9 @@ func (a *App) showBackupInspectionResultWithCleanup(inspection *backupcore.Inspe
 	}
 	restoreTools, canRestore := inspection.RestoreToolSummary()
 	bundleDetails := ""
+	if service := inspection.SourceService(); service != "" {
+		bundleDetails = "\nSource service (manifest): " + tview.Escape(service)
+	}
 	if inspection.Format == backupcore.FormatDBTermBundle {
 		fileSets := "none"
 		if len(inspection.FileSets) > 0 {
@@ -1808,7 +1816,7 @@ func (a *App) showBackupInspectionResultWithCleanup(inspection *backupcore.Inspe
 			}
 			fileSets = strings.Join(parts, ", ")
 		}
-		bundleDetails = fmt.Sprintf("\nDatabase payload: [green]%s[-]\nIncluded file sets: %s", inspection.DatabaseFormat, tview.Escape(fileSets))
+		bundleDetails += fmt.Sprintf("\nDatabase payload: [green]%s[-]\nIncluded file sets: %s", inspection.DatabaseFormat, tview.Escape(fileSets))
 	}
 	textValue := fmt.Sprintf(
 		"Restore tool: %s\n[::b]%s[-:-:-]\n\nType: [green]%s[-]  │  Engine: [green]%s[-]  │  Confidence: %s%s\nWrappers: %s\nSize: %d bytes  │  Decode cap: %s per layer\nSHA-256: %s\n\nWarnings:\n%s",

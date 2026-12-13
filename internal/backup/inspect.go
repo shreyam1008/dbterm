@@ -79,12 +79,23 @@ type Inspection struct {
 	Format         Format
 	DatabaseFormat Format
 	Engine         config.DBType
+	SourceEngine   config.DBType `json:",omitempty"` // Manifest metadata, never used to select a restore engine.
 	Confidence     string
 	Evidence       []string
 	Warnings       []string
 	Locked         bool
 	RequiredTools  []string
 	FileSets       []ManifestFileSet
+}
+
+// SourceService names the hosted source declared by a sidecar or bundle.
+// SQLite SQL alone does not prove the identity of the exporting service.
+func (inspection *Inspection) SourceService() string {
+	switch inspection.SourceEngine {
+	case config.CloudflareD1, config.Turso:
+		return (&config.ConnectionConfig{Type: inspection.SourceEngine}).TypeLabel()
+	}
+	return ""
 }
 
 type InspectOptions struct {
@@ -96,9 +107,31 @@ type payloadSource struct {
 	file             *os.File
 	path             string
 	size             int64
+	hasNUL           bool
 	temporary        bool
 	restoreStageRoot string
 	restoreFiles     []stagedRestoreFile
+}
+
+// A native D1 export can include literal zero bytes inside quoted TEXT, which
+// sqlite3 cannot replay. Check each chunk as it passes, not only the signature
+// prefix. For unknown formats defer the decision: binary images, compressed
+// layers and archives legitimately contain zeros.
+type sqlNULCheck struct {
+	reject bool
+	found  bool
+}
+
+var errSQLNUL = errors.New("SQLite SQL contains a literal NUL byte and cannot be replayed by sqlite3; check source TEXT with instr(column, char(0))")
+
+func (check *sqlNULCheck) Write(p []byte) (int, error) {
+	if !check.found && bytes.IndexByte(p, 0) >= 0 {
+		check.found = true
+		if check.reject {
+			return 0, errSQLNUL
+		}
+	}
+	return len(p), nil
 }
 
 func (s *payloadSource) cleanup() {
@@ -155,7 +188,7 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 		return nil, fmt.Errorf("backup file changed while it was being opened: %s", resolved)
 	}
 
-	digest, err := hashOpenedFile(ctx, outer)
+	digest, hasNUL, err := hashOpenedFile(ctx, outer)
 	if err != nil {
 		_ = outer.Close()
 		return nil, fmt.Errorf("hash backup file %q: %w", resolved, err)
@@ -189,6 +222,7 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 			return nil, fmt.Errorf("artifact completion manifest does not match %s: %w", resolved, err)
 		}
 		result.Manifest = manifest
+		result.SourceEngine = manifest.Engine
 		result.Warnings = append(result.Warnings, manifest.Warnings...)
 		if manifest.Engine == config.CloudflareD1 {
 			// Existing manifests predate the warning. A declared source can
@@ -203,7 +237,7 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 		result.Evidence = append(result.Evidence, "dbterm completion manifest v1 matches the artifact size and SHA-256")
 	}
 
-	current := &payloadSource{file: outer, path: resolved, size: openedInfo.Size()}
+	current := &payloadSource{file: outer, path: resolved, size: openedInfo.Size(), hasNUL: hasNUL}
 	defer func() { current.cleanup() }()
 
 	for depth := 0; ; depth++ {
@@ -264,6 +298,7 @@ func Inspect(ctx context.Context, path string, opts InspectOptions) (*Inspection
 			return nil, fmt.Errorf("artifact completion manifest engine %q does not match dbterm bundle source engine %q", result.Manifest.Engine, bundle.sourceEngine)
 		}
 		format = FormatDBTermBundle
+		result.SourceEngine = bundle.sourceEngine
 		databaseFormat = bundle.databaseFormat
 		engine = bundle.engine
 		confidence = bundle.confidence
@@ -337,18 +372,19 @@ func resolveInspectionPath(path string) (string, os.FileInfo, error) {
 	return abs, info, nil
 }
 
-func hashOpenedFile(ctx context.Context, file *os.File) (string, error) {
+func hashOpenedFile(ctx context.Context, file *os.File) (string, bool, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return "", false, err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, &contextReader{ctx: ctx, reader: file}); err != nil {
-		return "", err
+	var check sqlNULCheck
+	if _, err := io.Copy(io.MultiWriter(h, &check), &contextReader{ctx: ctx, reader: file}); err != nil {
+		return "", false, err
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), check.found, nil
 }
 
 func verifyOpenedFileUnchanged(file *os.File, expected os.FileInfo, path string) error {
@@ -585,7 +621,8 @@ func materializeDecoded(ctx context.Context, reader io.Reader, maxDecoded int64)
 		readLimit++
 	}
 	limited := io.LimitReader(&contextReader{ctx: ctx, reader: reader}, readLimit)
-	written, err := io.Copy(file, limited)
+	var check sqlNULCheck
+	written, err := io.Copy(io.MultiWriter(file, &check), limited)
 	if err != nil {
 		return fail(err)
 	}
@@ -598,7 +635,7 @@ func materializeDecoded(ctx context.Context, reader io.Reader, maxDecoded int64)
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fail(fmt.Errorf("rewind decoded backup: %w", err))
 	}
-	return &payloadSource{file: file, path: path, size: written, temporary: true}, nil
+	return &payloadSource{file: file, path: path, size: written, temporary: true, hasNUL: check.found}, nil
 }
 
 func decodedLimitError(max int64) error {
@@ -641,6 +678,11 @@ func detectPayload(ctx context.Context, source *payloadSource) (Format, config.D
 	}
 
 	format, engine, confidence, evidence, warnings := detectSQL(prefix)
+	// A zero in the prefix itself prevents looksTextual from recognizing
+	// even a native header. Still explain the error for these D1 exports.
+	if source.hasNUL && (format == FormatSQLiteSQL || hasD1Header(prefix)) {
+		return FormatUnknown, "", ConfidenceUnknown, nil, nil, errSQLNUL
+	}
 	if tarWarning != "" {
 		warnings = append(warnings, tarWarning)
 	}
@@ -709,9 +751,19 @@ var genericSQLStatement = regexp.MustCompile(`(?im)^\s*(SELECT|WITH|CREATE|INSER
 var d1ExportBody = regexp.MustCompile(`^\s*(create\s+(table|view)|insert\s+into)\s+`)
 var d1QuotedOrComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?(?:\*/|$)|` +
 	`'[^']*(?:'|$)|"[^"]*(?:"|$)|\x60[^\x60]*(?:\x60|$)|\[[^\]]*(?:\]|$)`)
-var d1DialectConflict = regexp.MustCompile(`(?m)(?:^|;)\s*delimiter\s+|\bengine\s*=|\b(?:un)?lock\s+tables\b|/\*m?!|` +
-	`-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump|\bset\s+(?:client_encoding|standard_conforming_strings)\b|` +
-	`\bselect\s+pg_catalog\.set_config|\bfrom\s+stdin\s*;`)
+
+// Native exports preserve multiline SQLite schema text. Require a statement
+// boundary for client commands, not a newline inside a table, trigger or view.
+var d1DialectConflict = regexp.MustCompile(`(?:^|;)\s*(?:delimiter\s+|(?:un)?lock\s+tables\b|` +
+	`set\s+(?:client_encoding|standard_conforming_strings)\b|select\s+pg_catalog\.set_config\b|copy\s+[^;]*\bfrom\s+stdin\b)|` +
+	`\)\s*engine\s*=|/\*m?!|-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump`)
+
+const d1Header = "pragma defer_foreign_keys=true;"
+
+func hasD1Header(prefix []byte) bool {
+	prefix = bytes.TrimLeft(bytes.TrimPrefix(prefix, []byte("\ufeff")), " \t\r\n")
+	return len(prefix) >= len(d1Header) && bytes.EqualFold(prefix[:len(d1Header)], []byte(d1Header))
+}
 
 // D1ExportWarning applies to the provider's SQL, before dbterm hashes it.
 const D1ExportWarning = `D1 native exports can change large integers and text mixing literal \n or \r with line breaks. Check restored values against the source.`
@@ -751,7 +803,7 @@ func detectSQL(prefix []byte) (Format, config.DBType, string, []string, []string
 	// Cloudflare's exporter does not use SQLite's transaction header. Only
 	// consider the exact leading PRAGMA, never a match in a comment or cell.
 	// A PRAGMA alone (an empty D1 export) cannot create a SQLite database.
-	if body, ok := strings.CutPrefix(lower, "pragma defer_foreign_keys=true;"); ok {
+	if body, ok := strings.CutPrefix(lower, d1Header); ok {
 		if !d1ExportBody.MatchString(body) {
 			return FormatGenericSQL, "", ConfidenceAmbiguous, []string{"SQLite defer_foreign_keys header without a recognized export body"},
 				[]string{"No recognizable D1 schema or data follows the header; restore is blocked."}

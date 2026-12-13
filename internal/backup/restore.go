@@ -559,7 +559,8 @@ func snapshotRestoreArtifact(ctx context.Context, inspection *Inspection) (*payl
 		return nil, err
 	}
 	hash := sha256.New()
-	written, err := io.Copy(io.MultiWriter(temporary, hash), &contextReader{ctx: ctx, reader: source})
+	var check sqlNULCheck
+	written, err := io.Copy(io.MultiWriter(temporary, hash, &check), &contextReader{ctx: ctx, reader: source})
 	if err != nil {
 		return fail(fmt.Errorf("materialize backup for restore: %w", err))
 	}
@@ -583,7 +584,7 @@ func snapshotRestoreArtifact(ctx context.Context, inspection *Inspection) (*payl
 	if _, err := temporary.Seek(0, io.SeekStart); err != nil {
 		return fail(fmt.Errorf("rewind private restore staging file: %w", err))
 	}
-	return &payloadSource{file: temporary, path: temporaryPath, size: written, temporary: true}, nil
+	return &payloadSource{file: temporary, path: temporaryPath, size: written, temporary: true, hasNUL: check.found}, nil
 }
 
 func emitRestore(emit func(string), message string) {
