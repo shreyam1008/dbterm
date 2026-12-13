@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/backup"
-	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/database"
 )
 
@@ -22,14 +20,16 @@ func comparableEngines() string {
 }
 
 func (a *App) showBackupComparison() {
-	width, height := a.modalSize(60, 100, 17, 19)
 	form := tview.NewForm().SetFieldBackgroundColor(mantle).SetFieldTextColor(text).SetLabelColor(blue)
 	form.SetBorder(true).SetBorderColor(surface1).SetTitleColor(mauve).SetTitle(" Compare " + comparableEngines() + " backups ")
 	form.SetBackgroundColor(bg)
 	form.AddInputField("Before", "", 0, nil, nil)
 	form.AddInputField("After", "", 0, nil, nil)
 	form.AddInputField("Age key file", "", 0, nil, nil)
-	form.AddTextView("", "Reads all tables and saves changed values locally. No restore. Keyless rows compare by value. Age key optional.", 0, 3, false, false)
+	form.GetFormItem(2).(*tview.InputField).
+		SetPlaceholder("Only for encrypted backups").SetPlaceholderTextColor(subtext0)
+	addBackupFormSection(form, "Reads all tables. Saves changed values locally.", "Keyless rows compare by value. No restore.")
+	styleBackupFormControls(form)
 	closeForm := func() {
 		a.pages.RemovePage(pageBackupComparison)
 		a.showChangeProfiler()
@@ -49,12 +49,11 @@ func (a *App) showBackupComparison() {
 		const hint = "Esc cancels comparison. Both backups stay unchanged."
 		ctx, cancel := context.WithCancel(context.Background())
 		token := a.showLoadingModal(title, withLoadingCancelOutcome(hint, cancel))
-		started, store := time.Now(), a.profilerStore
+		store := a.profilerStore
+		progress := a.profilerLoadingProgress(ctx, token, title, hint)
 		go func() {
 			defer cancel()
-			report, err := backup.CompareImages(ctx, store, before, after, backup.InspectOptions{AgeIdentityPath: key}, func(progress profiler.Progress) {
-				a.updateProfilerLoadingProgress(token, title, hint, progress, time.Since(started))
-			})
+			report, err := backup.CompareImages(ctx, store, before, after, backup.InspectOptions{AgeIdentityPath: key}, progress)
 			a.queueUpdateDraw(func() {
 				if !a.finishLoadingModal(token) {
 					return
@@ -72,8 +71,22 @@ func (a *App) showBackupComparison() {
 		}()
 	})
 	form.AddButton("Cancel", closeForm).SetCancelFunc(closeForm)
-	modal := tview.NewGrid().SetColumns(0, width, 0).SetRows(0, height, 0).
-		AddItem(form, 1, 1, 1, 1, 0, 0, true)
+	footer := tview.NewTextView().SetTextAlign(tview.AlignCenter)
+	footer.SetBackgroundColor(crust)
+	container := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(form, 0, 1, true).AddItem(footer, 1, 0, false)
+	modal := newBackupFormModal(container, 100, 16, footer, func(int) string {
+		return "Tab Next · Shift+Tab Previous · Esc Cancel"
+	})
+	modal.heightHint = func() int {
+		_, height := a.getScreenSize()
+		padding := 1
+		if height < backupFormContentHeight(form, 1)+2 {
+			padding = 0
+		}
+		form.SetItemPadding(padding)
+		return backupFormContentHeight(form, padding)
+	}
 	a.pages.AddPage(pageBackupComparison, modal, true, true)
 	a.app.SetFocus(form)
 }

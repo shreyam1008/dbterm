@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
@@ -118,10 +120,114 @@ func TestProfilerProgressRendersPercentAndPosition(t *testing.T) {
 	text := renderProfilerProgress(profiler.Progress{
 		Phase: "capturing", Table: "registrations", TableIndex: 2, TableCount: 5,
 		Rows: 500, EstimatedRows: 1000, Bytes: 4096, Percent: 40, Approximate: true,
-	}, 2*time.Second, 20)
-	for _, wanted := range []string{"CAPTURING", "table 2/5", "registrations", "~40%", "500 / ~1000 rows", "4.0 KB"} {
+	}, 12*time.Second, 2*time.Second, 20)
+	for _, wanted := range []string{"CAPTURING", "table 2/5", "registrations", "~40%", "500 / ~1000 rows", "4.0 KB", "elapsed 12s", "250 rows/s", "table ETA 2s"} {
 		if !strings.Contains(text, wanted) {
 			t.Fatalf("progress missing %q:\n%s", wanted, text)
 		}
 	}
+}
+
+func TestBackupComparisonFitsSmallTerminal(t *testing.T) {
+	a, screen := simulatedWorkspace(t)
+	a.showBackupComparison()
+	a.app.ForceDraw()
+	setFocus := func(p tview.Primitive) { a.app.SetFocus(p) }
+	key := func(k tcell.Key) {
+		a.pages.InputHandler()(tcell.NewEventKey(k, 0, tcell.ModNone), setFocus)
+	}
+	for _, name := range []string{"before.db", "after.db"} {
+		a.pages.PasteHandler()(name, setFocus)
+		key(tcell.KeyTab)
+	}
+	key(tcell.KeyTab)
+	screen.SetSize(60, 16)
+	a.applyResponsiveLayout(60, 16)
+	a.app.ForceDraw()
+	text := backupSimulationScreenText(screen)
+	for _, want := range []string{"before.db", "after.db", "Saves changed values locally", "No restore", "Compare     Cancel"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q at the point of confirmation:\n%s", want, text)
+		}
+	}
+	progress := profiler.Progress{Phase: "comparing", Table: "order_details", TableIndex: 487, TableCount: 1000, Percent: 49}
+	a.showLoadingModal("Comparing backups")
+	modal := a.pages.GetPage("loading").(*tview.Modal)
+	modal.SetText(profilerLoadingText("Comparing backups", "Esc cancels comparison. Both backups stay unchanged.", progress, time.Second, 0, 60, 16))
+	a.app.ForceDraw()
+	text = backupSimulationScreenText(screen)
+	if !strings.Contains(text, "|  49%") || !strings.Contains(text, "Esc cancels") {
+		t.Fatalf("progress or cancellation hint clipped:\n%s", text)
+	}
+}
+
+func TestProfilerProgressCoalescesBurstsAndPreservesCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		screen := tcell.NewSimulationScreen("UTF-8")
+		a := &App{app: tview.NewApplication(), pages: tview.NewPages()}
+		draws := 0
+		a.app.SetScreen(screen).SetRoot(a.pages, true).SetAfterDrawFunc(func(tcell.Screen) { draws++ })
+		token := a.showLoadingModal("Comparing", withLoadingCancelOutcome("Esc cancels", cancel))
+		publish := a.profilerLoadingProgress(ctx, token, "Comparing", "Esc cancels")
+		done := make(chan error, 1)
+		go func() { done <- a.app.Run() }()
+		defer func() {
+			a.app.Stop()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		initial := draws
+		for i := 1; i <= 100; i++ {
+			publish(profiler.Progress{Phase: "inspecting", TableIndex: i, TableCount: 100})
+		}
+		time.Sleep(time.Second) // Virtual time; allow one frame after a burst.
+		synctest.Wait()
+		if got := draws - initial; got != 1 {
+			t.Fatalf("100 progress events triggered %d redraws, want 1", got)
+		}
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "table 100/100") {
+			t.Fatalf("latest progress was lost:\n%s", text)
+		}
+
+		// A slow terminal can have a paint queued while Esc is being handled.
+		release := make(chan struct{})
+		go a.app.QueueUpdateDraw(func() {
+			<-release
+			a.pages.InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone), func(p tview.Primitive) { a.app.SetFocus(p) })
+		})
+		synctest.Wait()
+		publish(profiler.Progress{Phase: "capturing", Table: "stale"})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "Cancel requested") || strings.Contains(text, "stale") {
+			t.Fatalf("late progress replaced the cancellation notice:\n%s", text)
+		}
+
+		// A replacement owns the overlay even if the previous worker is still running.
+		var old profiler.ProgressFunc
+		a.app.QueueUpdateDraw(func() {
+			token := a.showLoadingModal("First operation")
+			old = a.profilerLoadingProgress(t.Context(), token, "First operation", "Esc cancels")
+		})
+		replace := make(chan struct{})
+		go a.app.QueueUpdateDraw(func() {
+			<-replace
+			a.showLoadingModal("New operation")
+		})
+		synctest.Wait()
+		old(profiler.Progress{Phase: "comparing", Table: "stale"})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		close(replace)
+		synctest.Wait()
+		if text := backupSimulationScreenText(screen); !strings.Contains(text, "New operation") || strings.Contains(text, "stale") {
+			t.Fatalf("old progress replaced a newer operation:\n%s", text)
+		}
+	})
 }

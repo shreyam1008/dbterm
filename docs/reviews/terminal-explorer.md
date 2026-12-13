@@ -71,6 +71,20 @@ go test ./internal/ui -run '^$' -bench '^BenchmarkLoadedDocumentSearch' -benchti
 - DuckDB: real Linux amd64 engine, standalone files, schemas/views, composite foreign keys, decimal and nested changes, reopened checkpoint, locked backup, scheduled job, compressed image comparison, writer contention and WAL rejection. Retain a separate open-file-description reader lock: on Linux, closing an unrelated descriptor can release process-scoped file locks. Copy from the exact locked descriptor. Keep the optional CGO build separate: one stripped build was about 101 MB versus 24 MB for the standard binary. No arm64 runtime claim, MCP or automated restore.
 - The local libSQL checks are not hosted Turso or Cloudflare D1 coverage. Direct comparison only supports database images. Replaying SQL dumps would require trust, execution and target isolation. For other formats use a live checkpoint and a separate isolated recovery drill. A net diff does not identify writers or supply point-in-time restore.
 
+### Many small tables: measure the time to a visible report
+
+Each SQLite file had 100 tables named `tbl0000` through `tbl0099`, each with `(id INTEGER PRIMARY KEY, status TEXT)` and one row. ID 1 changed from `todo` to `done` in every table. In an isolated 120×34 VTE session (DejaVu Sans Mono 11), open `Alt+W` → `B` from the Dashboard, paste both paths and time **Enter on Compare** until `Changed Tables` and `status: todo → done` appear. Repeat three times in the same session. Compare the saved data separately from the screen timing.
+
+| Path | Three runs (ms) | Median (ms) |
+| --- | --- | ---: |
+| TUI, `3931e16` | 6,104 / 10,216 / 9,654 | 9,654 |
+| TUI, coalesced progress | 87 / 81 / 82 | 82 |
+| CLI, `3931e16`, fresh `backup compare --rows` process | 82 / 91 / 82 | 82 |
+
+The old worker waited for the terminal while holding a catalog transaction. The three runs showed 355–480 distinct progress states. The new worker keeps one latest sample and schedules at most one pending redraw per operation, 100 ms apart. A fast comparison goes straight to the report. This measures a rendering bottleneck on a many-table fixture, not a faster database scan. CLI time includes process startup and JSONL output; the TUI saves a persistent report.
+
+Both builds used byte-identical inputs. Checked every saved table name, ID, changed column and before/after value, both SHA-256 digests, catalog integrity and empty staging. A 60×16 run with 1,000 tables kept both paths visible at confirmation and saved 1,000 correct updates. Cancelling during comparison of 4,000 tables at 80×24 left the catalog and staging empty. In a shorter 1,500-table run the operation finished before cancellation took effect; the complete report remained available with all 1,500 changes.
+
 ### Turso and D1: verify the fields, not just totals
 
 The original test produced the right row counts on both clients: one insert, one update and one delete. Checking the actual update exposed missing data. The seven changes were BLOB `X'61'` → text `'a'`, `X'FF'` → `X'FE'`, empty BLOB → empty text, a space → `T` in a timestamp, `9007199254740992` → `9007199254740993`, integer `42` → REAL `42.0` and `hello` → `नेपाल`. Using both `'1'` and `X'31'` as keys also caused a duplicate baseline identity.

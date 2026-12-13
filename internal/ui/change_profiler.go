@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -122,8 +123,8 @@ func (a *App) showChangeProfiler() {
 			latest := activity[0]
 			activityLabel = fmt.Sprintf("latest of %d recorded: %s, %d rows — evidence only", len(activity), latest.OccurredAt.Local().Format("15:04:05"), latest.RowsAffected)
 		}
-		detail.SetText(fmt.Sprintf(" [#89b4fa]TARGET[-]      %s\n [#89b4fa]OBSERVED VIA[-] %s\n [#89b4fa]%s[-]    %s\n [#89b4fa]CONSISTENCY[-] %s\n [#89b4fa]CHANGES[-]     [green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]\n [#89b4fa]DBTERM WRITES[-] %s\n [#89b4fa]WRITER[-]      %s",
-			tview.Escape(anchor.TargetLabel), tview.Escape(anchor.ConnectionLabel),
+		detail.SetText(fmt.Sprintf(" [#89b4fa]NAME[-]        %s\n [#89b4fa]TARGET[-]      %s\n [#89b4fa]OBSERVED VIA[-] %s\n [#89b4fa]%s[-]    %s\n [#89b4fa]CONSISTENCY[-] %s\n [#89b4fa]CHANGES[-]     [green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]\n [#89b4fa]DBTERM WRITES[-] %s\n [#89b4fa]WRITER[-]      %s",
+			tview.Escape(anchor.Name), tview.Escape(anchor.TargetLabel), tview.Escape(anchor.ConnectionLabel),
 			timeLabel, anchor.StartedAt.Local().Format("Mon 02 Jan 2006, 15:04:05 MST"), tview.Escape(string(anchor.Consistency)),
 			anchor.Inserted, anchor.Updated, anchor.Deleted, anchor.SchemaChanges, tview.Escape(activityLabel), writer))
 		if anchor.CaptureMode == profiler.CaptureJournal {
@@ -163,9 +164,7 @@ func (a *App) showChangeProfiler() {
 		a.profilerReturnPage, a.profilerReturnFocus = "", nil
 		if returnPage != "" && a.pages.HasPage(returnPage) {
 			a.pages.ShowPage(returnPage).SendToFront(returnPage)
-			if returnFocus != nil {
-				a.app.SetFocus(returnFocus)
-			}
+			a.restorePageFocus(returnPage, returnFocus)
 			return
 		}
 		a.showDashboard()
@@ -395,11 +394,10 @@ func (a *App) runProfilerPreflight(name string, modes ...profiler.CaptureMode) {
 	if cfg := a.currentConnectionConfig(); cfg != nil && engine == "sqlite" {
 		localPath = strings.TrimSpace(cfg.FilePath)
 	}
-	started := time.Now()
+	progress := a.profilerLoadingProgress(ctx, token, title, cancelText)
 	go func() {
-		plans, err := profiler.PreflightWithProgress(ctx, db, engine, func(progress profiler.Progress) {
-			a.updateProfilerLoadingProgress(token, title, cancelText, progress, time.Since(started))
-		})
+		defer cancel()
+		plans, err := profiler.PreflightWithProgress(ctx, db, engine, progress)
 		var sourceBytes int64
 		if err == nil && localPath != "" {
 			if info, statErr := os.Stat(localPath); statErr == nil {
@@ -656,11 +654,10 @@ func (a *App) runProfilerStart(name string, plans []profiler.TablePlan, modes ..
 	db, engine := a.db, a.dbType
 	request := profiler.StartRequest{Name: name, ConnectionKey: target.ConnectionKey, ExactKey: target.ExactKey, ConnectionLabel: a.profilerConnectionLabel(),
 		TargetLabel: a.profilerTargetLabel(), Engine: engine, Tables: plans, Mode: mode, AllowSourceObjects: mode == profiler.CaptureJournal}
-	started := time.Now()
+	progress := a.profilerLoadingProgress(ctx, token, title, cancelText)
 	go func() {
-		anchor, err := a.profilerStore.Start(ctx, db, request, func(progress profiler.Progress) {
-			a.updateProfilerLoadingProgress(token, title, cancelText, progress, time.Since(started))
-		})
+		defer cancel()
+		anchor, err := a.profilerStore.Start(ctx, db, request, progress)
 		a.queueUpdateDraw(func() {
 			if !a.finishLoadingModal(token) {
 				return
@@ -708,11 +705,10 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 	const cancelText = "Press Esc to cancel; the last successful report will remain intact."
 	token := a.showLoadingModal(title, withLoadingCancelOutcome(cancelText, cancel))
 	db := a.db
-	started := time.Now()
+	progress := a.profilerLoadingProgress(ctx, token, title, cancelText)
 	go func() {
-		updated, err := a.profilerStore.Scan(ctx, db, anchor.ID, finish, func(progress profiler.Progress) {
-			a.updateProfilerLoadingProgress(token, title, cancelText, progress, time.Since(started))
-		})
+		defer cancel()
+		updated, err := a.profilerStore.Scan(ctx, db, anchor.ID, finish, progress)
 		a.queueUpdateDraw(func() {
 			if !a.finishLoadingModal(token) {
 				return
@@ -1305,25 +1301,68 @@ func (a *App) recordProfilerActivity(target profiler.Target, connectionLabel, sq
 	_ = a.profilerStore.RecordActivity(context.Background(), target, connectionLabel, sqlText, rowsAffected, time.Now())
 }
 
-func (a *App) updateProfilerLoadingProgress(token uint64, title, cancelText string, progress profiler.Progress, elapsed time.Duration) {
-	if a == nil || a.app == nil || a.pages == nil || a.loadingGeneration.Load() != token {
-		return
+// A scan can report several events per table while holding a catalog transaction.
+// Keep just the latest sample and at most one pending paint. QueueUpdateDraw
+// waits for the terminal, so it must never run on the database worker.
+func (a *App) profilerLoadingProgress(ctx context.Context, token uint64, title, cancelText string) profiler.ProgressFunc {
+	started := time.Now()
+	rowStart := started
+	var mu sync.Mutex
+	var latest profiler.Progress
+	var rowElapsed time.Duration
+	var pending bool
+	paint := func() {
+		if ctx.Err() != nil || a.loadingGeneration.Load() != token {
+			return
+		}
+		a.app.QueueUpdateDraw(func() {
+			if ctx.Err() != nil || a.loadingGeneration.Load() != token {
+				return
+			}
+			mu.Lock()
+			progress, rowTime := latest, rowElapsed
+			pending = false
+			mu.Unlock()
+			if modal, ok := a.pages.GetPage("loading").(*tview.Modal); ok {
+				width, height := a.getScreenSize()
+				modal.SetText(profilerLoadingText(title, cancelText, progress, time.Since(started), rowTime, width, height))
+			}
+		})
 	}
-	a.app.QueueUpdateDraw(func() {
-		if a.loadingGeneration.Load() != token {
-			return
+	return func(progress profiler.Progress) {
+		mu.Lock()
+		defer mu.Unlock()
+		// Snapshot row counts reset at each table. Journal events count across
+		// all tables (index zero). Exclude previous phases and time in the UI queue.
+		now := time.Now()
+		if progress.Phase != latest.Phase || progress.TableIndex != latest.TableIndex {
+			rowStart = now
 		}
-		modal, ok := a.pages.GetPage("loading").(*tview.Modal)
-		if !ok || modal == nil {
-			return
+		rowElapsed = now.Sub(rowStart)
+		latest = progress
+		if !pending {
+			pending = true
+			time.AfterFunc(100*time.Millisecond, paint)
 		}
-		modal.SetText(fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), renderProfilerProgress(progress, elapsed, 34), tview.Escape(cancelText)))
-		a.updateStatusBar(fmt.Sprintf("[yellow]%s: %s, %d rows, %d%%[-]", tview.Escape(progress.Table), progress.Phase, progress.Rows, progress.Percent), 0)
-	})
+	}
 }
 
-func renderProfilerProgress(progress profiler.Progress, elapsed time.Duration, width int) string {
-	width = max(width, 12)
+func profilerLoadingText(title, cancelText string, progress profiler.Progress, elapsed, rowElapsed time.Duration, width, height int) string {
+	// A buttonless tview.Modal wraps at one third of the screen and adds six
+	// rows of framing. Reserve space for the bar delimiters and "  ~100%".
+	columns := max(1, width/3)
+	progress.Table = resultValuePreview(progress.Table, columns)
+	body := renderProfilerProgress(progress, elapsed, rowElapsed, min(34, columns-9))
+	full := fmt.Sprintf("\n%s\n\n%s\n\n%s", tview.Escape(title), body, tview.Escape(cancelText))
+	if len(tview.WordWrap(full, columns)) <= height-6 {
+		return full
+	}
+	lines := tview.WordWrap(tview.Escape(title)+"\n"+body, columns)
+	return strings.Join(lines[:min(len(lines), max(1, height-7))], "\n") + "\nEsc cancels"
+}
+
+func renderProfilerProgress(progress profiler.Progress, elapsed, rowElapsed time.Duration, width int) string {
+	width = max(width, 6)
 	percent := max(0, min(progress.Percent, 100))
 	filled := int(math.Round(float64(percent) / 100 * float64(width)))
 	bar := make([]byte, width)
@@ -1349,8 +1388,10 @@ func renderProfilerProgress(progress profiler.Progress, elapsed time.Duration, w
 		table = "database"
 	}
 	position := ""
-	if progress.TableCount > 0 {
+	if progress.TableIndex > 0 && progress.TableCount > 0 {
 		position = fmt.Sprintf("table %d/%d · ", progress.TableIndex, progress.TableCount)
+	} else if progress.TableCount > 0 {
+		table = fmt.Sprintf("%d tables", progress.TableCount)
 	}
 	statistics := []string{}
 	if progress.Rows > 0 || progress.EstimatedRows > 0 {
@@ -1366,13 +1407,18 @@ func renderProfilerProgress(progress profiler.Progress, elapsed time.Duration, w
 	if elapsed >= 0 {
 		statistics = append(statistics, "elapsed "+formatBackupProgressDuration(elapsed))
 	}
-	if elapsed >= time.Second && progress.Rows > 0 {
-		rate := float64(progress.Rows) / elapsed.Seconds()
+	if rowElapsed >= time.Second && progress.Rows > 0 {
+		rate := float64(progress.Rows) / rowElapsed.Seconds()
 		statistics = append(statistics, fmt.Sprintf("%.0f rows/s", rate))
-		if progress.EstimatedRows > progress.Rows && rate > 0 {
+		if !progress.Complete && progress.EstimatedRows > progress.Rows {
 			eta := time.Duration(float64(progress.EstimatedRows-progress.Rows)/rate) * time.Second
 			statistics = append(statistics, "table ETA "+formatBackupProgressDuration(eta))
 		}
 	}
-	return fmt.Sprintf("%s\n%s%s\n|%s|  %s\n%s", tview.Escape(phase), tview.Escape(position), tview.Escape(table), string(bar), percentLabel, strings.Join(statistics, "  •  "))
+	// Checking an image or reducing a journal has no known denominator.
+	lines := []string{tview.Escape(phase), tview.Escape(position + table)}
+	if progress.TableIndex > 0 || progress.Percent > 0 {
+		lines = append(lines, fmt.Sprintf("|%s|  %s", bar, percentLabel))
+	}
+	return strings.Join(append(lines, strings.Join(statistics, "  •  ")), "\n")
 }
