@@ -754,9 +754,12 @@ var d1QuotedOrComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?(?:\*/|$)|` +
 
 // Native exports preserve multiline SQLite schema text. Require a statement
 // boundary for client commands, not a newline inside a table, trigger or view.
+// Match table options immediately after ')'. SQLite also accepts COLLATE
+// nocase and even CHECK(...) DEFAULT charset, so bare names aren't evidence.
 var d1DialectConflict = regexp.MustCompile(`(?:^|;)\s*(?:delimiter\s+|(?:un)?lock\s+tables\b|` +
 	`set\s+(?:client_encoding|standard_conforming_strings)\b|select\s+pg_catalog\.set_config\b|copy\s+[^;]*\bfrom\s+stdin\b)|` +
-	`\)\s*(?:engine|auto_increment|(?:default\s+)?(?:charset|character\s+set|collate))\s*=|` +
+	`\)\s*(?:engine|auto_increment|row_format|comment|(?:default\s+)?(?:charset|character\s+set|collate))\s*=|` +
+	`\)\s*(?:default\s+)?(?:charset|character\s+set)\s+[\w?]+\s+engine\s*=|` +
 	`/\*m?!|-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump`)
 
 const d1Header = "pragma defer_foreign_keys=true;"
