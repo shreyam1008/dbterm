@@ -34,7 +34,17 @@ For visual comparison, hide the foreground and fix both renderers at `setFrame(1
 
 ## Loading the SQLite demo
 
-The original numbers below use the earlier users-and-orders sample. See the [Trailhead playground checks](sqlite-playground.md#recheck) for the current data and regression tests.
+See the [Trailhead playground checks](sqlite-playground.md#recheck) for current sample data and regression tests.
+
+### Pausing at the playground link
+
+Testing [the rebuilt playground](https://github.com/shreyam1008/dbterm/pull/27) on the public site exposed a difference between scrolling past the hero and following the **Try SQLite** link. The link left 31–55 px of the hero behind the sticky navigation. `isIntersecting` stayed true, so the background kept animating during database work. Require 5% of the shader field to intersect the viewport before loading or playing it. This covers the measured sliver without hard-coding header heights or attaching a scroll listener.
+
+On local builds before and after this change, activate the shader, click **Try SQLite**, let scrolling settle and sample the shader clock on every animation frame for a second. In Linux Chrome 159 at widths 768, 900, 1024, 1440 and 1920, the clock advanced 20–21 times before and **zero** times after. It stayed paused through two relationship hops and resumed on return to the hero. On direct playground visits, following a key after the page settled fetched no renderer module. Scrolling up loaded it once on eligible screens. The visible renderer, its pixel budget and its 20 draws/s target are unchanged.
+
+### Original deferral measurements
+
+These measurements use the earlier users-and-orders sample.
 
 The demo heading was close enough to trigger an early download even when the terminal was below the fold. Scrolling to the screenshot tour also crossed the trigger. The preview waits for at least 5% of the **workspace** to be visible and 120 ms of scroll inactivity. A direct `#playground` visit skips the delay once the workspace is in view. Explicit table or SQL requests take precedence over the default sample.
 

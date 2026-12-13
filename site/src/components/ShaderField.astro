@@ -70,12 +70,15 @@ const { class: className = "" } = Astro.props;
         }
       };
 
+      // The playground anchor leaves a sliver of the hero behind the sticky
+      // navigation. Don't start or keep drawing the shader for that sliver.
+      const threshold = 0.05;
       const observer = new IntersectionObserver((entries) => {
         // Fast scrolling can queue more than one crossing before delivery.
         if (signal.aborted) return;
-        visible = entries[entries.length - 1].isIntersecting;
+        visible = entries[entries.length - 1].intersectionRatio >= threshold;
         update();
-      });
+      }, { threshold });
       observer.observe(this);
       document.addEventListener("visibilitychange", update, { signal });
       useCSS.addEventListener("change", update, { signal });
