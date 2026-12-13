@@ -78,7 +78,7 @@ func TestDeleteAnchorRemovesSavedValuesActivityAndSchema(t *testing.T) {
 	if err := store.DeleteAnchor(ctx, anchor.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"profiler_anchors", "profiler_tables", "profiler_baseline_rows", "profiler_seen_rows", "profiler_diff_rows", "profiler_schema_events", "profiler_activity"} {
+	for _, table := range []string{"profiler_anchors", "profiler_snapshot_encodings", "profiler_tables", "profiler_baseline_rows", "profiler_seen_rows", "profiler_diff_rows", "profiler_schema_events", "profiler_activity"} {
 		var count int
 		key := "anchor_id"
 		if table == "profiler_anchors" {
@@ -359,6 +359,39 @@ func TestInterruptedBackupPairCannotBecomeLiveAfterReopen(t *testing.T) {
 	}
 }
 
+func TestSQLiteTypedSnapshotKeepsIndexOrder(t *testing.T) {
+	ctx := t.Context()
+	source := openTestDatabase(t)
+	execTestSQL(t, source,
+		`CREATE TABLE invoices(id INTEGER PRIMARY KEY, note TEXT)`,
+		`CREATE TABLE "events.v2" ("key""part" TEXT NOT NULL, stamp TIMESTAMP NOT NULL, note TEXT, PRIMARY KEY(stamp,"key""part"))`,
+		`CREATE TABLE unique_key(code TEXT NOT NULL UNIQUE, amount INTEGER)`)
+	plans, err := Preflight(ctx, source, config.SQLite)
+	if err != nil || len(plans) != 3 {
+		t.Fatalf("plans: %+v, %v", plans, err)
+	}
+	for _, plan := range plans {
+		query := snapshotQuery(Anchor{Engine: config.SQLite, snapshotVersion: typedSnapshotVersion}, plan)
+		rows, err := source.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(detail, "TEMP B-TREE") {
+				t.Errorf("snapshot sorts the entire table: %s (%s)", query, detail)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSQLiteSnapshotReadsItsOriginalEncodingAfterReopen(t *testing.T) {
 	ctx := context.Background()
 	source := openTestDatabase(t)
@@ -384,6 +417,9 @@ func TestSQLiteSnapshotReadsItsOriginalEncodingAfterReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Simulate an upgrade from the development build with a SQLite-only marker.
+	execTestSQL(t, store.db, `CREATE TABLE profiler_sqlite_storage_snapshots AS SELECT anchor_id FROM profiler_snapshot_encodings`,
+		`DROP TABLE profiler_snapshot_encodings`)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -402,6 +438,107 @@ func TestSQLiteSnapshotReadsItsOriginalEncodingAfterReopen(t *testing.T) {
 	a, err := reopened.Scan(ctx, source, fresh.ID, true, nil)
 	if err != nil || a.Updated != 1 {
 		t.Fatalf("storage changes lost after reopen: %+v %v", a, err)
+	}
+}
+
+func TestSnapshotEncodingMismatchPreservesReports(t *testing.T) {
+	ctx := t.Context()
+	store := openTestStore(t)
+	source := openTestDatabase(t)
+	execTestSQL(t, source, `CREATE TABLE items(id INTEGER PRIMARY KEY, v TEXT)`, `INSERT INTO items VALUES(1,'before')`)
+	plans, err := Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := store.Start(ctx, source, StartRequest{Engine: config.SQLite, Name: "preview", ConnectionKey: "preview", Tables: plans}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execTestSQL(t, source, `UPDATE items SET v='after'`)
+	if report, err := store.Scan(ctx, source, a.ID, false, nil); err != nil || report.Updated != 1 {
+		t.Fatalf("setup: %+v %v", report, err)
+	}
+	// An older reader must not overwrite or retire a newer active capture.
+	execTestSQL(t, store.db, `UPDATE profiler_snapshot_encodings SET version=999`)
+	if _, err := store.Scan(ctx, source, a.ID, true, nil); err == nil || !strings.Contains(err.Error(), "unsupported snapshot encoding") {
+		t.Fatalf("future encoding accepted: %v", err)
+	}
+	if current, err := store.GetAnchor(ctx, a.ID); err != nil || current.Status != StatusActive {
+		t.Fatalf("future capture retired: %+v %v", current, err)
+	}
+	// An unversioned DuckDB preview is known to be incompatible. Reject it
+	// before reading the source rather than publishing a false mass change.
+	execTestSQL(t, store.db, `DELETE FROM profiler_snapshot_encodings`)
+	if _, err := store.db.Exec(`UPDATE profiler_anchors SET engine=? WHERE id=?`, config.DuckDB, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Scan(ctx, source, a.ID, true, nil); err == nil || !strings.Contains(err.Error(), "obsolete DuckDB") {
+		t.Fatalf("unmarked DuckDB snapshot accepted: %v", err)
+	}
+	if current, err := store.GetAnchor(ctx, a.ID); err != nil || current.Status != StatusFailed {
+		t.Fatalf("obsolete capture still active: %+v %v", current, err)
+	}
+	rows, err := store.ListDiffRows(ctx, a.ID, "items", 10)
+	if err != nil || len(rows) != 1 || rows[0].Before["v"].Text != "before" || rows[0].After["v"].Text != "after" {
+		t.Fatalf("saved report lost: %+v %v", rows, err)
+	}
+	if h, err := store.HighlightsForValues(ctx, a.ID, "items", []string{"id"}, nil, [][]any{{int64(1)}}); err != nil || len(h) != 0 {
+		t.Fatalf("guessed highlights for incompatible keys: %+v, %v", h, err)
+	}
+}
+
+func TestLegacySQLiteHighlightsUseOriginalDriverKeys(t *testing.T) {
+	ctx := t.Context()
+	source := openTestDatabase(t)
+	execTestSQL(t, source,
+		`CREATE TABLE items(k text PRIMARY KEY NOT NULL, v TEXT)`,
+		`INSERT INTO items VALUES(x'61','old'), ('b','old'), ('c','unchanged')`,
+		`CREATE TABLE events(day DATE NOT NULL, stamp timestamp NOT NULL, v TEXT, PRIMARY KEY(day,stamp))`,
+		`INSERT INTO events VALUES('2026-12-13','2026-12-13 01:02:03.123456789+05:45','old'),
+			('2026-12-14','2026-12-14T01:02:03Z','old'), ('not a date','not a time','old')`)
+	plans, err := Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := openTestStore(t)
+	legacy := Anchor{ID: "old", Name: "old", ConnectionKey: "old", Engine: config.SQLite, Status: StatusActive, Consistency: ConsistencySnapshot, StartedAt: time.Now()}
+	if err := store.insertAnchor(ctx, legacy, plans); err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range plans {
+		if _, err := store.captureBaselineTable(ctx, source, legacy, plan, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execTestSQL(t, source, `UPDATE items SET v='new' WHERE v='old'`, `UPDATE events SET v='new'`)
+	if report, err := store.Scan(ctx, source, legacy.ID, true, nil); err != nil || report.Updated != 5 {
+		t.Fatalf("legacy report: %+v %v", report, err)
+	}
+	// The first visible BLOB sets the grid type, but the legacy snapshot
+	// used the declared type for both the BLOB and the following text.
+	for _, tc := range []struct {
+		table        string
+		names, types []string
+		rows         [][]any
+		want         int
+	}{
+		{"items", []string{"k"}, []string{"BLOB"}, [][]any{{[]byte("a")}, {"b"}, {"c"}}, 2},
+		{"events", []string{"day", "stamp"}, []string{"DATE", "TIMESTAMP"}, [][]any{
+			{"2026-12-13", "2026-12-13 01:02:03.123456789+05:45"},
+			{"2026-12-14", "2026-12-14T01:02:03Z"},
+			{"not a date", "not a time"},
+			{"2026-12-13", "2026-12-13 01:02:03.123456788+05:45"},
+		}, 3},
+	} {
+		highlights, err := store.HighlightsForValues(ctx, legacy.ID, tc.table, tc.names, tc.types, tc.rows)
+		if err != nil || len(highlights) != tc.want {
+			t.Errorf("%s highlights: %+v, %v", tc.table, highlights, err)
+		}
+		for i, h := range highlights {
+			if h.Index != i || h.Kind != DiffUpdated || len(h.ChangedColumns) != 1 || h.ChangedColumns[0] != "v" {
+				t.Errorf("%s wrong highlight: %+v", tc.table, h)
+			}
+		}
 	}
 }
 

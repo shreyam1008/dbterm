@@ -316,6 +316,12 @@ CREATE VIEW sales.packing AS SELECT * FROM sales."line.items";`)
 	if err != nil || report.Updated != 1 || report.Inserted != 1 {
 		t.Fatalf("live report = %+v, %v", report, err)
 	}
+	// The grid reads BIGINT as text. Only the matching source key should
+	// receive the stored change, even if a different type prints identically.
+	highlights, err := store.HighlightsForValues(ctx, report.ID, table, []string{"id"}, []string{"BIGINT"}, [][]any{{"30"}, {"3"}, {int64(3)}})
+	if err != nil || len(highlights) != 1 || highlights[0].Index != 1 || highlights[0].Kind != profiler.DiffUpdated {
+		t.Fatalf("live row highlights: %+v %v", highlights, err)
+	}
 	report, err = backup.CompareImages(ctx, store, before, after, backup.InspectOptions{}, nil)
 	if err != nil || report.Engine != cfg.Type || report.Updated != 1 || report.Inserted != 1 {
 		t.Fatalf("backup report = %+v, %v", report, err)

@@ -117,10 +117,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			anchor_id TEXT PRIMARY KEY REFERENCES profiler_anchors(id) ON DELETE CASCADE,
 			exact_key TEXT NOT NULL
 		) WITHOUT ROWID`,
-		// Older SQLite snapshots hashed the driver's converted values. Mixing
-		// formats at Stop would report unchanged dates and keys as changes.
-		`CREATE TABLE IF NOT EXISTS profiler_sqlite_storage_snapshots (
-			anchor_id TEXT PRIMARY KEY REFERENCES profiler_anchors(id) ON DELETE CASCADE
+		// Mixing snapshot formats at Stop can report unchanged keys as changes.
+		`CREATE TABLE IF NOT EXISTS profiler_snapshot_encodings (
+			anchor_id TEXT PRIMARY KEY REFERENCES profiler_anchors(id) ON DELETE CASCADE,
+			version INTEGER NOT NULL
 		) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS profiler_tables (
 			anchor_id TEXT NOT NULL, table_name TEXT NOT NULL, columns_json BLOB NOT NULL,
@@ -167,6 +167,17 @@ func (s *Store) migrate(ctx context.Context) error {
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("initialize change profiler store: %w", err)
+		}
+	}
+	// The first typed SQLite preview used table membership as its marker.
+	var sqlitePreview bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='profiler_sqlite_storage_snapshots')`).Scan(&sqlitePreview); err != nil {
+		return err
+	}
+	if sqlitePreview {
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO profiler_snapshot_encodings(anchor_id,version)
+			SELECT s.anchor_id,? FROM profiler_sqlite_storage_snapshots s JOIN profiler_anchors a ON a.id=s.anchor_id WHERE a.engine=?`, typedSnapshotVersion, config.SQLite); err != nil {
+			return fmt.Errorf("upgrade SQLite snapshot encodings: %w", err)
 		}
 	}
 	// Table metadata serves both the immutable baseline and the current report.
@@ -230,7 +241,7 @@ const selectAnchor = `SELECT id, name, connection_key, connection_label, engine,
 		CASE WHEN EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id) THEN 'journal' ELSE 'snapshot' END,
 		COALESCE((SELECT cleanup_pending FROM profiler_journal_sessions j WHERE j.anchor_id=profiler_anchors.id),0),
 		COALESCE((SELECT exact_key FROM profiler_targets t WHERE t.anchor_id=profiler_anchors.id),''),
-		EXISTS(SELECT 1 FROM profiler_sqlite_storage_snapshots s WHERE s.anchor_id=profiler_anchors.id)
+		COALESCE((SELECT version FROM profiler_snapshot_encodings s WHERE s.anchor_id=profiler_anchors.id),0)
 		FROM profiler_anchors`
 
 func (s *Store) ListAnchors(ctx context.Context) ([]Anchor, error) {
@@ -263,7 +274,7 @@ func scanAnchor(row rowScanner) (Anchor, error) {
 	if err := row.Scan(&anchor.ID, &anchor.Name, &anchor.ConnectionKey, &anchor.ConnectionLabel, &anchor.Engine,
 		&anchor.TargetLabel, &anchor.Status, &anchor.Consistency, &started, &scanned, &finished,
 		&anchor.Inserted, &anchor.Updated, &anchor.Deleted, &anchor.SchemaChanges, &anchor.Error,
-		&anchor.CaptureMode, &anchor.CleanupPending, &anchor.ExactKey, &anchor.sqliteStorageClasses); err != nil {
+		&anchor.CaptureMode, &anchor.CleanupPending, &anchor.ExactKey, &anchor.snapshotVersion); err != nil {
 		return Anchor{}, err
 	}
 	anchor.StartedAt = parseTime(started)
@@ -499,17 +510,18 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 	var columnsJSON, keysJSON []byte
 	var kind KeyKind
 	var engine config.DBType
-	var journal, sqliteStorageClasses bool
+	var journal bool
+	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT t.columns_json,t.key_columns_json,t.key_kind,a.engine,
 		EXISTS(SELECT 1 FROM profiler_journal_sessions j WHERE j.anchor_id=a.id),
-		EXISTS(SELECT 1 FROM profiler_sqlite_storage_snapshots s WHERE s.anchor_id=a.id)
-		FROM profiler_tables t JOIN profiler_anchors a ON a.id=t.anchor_id WHERE t.anchor_id=? AND t.table_name=?`, anchorID, table).Scan(&columnsJSON, &keysJSON, &kind, &engine, &journal, &sqliteStorageClasses); err != nil {
+		COALESCE((SELECT version FROM profiler_snapshot_encodings s WHERE s.anchor_id=a.id),0)
+		FROM profiler_tables t JOIN profiler_anchors a ON a.id=t.anchor_id WHERE t.anchor_id=? AND t.table_name=?`, anchorID, table).Scan(&columnsJSON, &keysJSON, &kind, &engine, &journal, &version); err != nil {
 		return nil, err
 	}
 	// Journal adapters preserve native scalar text and precision; driver-derived
 	// snapshot identities are not interchangeable. The journal report remains
 	// authoritative rather than guessing a potentially wrong result highlight.
-	if journal {
+	if journal || (version != 0 && version != typedSnapshotVersion) || (engine == config.DuckDB && version == 0) {
 		return nil, nil
 	}
 	if kind == KeyFullRow || kind == KeyRowID {
@@ -549,12 +561,11 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 		if index < len(databaseTypes) {
 			databaseType = databaseTypes[index]
 		}
-		if sqliteStorageClasses || engine == config.DuckDB {
+		if version == typedSnapshotVersion {
 			databaseType = column.Type
-		} else if databaseType == "" && engine == config.SQLite {
-			// Legacy result references did not retain driver type metadata.
-			// SQLite exposes declared names; other engines use driver-specific
-			// type names, so guessing for those would not pair keys safely.
+		} else if engine == config.SQLite {
+			// A cell's storage class (e.g. a BLOB in TEXT) cannot supply
+			// the declared type that the original driver hashed.
 			databaseType = strings.ToUpper(column.Type)
 		}
 		keyTypes = append(keyTypes, databaseType)
@@ -573,8 +584,11 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 		}
 		for index, inputIndex := range keyIndexes {
 			keyValues[index] = rowValues[inputIndex]
+			if engine == config.SQLite && version == 0 {
+				keyValues[index] = legacySQLiteKeyValue(keyTypes[index], keyValues[index])
+			}
 		}
-		if sqliteStorageClasses {
+		if engine == config.SQLite && version == typedSnapshotVersion {
 			preserveSQLiteStorage(keyValues)
 		}
 		keyBlob, keyHash, err := encodeRowKey(normalizedRow(keyNames, keyTypes, keyValues), keys, kind, 0)

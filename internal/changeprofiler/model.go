@@ -73,26 +73,34 @@ type TablePlan struct {
 }
 
 type Anchor struct {
-	ID                   string        `json:"id"`
-	Name                 string        `json:"name"`
-	ConnectionKey        string        `json:"connection_key"`
-	ExactKey             string        `json:"exact_key,omitempty"`
-	ConnectionLabel      string        `json:"connection_label"`
-	Engine               config.DBType `json:"engine"`
-	TargetLabel          string        `json:"target_label"`
-	Status               Status        `json:"status"`
-	Consistency          Consistency   `json:"consistency"`
-	StartedAt            time.Time     `json:"started_at"`
-	LastScannedAt        time.Time     `json:"last_scanned_at,omitempty"`
-	FinishedAt           time.Time     `json:"finished_at,omitempty"`
-	Inserted             int64         `json:"inserted"`
-	Updated              int64         `json:"updated"`
-	Deleted              int64         `json:"deleted"`
-	SchemaChanges        int64         `json:"schema_changes"`
-	Error                string        `json:"error,omitempty"`
-	CaptureMode          CaptureMode   `json:"capture_mode,omitempty"`
-	CleanupPending       bool          `json:"cleanup_pending,omitempty"`
-	sqliteStorageClasses bool
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	ConnectionKey   string        `json:"connection_key"`
+	ExactKey        string        `json:"exact_key,omitempty"`
+	ConnectionLabel string        `json:"connection_label"`
+	Engine          config.DBType `json:"engine"`
+	TargetLabel     string        `json:"target_label"`
+	Status          Status        `json:"status"`
+	Consistency     Consistency   `json:"consistency"`
+	StartedAt       time.Time     `json:"started_at"`
+	LastScannedAt   time.Time     `json:"last_scanned_at,omitempty"`
+	FinishedAt      time.Time     `json:"finished_at,omitempty"`
+	Inserted        int64         `json:"inserted"`
+	Updated         int64         `json:"updated"`
+	Deleted         int64         `json:"deleted"`
+	SchemaChanges   int64         `json:"schema_changes"`
+	Error           string        `json:"error,omitempty"`
+	CaptureMode     CaptureMode   `json:"capture_mode,omitempty"`
+	CleanupPending  bool          `json:"cleanup_pending,omitempty"`
+	snapshotVersion int
+}
+
+// Zero means the original, driver-derived snapshot encoding. Version 1
+// projects source values before scanning them and retains their source types.
+const typedSnapshotVersion = 1
+
+func (a Anchor) sqliteStorageClasses() bool {
+	return a.Engine == config.SQLite && a.snapshotVersion == typedSnapshotVersion
 }
 
 // Target retains the original, case-folded lock key so older releases and

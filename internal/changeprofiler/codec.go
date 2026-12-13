@@ -45,6 +45,32 @@ type encodedRow struct {
 // JSON would otherwise silently replace every malformed sequence with U+FFFD.
 type invalidSQLiteText string
 
+// Older SQLite snapshots hashed modernc's time.Time values, but the grid
+// now retains the original spelling. Mirror the driver's default conversions
+// only for legacy key lookup. Invalid dates and non-text values stay literal.
+func legacySQLiteKeyValue(typ string, value any) any {
+	text, ok := value.(string)
+	if !ok || (typ != "DATE" && typ != "DATETIME" && typ != "TIMESTAMP") {
+		return value
+	}
+	// Go's time.String may include a monotonic-clock suffix.
+	printed, _, _ := strings.Cut(text, "m=")
+	if parsed, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(printed)); err == nil {
+		return parsed
+	}
+	text = strings.TrimSuffix(text, "Z")
+	for _, layout := range [...]string{
+		"2006-01-02 15:04:05.999999999-07:00", "2006-01-02T15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999",
+		"2006-01-02 15:04", "2006-01-02T15:04", time.DateOnly,
+	} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed
+		}
+	}
+	return value
+}
+
 func encodeScannedRow(columnNames, databaseTypes []string, values []any) ([]byte, []byte, error) {
 	row := normalizedRow(columnNames, databaseTypes, values)
 	return encodeRow(row)

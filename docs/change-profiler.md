@@ -59,6 +59,8 @@ PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a t
 
 **SQLite value identity (Preview).** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds in `--rows`. Older anchors continue using their original encoding when opened in this version. Start a fresh snapshot to get the new comparisons; finish it with a build that understands this encoding.
 
+**DuckDB preview upgrades.** If an early development build saved a checkpoint without an encoding version, scanning it marks it failed and keeps its baseline and any prior report. Create a new anchor. Older builds converted some values differently, so comparing across those formats could report changes to untouched rows.
+
 An older SQLite anchor that used a nullable declared primary key is marked failed while preserving its baseline and last report. Start a new anchor with corrected row identity; deleting the old anchor later removes its local data.
 
 ## Backup pairs (Preview)

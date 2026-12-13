@@ -41,6 +41,18 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 	if anchor.Status != StatusActive {
 		return Anchor{}, fmt.Errorf("anchor %q is %s, not active", anchor.Name, anchor.Status)
 	}
+	if anchor.snapshotVersion != 0 && anchor.snapshotVersion != typedSnapshotVersion {
+		return Anchor{}, fmt.Errorf("anchor %q uses unsupported snapshot encoding %d; use a compatible dbterm build", anchor.Name, anchor.snapshotVersion)
+	}
+	if anchor.Engine == config.DuckDB && anchor.snapshotVersion == 0 {
+		// Early development builds projected different types and lost nested
+		// JSON precision. Those keys cannot be upgraded from the stored image.
+		incompatible := fmt.Errorf("anchor %q uses an obsolete DuckDB preview encoding. Its baseline and previous report are preserved. Create a new anchor to capture a fresh baseline", anchor.Name)
+		if _, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET status='failed',error=? WHERE id=? AND status='active'`, incompatible.Error(), anchorID); err != nil {
+			return Anchor{}, err
+		}
+		return Anchor{}, incompatible
+	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE profiler_anchors SET status = 'comparing', error = '' WHERE id = ? AND status = 'active'`, anchorID); err != nil {
 		return Anchor{}, err
 	}
@@ -325,7 +337,7 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses); err != nil {
+		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses()); err != nil {
 			return err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)

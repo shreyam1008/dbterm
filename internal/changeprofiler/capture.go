@@ -69,7 +69,10 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 	now := time.Now().UTC()
 	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ExactKey: request.ExactKey,
 		ConnectionLabel: request.ConnectionLabel, Engine: request.Engine, TargetLabel: request.TargetLabel,
-		Status: StatusCapturing, Consistency: consistency, StartedAt: now, sqliteStorageClasses: request.Engine == config.SQLite}
+		Status: StatusCapturing, Consistency: consistency, StartedAt: now}
+	if request.Engine == config.SQLite || request.Engine == config.DuckDB {
+		anchor.snapshotVersion = typedSnapshotVersion
+	}
 	queryer, closeSnapshot, err := beginSnapshot(ctx, source, request.Engine)
 	if err != nil {
 		return Anchor{}, err
@@ -162,9 +165,9 @@ func (s *Store) insertAnchor(ctx context.Context, anchor Anchor, plans []TablePl
 			return fmt.Errorf("bind checkpoint to login: %w", err)
 		}
 	}
-	if anchor.sqliteStorageClasses {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_sqlite_storage_snapshots(anchor_id) VALUES(?)`, anchor.ID); err != nil {
-			return fmt.Errorf("record SQLite snapshot encoding: %w", err)
+	if anchor.snapshotVersion != 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_snapshot_encodings(anchor_id,version) VALUES(?,?)`, anchor.ID, anchor.snapshotVersion); err != nil {
+			return fmt.Errorf("record snapshot encoding: %w", err)
 		}
 	}
 	for _, plan := range plans {
@@ -235,7 +238,7 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses); err != nil {
+		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses()); err != nil {
 			return 0, err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
@@ -290,7 +293,7 @@ func preserveSQLiteStorage(values []any) {
 	}
 }
 
-func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan) (*sql.Rows, []string, []string, error) {
+func snapshotQuery(anchor Anchor, plan TablePlan) string {
 	engine := anchor.Engine
 	selectColumns := make([]string, 0, len(plan.Columns)+1)
 	if plan.KeyKind == KeyRowID {
@@ -299,7 +302,7 @@ func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan Tab
 	for _, column := range plan.Columns {
 		name := quoteName(engine, column.Name)
 		expr := name
-		if anchor.sqliteStorageClasses {
+		if anchor.sqliteStorageClasses() {
 			// SQLite unary + is a no-op on the stored value but removes the
 			// declared type that makes the driver parse DATE/TIMESTAMP text.
 			expr = "+" + name + " AS " + name
@@ -308,7 +311,8 @@ func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan Tab
 		}
 		selectColumns = append(selectColumns, expr)
 	}
-	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selectColumns, ", "), quoteIdentifier(engine, plan.Name))
+	table := quoteIdentifier(engine, plan.Name)
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selectColumns, ", "), table)
 	if plan.KeyKind != KeyFullRow && len(plan.KeyColumns) > 0 {
 		order := make([]string, len(plan.KeyColumns))
 		for index, column := range plan.KeyColumns {
@@ -316,11 +320,20 @@ func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan Tab
 				order[index] = sqliteRowIDAlias(plan.Columns)
 			} else {
 				order[index] = quoteName(engine, column)
+				if anchor.sqliteStorageClasses() {
+					// ORDER BY the raw key, not the +key output alias. The
+					// latter forces a temp B-tree even for INTEGER PRIMARY KEY.
+					order[index] = table + "." + order[index]
+				}
 			}
 		}
 		query += " ORDER BY " + strings.Join(order, ", ")
 	}
-	rows, err := source.QueryContext(ctx, query)
+	return query
+}
+
+func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan) (*sql.Rows, []string, []string, error) {
+	rows, err := source.QueryContext(ctx, snapshotQuery(anchor, plan))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -330,10 +343,14 @@ func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan Tab
 		return nil, nil, nil, err
 	}
 	types := make([]string, len(names))
-	if anchor.sqliteStorageClasses || engine == config.DuckDB {
-		if len(names) != len(selectColumns) {
+	if anchor.snapshotVersion == typedSnapshotVersion {
+		want := len(plan.Columns)
+		if plan.KeyKind == KeyRowID {
+			want++
+		}
+		if len(names) != want {
 			_ = rows.Close()
-			return nil, nil, nil, fmt.Errorf("expected %d columns for %s, received %d", len(selectColumns), plan.Name, len(names))
+			return nil, nil, nil, fmt.Errorf("expected %d columns for %s, received %d", want, plan.Name, len(names))
 		}
 		// Projections can change driver metadata. Keep the source type in
 		// reports and key hashes, accounting for a synthetic rowid prefix.
