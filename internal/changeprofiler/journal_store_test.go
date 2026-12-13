@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,171 @@ func TestJournalStoreRequiresSourceObjectConsent(t *testing.T) {
 	anchors, err := store.ListAnchors(context.Background())
 	if err != nil || len(anchors) != 0 {
 		t.Fatalf("refused start created anchors: %+v, %v", anchors, err)
+	}
+}
+
+func TestJournalTargetSurvivesRestartAndLegacyUpgrade(t *testing.T) {
+	for _, legacy := range []bool{true, false} {
+		store, source, request := journalStoreFixture(t)
+		ctx := t.Context()
+		target := Target{ConnectionKey: request.ConnectionKey, Database: "Reports", ExactKey: "reader/Reports"}
+		request.TargetLabel = target.Database
+		if !legacy {
+			request.ExactKey = target.ExactKey
+		}
+		anchor, err := store.Start(ctx, source, request, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if legacy {
+			execTestSQL(t, store.db, `DROP TABLE profiler_targets`)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := OpenStore(store.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		got, err := reopened.ActiveAnchor(ctx, target.ConnectionKey)
+		if err != nil || got.ID != anchor.ID || !target.Matches(got) || !got.CleanupPending {
+			t.Fatalf("legacy=%t: cannot recover recording checkpoint: %#v, %v", legacy, got, err)
+		}
+		other := target
+		other.Database, other.ExactKey = "reports", "reader/reports"
+		if err := reopened.RecordActivity(ctx, other, "other", "wrong database", 1, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if !legacy {
+			other.Database, other.ExactKey = target.Database, "Reader/Reports"
+			if err := reopened.RecordActivity(ctx, other, "other", "wrong user", 1, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := reopened.RecordActivity(ctx, target, "renamed", "expected", 1, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		activity, err := reopened.ListActivity(ctx, anchor.ID, 10)
+		if err != nil || len(activity) != 1 || activity[0].SQL != "expected" {
+			t.Fatalf("legacy=%t: activity attached to the wrong target: %v, %v", legacy, activity, err)
+		}
+		if finished, err := reopened.Scan(ctx, source, anchor.ID, true, nil); err != nil || finished.CleanupPending {
+			t.Fatalf("legacy=%t: could not finish journal: %v", legacy, err)
+		}
+	}
+}
+
+func TestRelativeSQLiteCheckpointRecovery(t *testing.T) {
+	ctx := t.Context()
+	for _, mode := range []string{"finish", "discard orphans", "frozen", "missing receipt", "snapshot"} {
+		t.Run(mode, func(t *testing.T) {
+			store, source, request := journalStoreFixture(t)
+			request.TargetLabel = "source.db"
+			var path string
+			if err := source.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); err != nil {
+				t.Fatal(err)
+			}
+			path = filepath.Clean(path)
+			t.Chdir(filepath.Dir(path))
+			if mode == "snapshot" {
+				request.Mode = CaptureSnapshot
+			}
+			anchor, err := store.Start(ctx, source, request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			execTestSQL(t, source, `UPDATE items SET value='after' WHERE id=1`)
+			other := openTestDatabase(t)
+			var wrong string
+			if err := other.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&wrong); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.BindSQLitePath(ctx, other, anchor, wrong, "other"); err == nil {
+				t.Fatal("same filename in a different directory claimed the checkpoint")
+			}
+			request.Name, request.TargetLabel, request.ConnectionKey = "duplicate", path, "absolute"
+			if mode == "snapshot" {
+				// An absolute-path snapshot may already exist from a different
+				// working directory. Keep both until the user resolves it.
+				second, err := store.Start(ctx, source, request, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.BindSQLitePath(ctx, source, anchor, path, "absolute"); err == nil || !strings.Contains(err.Error(), second.Name) {
+					t.Fatalf("expected a named checkpoint conflict, got %v", err)
+				}
+				if err := store.DeleteAnchor(ctx, second.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := store.Start(ctx, source, request, nil); err == nil {
+					t.Fatal("second profile armed a competing journal on the same file")
+				}
+			}
+			switch mode {
+			case "discard orphans":
+				var table string
+				if err := source.QueryRow(`SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB '__dbterm_cp_*'`).Scan(&table); err != nil {
+					t.Fatal(err)
+				}
+				execTestSQL(t, source, `DROP TABLE `+quoteName(config.SQLite, table))
+				if _, err := store.Start(ctx, source, request, nil); err == nil {
+					t.Fatal("second profile armed a competing journal over orphaned triggers")
+				}
+			case "missing receipt":
+				spec, _, err := store.loadJournal(ctx, anchor.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cleanupSQLiteJournal(ctx, source, spec); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.BindSQLitePath(ctx, source, anchor, path, "absolute"); err == nil {
+					t.Fatal("a matching filename with no owned objects claimed the journal")
+				}
+				if got, err := store.ActiveAnchor(ctx, anchor.ConnectionKey); err != nil || got.ID != anchor.ID || !got.CleanupPending {
+					t.Fatalf("lost the recovery record: %+v, %v", got, err)
+				}
+				return
+			case "frozen":
+				stop, cancel := context.WithCancel(ctx)
+				defer cancel()
+				if _, err := store.Scan(stop, source, anchor.ID, true, func(progress Progress) {
+					if progress.Phase == "saving net row changes" {
+						cancel()
+					}
+				}); err == nil {
+					t.Fatal("expected cancellation after freeze")
+				}
+				execTestSQL(t, source, `DELETE FROM items WHERE id=1`)
+			}
+			if _, err := store.BindSQLitePath(ctx, source, anchor, path, "absolute"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.BindSQLitePath(ctx, source, anchor, path, "stale"); err == nil {
+				t.Fatal("a stale selection rebound the checkpoint a second time")
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenStore(store.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if got, err := reopened.ActiveAnchor(ctx, "absolute"); err != nil || got.TargetLabel != path || got.ID != anchor.ID {
+				t.Fatalf("lost checkpoint after restart: %+v, %v", got, err)
+			}
+			if mode == "discard orphans" {
+				if err := reopened.RemoveJournal(ctx, source, anchor.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else if got, err := reopened.Scan(ctx, source, anchor.ID, true, nil); err != nil || got.CleanupPending || got.Updated != 1 {
+				t.Fatalf("finish after upgrade: %+v, %v", got, err)
+			}
+			execTestSQL(t, source, `INSERT INTO items VALUES (5,'works after cleanup',NULL)`)
+		})
 	}
 }
 

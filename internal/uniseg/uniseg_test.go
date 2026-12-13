@@ -1,7 +1,9 @@
 package uniseg
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/SCKelemen/unicode/v6/uax29"
 )
@@ -28,6 +30,70 @@ func TestIndicConjunctsStayTogether(t *testing.T) {
 		cluster, rest, width, _ := FirstGraphemeClusterInString(test.text, -1)
 		if cluster != test.first || width == 0 || (test.text == test.first && rest != "") {
 			t.Errorf("FirstGraphemeClusterInString(%q) = (%q, %q, %d), unexpected", test.text, cluster, rest, width)
+		}
+	}
+}
+
+func TestVTEIndicAdvancePreservesGraphemes(t *testing.T) {
+	old := VTECellWidths
+	t.Cleanup(func() { VTECellWidths = old })
+	for _, vte := range []bool{false, true, false} {
+		VTECellWidths = vte
+		width := 1
+		if vte {
+			width = 2
+		}
+		for _, cluster := range []string{"पा", "क्ष"} {
+			got, rest, bounds, _ := StepString(cluster+"|", -1)
+			if got != cluster || rest != "|" || bounds>>ShiftWidth != width {
+				t.Fatalf("VTE=%v: %q advanced by %d, rest %q", vte, got, bounds>>ShiftWidth, rest)
+			}
+		}
+		if StringWidth("नेपाल") != 2+width || StringWidth("👩🏽‍💻") != 2 || GraphemeClusterCount("नेपाल") != 3 {
+			t.Fatalf("VTE=%v: unexpected width or segmentation", vte)
+		}
+	}
+}
+
+func TestStepAndMetricsPreserveUnicodeBoundaries(t *testing.T) {
+	texts := []string{
+		"", "a\tb\r\nc\x7f", `{"id":123, "date":"2026-12-06", "name":"A.B."}`,
+		"क्ष श्रेणी 日本語 👩🏽‍💻 ☀️ 🇳🇵🇯🇵 e\u0301", "한\u200bالعَرَبِيَّة",
+		"\"Hello». «World!\" ..." + strings.Repeat("\u0301", 80),
+		"Ae\u0301\xff\xfeक्ष\r\n", "· Greek α β", "1️⃣2#️⃣",
+	}
+	originalWidth := EastAsianAmbiguousWidth
+	t.Cleanup(func() { EastAsianAmbiguousWidth = originalWidth })
+	for _, width := range []int{1, 2, 1} {
+		EastAsianAmbiguousWidth = width
+		for _, text := range texts {
+			wantWidth, wantCount := 0, 0
+			for remaining := text; remaining != ""; {
+				var end int
+				if utf8.ValidString(remaining) {
+					end = uax29.FindGraphemeBreaks(remaining)[1]
+				} else {
+					_, end = utf8.DecodeRuneInString(remaining)
+				}
+				want := remaining[:end]
+				wantBoundaries := boundaryInfo(remaining, want, end)
+				for range 2 {
+					cluster, rest, boundaries, _ := StepString(remaining, -1)
+					if cluster != want || rest != remaining[end:] || boundaries != wantBoundaries {
+						t.Fatalf("step through %q = %q, %q, %d; expected %q, %q, %d",
+							remaining, cluster, rest, boundaries, want, remaining[end:], wantBoundaries)
+					}
+				}
+				wantWidth += clusterWidth(want)
+				wantCount++
+				remaining = remaining[end:]
+			}
+			if got := StringWidth(text); got != wantWidth {
+				t.Errorf("width of %q = %d, want %d", text, got, wantWidth)
+			}
+			if got := GraphemeClusterCount(text); got != wantCount {
+				t.Errorf("cluster count of %q = %d, want %d", text, got, wantCount)
+			}
 		}
 	}
 }

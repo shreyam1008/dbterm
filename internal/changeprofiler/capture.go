@@ -22,6 +22,20 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		return Anchor{}, fmt.Errorf("source database is required")
 	}
 	if request.Mode == CaptureJournal {
+		release, err := s.lockJournalOperation()
+		if err != nil {
+			return Anchor{}, err
+		}
+		defer release()
+	}
+	// A second spelling of the same SQLite file (including pre-upgrade
+	// relative paths) must not bypass the catalog's per-connection lock.
+	if request.Engine == config.SQLite {
+		if err := checkSQLiteJournalConflict(ctx, source); err != nil {
+			return Anchor{}, err
+		}
+	}
+	if request.Mode == CaptureJournal {
 		return s.startJournal(ctx, source, request, progress)
 	}
 	if request.Mode != "" && request.Mode != CaptureSnapshot {
@@ -49,7 +63,7 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		consistency = ConsistencyBestEffort
 	}
 	now := time.Now().UTC()
-	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey,
+	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ExactKey: request.ExactKey,
 		ConnectionLabel: request.ConnectionLabel, Engine: request.Engine, TargetLabel: request.TargetLabel,
 		Status: StatusCapturing, Consistency: consistency, StartedAt: now}
 	queryer, closeSnapshot, err := beginSnapshot(ctx, source, request.Engine)
@@ -135,6 +149,11 @@ func (s *Store) insertAnchor(ctx context.Context, anchor Anchor, plans []TablePl
 		anchor.Engine, anchor.TargetLabel, anchor.Status, anchor.Consistency, formatTime(anchor.StartedAt))
 	if err != nil {
 		return fmt.Errorf("create named anchor: %w", err)
+	}
+	if anchor.ExactKey != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_targets(anchor_id, exact_key) VALUES(?,?)`, anchor.ID, anchor.ExactKey); err != nil {
+			return fmt.Errorf("bind checkpoint to login: %w", err)
+		}
 	}
 	for _, plan := range plans {
 		columns, _ := json.Marshal(plan.Columns)

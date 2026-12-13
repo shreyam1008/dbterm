@@ -7,7 +7,10 @@
 package uniseg
 
 import (
+	"hash/maphash"
 	"sort"
+	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -35,6 +38,33 @@ const (
 // EastAsianAmbiguousWidth controls the width assigned to East Asian Ambiguous
 // characters. tcell changes this value when RUNEWIDTH_EASTASIAN is set.
 var EastAsianAmbiguousWidth = 1
+
+// VTECellWidths is set once before starting a VTE session. VTE advances
+// separately for spacing marks and consonants in Indic conjuncts. Keep the
+// grapheme intact for clipping, cursor movement and editing in both modes.
+var VTECellWidths bool
+
+// tview steps through the same cell text several times per frame (measurement,
+// clipping, and drawing). Cache exact steps for short strings so repainting
+// does not re-run the full Unicode segmentation on every suffix.
+const (
+	stepCacheSize     = 8192
+	stepCacheMaxBytes = 384
+)
+
+type stepCacheEntry struct {
+	text       string
+	end        int
+	boundaries int
+	widthMode  int
+	vte        bool
+}
+
+var stepCacheSeed = maphash.MakeSeed()
+var stepCache struct {
+	sync.RWMutex
+	entries [stepCacheSize]stepCacheEntry
+}
 
 // firstClusterEnd returns the byte end of the first extended grapheme cluster.
 // Invalid UTF-8 is handled one decoded rune at a time so malformed database
@@ -105,6 +135,18 @@ func clusterWidth(cluster string) int {
 	runes := []rune(cluster)
 	if emojiWidth := uts51.EmojiSequenceWidth(runes); emojiWidth >= 0 {
 		return emojiWidth
+	}
+
+	if VTECellWidths && len(runes) > 1 && runes[0] >= 0x0900 && runes[0] <= 0x0dff {
+		width := 0
+		for _, r := range runes {
+			if unicode.Is(unicode.Mc, r) {
+				width++
+			} else {
+				width += runeWidth(r)
+			}
+		}
+		return width
 	}
 
 	width := 0
@@ -197,9 +239,35 @@ func StepString(str string, state int) (cluster, rest string, boundaries, newSta
 		}
 	}
 
+	if len(str) == 1 {
+		return str, "", clusterWidth(str)<<ShiftWidth | MaskWord | MaskSentence | LineMustBreak, 0
+	}
+	end, boundaries := stepBoundaries(str)
+	return str[:end], str[end:], boundaries, 0
+}
+
+func stepBoundaries(str string) (int, int) {
+	if len(str) > stepCacheMaxBytes {
+		end := firstClusterEnd(str)
+		return end, boundaryInfo(str, str[:end], end)
+	}
+
+	index := maphash.String(stepCacheSeed, str) % stepCacheSize
+	widthMode := EastAsianAmbiguousWidth
+	stepCache.RLock()
+	cached := stepCache.entries[index]
+	stepCache.RUnlock()
+	if cached.widthMode == widthMode && cached.vte == VTECellWidths && cached.text == str {
+		return cached.end, cached.boundaries
+	}
+
 	end := firstClusterEnd(str)
-	cluster, rest = str[:end], str[end:]
-	return cluster, rest, boundaryInfo(str, cluster, end), 0
+	boundaries := boundaryInfo(str, str[:end], end)
+	stepCache.Lock()
+	// A short suffix may point into a large value or help article.
+	stepCache.entries[index] = stepCacheEntry{strings.Clone(str), end, boundaries, widthMode, VTECellWidths}
+	stepCache.Unlock()
+	return end, boundaries
 }
 
 func isASCIIAlphanumeric(b byte) bool {
@@ -208,6 +276,17 @@ func isASCIIAlphanumeric(b byte) bool {
 
 // StringWidth returns the number of terminal cells occupied by s.
 func StringWidth(s string) (width int) {
+	if width, _, ascii := asciiTextMetrics(s); ascii {
+		return width
+	}
+	if utf8.ValidString(s) {
+		breaks := uax29.FindGraphemeBreaks(s)
+		for i := 1; i < len(breaks); i++ {
+			width += clusterWidth(s[breaks[i-1]:breaks[i]])
+		}
+		return width
+	}
+	// Preserve byte-by-byte progress and valid trailing clusters on bad input.
 	for len(s) > 0 {
 		var clusterWidthValue int
 		_, s, clusterWidthValue, _ = FirstGraphemeClusterInString(s, -1)
@@ -218,11 +297,33 @@ func StringWidth(s string) (width int) {
 
 // GraphemeClusterCount returns the number of user-perceived characters in s.
 func GraphemeClusterCount(s string) (count int) {
+	if _, count, ascii := asciiTextMetrics(s); ascii {
+		return count
+	}
+	if utf8.ValidString(s) {
+		return len(uax29.FindGraphemeBreaks(s)) - 1
+	}
 	for len(s) > 0 {
-		_, s, _, _ = FirstGraphemeClusterInString(s, -1)
+		s = s[firstClusterEnd(s):]
 		count++
 	}
 	return count
+}
+
+func asciiTextMetrics(s string) (width, count int, ascii bool) {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= utf8.RuneSelf {
+			return 0, 0, false
+		}
+		if b >= ' ' && b != '\x7f' {
+			width++
+		}
+		if b != '\n' || i == 0 || s[i-1] != '\r' {
+			count++
+		}
+	}
+	return width, count, true
 }
 
 // ReverseString reverses s by grapheme cluster rather than by code point.

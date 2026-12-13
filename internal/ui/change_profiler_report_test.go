@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -111,6 +112,129 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 			t.Fatalf("small-terminal report grid width=%d, want full 80 columns", gridWidth)
 		}
 		exportBackupFormScreen(t, screen, fmt.Sprintf("profiler-report-%dx%d", size[0], size[1]))
+	}
+}
+
+func TestLegacySQLiteRecoveryNeedsExplicitFileChoice(t *testing.T) {
+	a, screen := simulatedWorkspace(t)
+	source, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "source.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if _, err := source.Exec("CREATE TABLE items(id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := profiler.Preflight(t.Context(), source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.profilerStore, err = profiler.OpenStore(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.profilerStore.Close()
+	a.db, a.dbType = source, config.SQLite
+	a.activeConn = &config.ConnectionConfig{Type: config.SQLite, FilePath: "source.db"}
+	key := a.checkpointTarget().ConnectionKey
+	anchor, err := a.profilerStore.Start(t.Context(), source, profiler.StartRequest{
+		Name: "legacy", ConnectionKey: key, Engine: config.SQLite, TargetLabel: "source.db",
+		Mode: profiler.CaptureJournal, Tables: plans, AllowSourceObjects: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&a.activeConn.FilePath); err != nil {
+		t.Fatal(err)
+	}
+	if a.onCheckpointTarget(anchor) {
+		t.Fatal("relative checkpoint was silently assigned to an absolute file")
+	}
+	a.showChangeProfiler()
+	for _, key := range []rune{'f', 'd'} {
+		backupRoundKey(a, tcell.KeyRune, key)
+		a.app.ForceDraw()
+		if got := backupSimulationScreenText(screen); !strings.Contains(got, "Link file") || !strings.Contains(got, "source.db") {
+			t.Fatalf("%c did not offer recovery:\n%s", key, got)
+		}
+		backupRoundKey(a, tcell.KeyEnter, 0) // Cancel is first.
+		if got, err := a.profilerStore.ActiveAnchor(t.Context(), anchor.ConnectionKey); err != nil || got.ID != anchor.ID || !got.CleanupPending {
+			t.Fatalf("cancel changed ownership: %+v, %v", got, err)
+		}
+	}
+	// Linking is allowed but the schema change invalidates journal coverage.
+	// D must offer cleanup immediately after dismissing the failed Stop.
+	if _, err := source.Exec("CREATE TABLE changed(id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	backupRoundKey(a, tcell.KeyRune, 'f')
+	backupRoundKey(a, tcell.KeyTab, 0)
+	var dismissed, retried bool
+	a.app.SetAfterDrawFunc(func(tcell.Screen) {
+		page, _ := a.pages.GetFrontPage()
+		switch {
+		case page == "alert" && !dismissed:
+			dismissed = true
+			a.app.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+		case page == pageChangeProfiler && dismissed && !retried:
+			retried = true
+			a.app.QueueEvent(tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModNone))
+		case retried && (page == "profilerDelete" || page == "profilerPath"):
+			go a.app.Stop()
+		}
+	})
+	a.app.QueueEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	timer := time.AfterFunc(5*time.Second, a.app.Stop)
+	defer timer.Stop()
+	if err := a.app.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if page, _ := a.pages.GetFrontPage(); page != "profilerDelete" {
+		t.Fatalf("discard after failed Stop went to %q instead of confirmation", page)
+	}
+}
+
+func TestProfilerRecordsActivityBeforeOpeningCheckpointsAfterRestart(t *testing.T) {
+	t.Setenv("DBTERM_STATE_DIR", t.TempDir())
+	ctx := t.Context()
+	source, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "source.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if _, err := source.Exec(`CREATE TABLE records (id INTEGER PRIMARY KEY, note TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := profiler.Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := profiler.OpenDefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, startErr := catalog.Start(ctx, source, profiler.StartRequest{
+		Name: "before restart", ConnectionKey: "fixture", Engine: config.SQLite,
+		Mode: profiler.CaptureJournal, Tables: plans, AllowSourceObjects: true,
+	}, nil)
+	closeErr := catalog.Close()
+	if startErr != nil || closeErr != nil {
+		t.Fatalf("prepare recording checkpoint: start %v, close %v", startErr, closeErr)
+	}
+
+	app := &App{}
+	const write = "INSERT INTO records VALUES (1, 'after restart')"
+	if _, err := source.Exec(write); err != nil {
+		t.Fatal(err)
+	}
+	app.recordProfilerActivity(profiler.Target{ConnectionKey: "fixture"}, "SQLite fixture", write, 1)
+	if app.profilerStore == nil {
+		t.Fatal("query activity did not open the existing checkpoint catalog")
+	}
+	defer app.profilerStore.Close()
+	got, err := app.profilerStore.ListActivity(ctx, anchor.ID, 5)
+	if err != nil || len(got) != 1 || got[0].SQL != write || got[0].RowsAffected != 1 {
+		t.Fatalf("recorded activity = %#v, %v", got, err)
 	}
 }
 

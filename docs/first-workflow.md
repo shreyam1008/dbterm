@@ -6,7 +6,7 @@ This is useful when you're checking a seed script, testing an app action, or cle
 
 ## 1. Open a practice database
 
-[Install dbterm](https://dbterm.shreyam1008.com.np/#install), then run `dbterm`. On the Dashboard, press `N`, choose SQLite, and use a new file called `dbterm-demo.sqlite` in a writable folder. Save and connect. Use a separate demo file for this walkthrough.
+[Install dbterm](https://dbterm.shreyam1008.com.np/#install), then run `dbterm`. On the Dashboard, press `O` for SQLite. Name the connection **Practice** and enter a new path ending in `dbterm-demo.sqlite` in a writable folder. This exercise writes data, so uncheck **Open file read-only** for this disposable file. Choose **Save & Connect**, check the resolved path, then select **Create**. Testing the connection alone won't create a file.
 
 Press `Alt+Q` to focus the query editor. Run these statements one at a time with `Enter`:
 
@@ -26,7 +26,9 @@ You should see three tasks. `Shift+Enter` adds a new line without running your q
 
 ## 2. Get around without reaching for the mouse
 
-Use `Alt+T` to focus Tables. Type `tasks`, then press `Enter` to open it. Press `Space` on the table to pin it for next time.
+Press `Ctrl+F5` to refresh the schema after creating the table. If your terminal intercepts that shortcut, use `Ctrl+P` and choose **Refresh Database Objects and Data**. Use `Alt+T` to focus Tables. Type `tasks`, then press `Enter` to open it. Focus moves to Results.
+
+Open a row with `Enter`, compare the same field on the next row with `N`, then press `Esc`. Return to Tables with `Alt+T` and press `Space` on `tasks` to pin it for next time.
 
 `Alt+R` focuses Results; `Alt+Q` takes you back to SQL. If you forget where something lives, `Ctrl+P` searches commands, objects and recent queries. These are the default shortcuts; your saved settings may differ.
 

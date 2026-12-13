@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 )
@@ -24,7 +23,7 @@ func (a *App) applyProfilerHighlightsToResults(table string) {
 			if ref, ok := cell.GetReference().(resultCellReference); ok && ref.profilerKind != "" {
 				ref.profilerKind, ref.profilerCell = "", false
 				cell.SetReference(ref)
-				a.restoreProfilerCellStyle(cell)
+				a.restoreProfilerCellStyle(cell, row)
 			}
 		}
 	}
@@ -98,7 +97,7 @@ func (a *App) applyProfilerHighlightsToResults(table string) {
 				ref.profilerKind = string(diff.Kind)
 				ref.profilerCell = changed[a.resultColumnName(col)]
 				cell.SetReference(ref)
-				a.restoreProfilerCellStyle(cell)
+				a.restoreProfilerCellStyle(cell, row)
 			}
 			break
 		}
@@ -187,17 +186,11 @@ func profilerValueMatches(ref resultCellReference, expected profiler.Value) bool
 	return expected.Text == ref.value
 }
 
-func (a *App) restoreProfilerCellStyle(cell *tview.TableCell) {
+func (a *App) restoreProfilerCellStyle(cell *tview.TableCell, row int) {
 	if cell == nil {
 		return
 	}
-	ref, ok := cell.GetReference().(resultCellReference)
-	if !ok || ref.profilerKind == "" {
-		cell.SetBackgroundColor(tcell.ColorDefault)
-		cell.SetTransparency(true)
-		return
-	}
-	cell.SetTransparency(false)
+	ref, _ := cell.GetReference().(resultCellReference)
 	switch profiler.DiffKind(ref.profilerKind) {
 	case profiler.DiffInserted:
 		cell.SetBackgroundColor(insertRowBG)
@@ -208,7 +201,6 @@ func (a *App) restoreProfilerCellStyle(cell *tview.TableCell) {
 			cell.SetBackgroundColor(updateRowBG)
 		}
 	default:
-		cell.SetBackgroundColor(tcell.ColorDefault)
-		cell.SetTransparency(true)
+		cell.SetBackgroundColor(resultRowBackground(row))
 	}
 }

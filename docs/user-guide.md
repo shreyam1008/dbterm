@@ -102,9 +102,9 @@ Normal uninstall removes the binary. `--purge` also removes dbterm-owned config,
 
 ## Create and manage connections
 
-Press `N` on the Dashboard to open the connection form. Every connection has a display name, database type, and optional **Read-Only Guard** setting. This is a convenience check in the Query workspace, not a database security boundary: it inspects only the statement's first SQL token and blocks obvious write-leading statements such as `INSERT`, `UPDATE`, `DELETE`, and `CREATE`.
+Press `N` on the Dashboard to open the connection form. Every connection has a display name and a database type. **Read-Only Guard** checks the first SQL token in Query and blocks obvious writes such as `INSERT`, `UPDATE`, `DELETE`, and `CREATE`. SQLite's **Open file read-only** also opens the main file in SQLite's own read-only mode.
 
-Statements beginning with `WITH`, `EXPLAIN`, or `PRAGMA` are classified as readable by this guard even though a data-changing CTE, `EXPLAIN ANALYZE` of a write, or a writable SQLite pragma can have side effects. For enforced protection, connect with database credentials or grants that cannot write; where applicable, also use the engine's read-only mode or a read-only filesystem. Keep the guard enabled as an extra warning, not as the only control.
+The first-token check is not a database security boundary. It allows `WITH`, `EXPLAIN` and `PRAGMA` even though a data-changing CTE, `EXPLAIN ANALYZE` of a write, or a writable pragma can have side effects. For enforced protection, use database credentials or grants that cannot write and the engine's read-only mode where available.
 
 ### PostgreSQL
 
@@ -115,7 +115,7 @@ Provide either a PostgreSQL connection string or the structured fields:
 - Optional default database.
 - PostgreSQL SSL mode when required by the server.
 
-The form can parse URL and key/value PostgreSQL DSNs. Leave the database empty to save a server-level login and browse all accessible databases.
+The form can parse URL and key/value PostgreSQL DSNs. Check **SSL Mode** before connecting: a blank mode defaults to `disable`. Leave the database empty to save a server-level login and browse accessible databases.
 
 ### MySQL and MariaDB
 
@@ -131,7 +131,15 @@ On Windows, **Services** detects MySQL/MariaDB and PostgreSQL through the Window
 
 ### SQLite
 
-In a current source build, press `O` on the Dashboard or select **Connect a SQLite file** in Quick Start. You can also press `N` and choose **SQLite** from the type list. Name the connection and provide the path to the local file, then choose **Save & Connect**. A new file can be created inside an existing directory. SQLite does not need a username, password, port, or local service manager.
+Press `O` on the Dashboard, select **Connect a SQLite file** in Quick Start, or press `N` and choose **SQLite**. Name the connection, enter a filesystem path and choose **Save & Connect**. New SQLite connections start with **Open file read-only** checked. The grid is always a viewer.
+
+- **Inspect an existing file:** leave the box checked. SQLite opens the main database with `mode=ro` on every pooled connection. The engine may still create `-shm` and `-wal` sidecars for a WAL database. A missing file, invalid database or a file requiring recovery can fail the check.
+- **Create a practice file:** uncheck the box, enter a new path in an existing directory and choose **Save & Connect**. Check the full path and choose **Create**. The default button is **Cancel**. The profile is saved before connecting; canceling creation leaves the profile available to edit.
+- **Allow SQL writes:** edit the profile, uncheck the box and reconnect. Turning a guard off in a saved profile never silently removes it from an open session.
+
+**Test**, Dashboard health checks and **Save Only** do not create the main database. Paths are saved as absolute paths. When opening a legacy relative path, review the resolved location before saving.
+
+If an older version started a checkpoint using a relative path, open the original file and press `Alt+W`. Select the checkpoint, press `F` to finish or `D` to discard a journal, then check both paths before choosing **Link file**. Journals require a writable connection for cleanup. For an old snapshot, launch dbterm from the same directory you used for capture.
 
 ### Turso / LibSQL
 
@@ -147,14 +155,14 @@ Provide the Cloudflare account ID, D1 database ID, and API token. dbterm uses th
 - **Save Only** stores the profile without leaving the Dashboard.
 - **Find DBs** lists databases visible to the entered PostgreSQL/MySQL login.
 - **Test** checks the current fields without saving them.
-- **Parse DSN** copies supported PostgreSQL/MySQL connection-string values into the structured fields so they can be reviewed.
-- `Esc` cancels without saving.
+- **Parse DSN** imports the masked PostgreSQL/MySQL string into editable fields and clears the string on success. **Test**, **Find DBs** and Save do the same if a string is waiting. Later changes to the database, password or port take precedence. Unsupported transports such as Unix sockets and MySQL TLS are rejected. Check the fields before saving.
+- `Esc` closes the form. If **Save & Connect** already saved the profile but the connection failed, correct it and use **Update & Connect** to retry.
 
 Connection secrets are stored in a private per-user `connections.json` file so unattended jobs can reuse them. They are not stored in an OS keyring. Protect the OS account and dbterm directories, use narrowly privileged database accounts, and never paste credentials into issue reports.
 
 ## Dashboard and database discovery
 
-The Dashboard owns saved logins, health checks, update access, and entry points into the major operational pages. In a fresh profile, use the arrow keys and `Enter` to choose a Quick Start action.
+The Dashboard lists saved logins and their health. Use the arrow keys and `Enter` to choose a Quick Start action or open a profile. You can also double-click a saved login or click a shortcut. **ACTIVE** identifies the workspace open in this process; an online check only shows that the connection responded.
 
 | Key | Dashboard action |
 | --- | --- |
@@ -162,7 +170,7 @@ The Dashboard owns saved logins, health checks, update access, and entry points 
 | `A` | Browse every database visible through the highlighted PostgreSQL/MySQL server login |
 | `N` / `E` / `D` | New, edit, or delete a connection |
 | `O` | Connect a SQLite file using the preselected form |
-| `R` | Run fresh connection health checks |
+| `R` | Reload saved profiles and run fresh connection health checks |
 | `Ctrl+B` | Create a scheduled backup plan with the highlighted connection preselected |
 | `B` | Open Backup Center |
 | `I` | Import SQL into the highlighted PostgreSQL/MySQL connection |
@@ -174,22 +182,22 @@ The Dashboard owns saved logins, health checks, update access, and entry points 
 | `Q` | Quit |
 | `1`–`9`, `0` | Select one of the first ten saved connections |
 
-Inside the server database picker, `Enter` opens a database temporarily with the original login, `D` makes it the optional default, and `N` saves a separate connection. Separate saved connections are useful when a backup job needs one specific database.
+Inside the server database picker, `Enter` opens a database temporarily with the original login, guard and PostgreSQL SSL mode, even when another profile names that database. `D` changes the default for the next connection. The Dashboard shows **Open:** if your running workspace is on a different database; `W` resumes it. `N` saves a separate connection, useful when a backup job needs one specific database.
 
-Dashboard health checks can run automatically or only when `R` is pressed. Change this in Settings if startup checks are slow on a network with unreachable servers.
+Dashboard health checks can run automatically or only when `R` is pressed. Change this in Settings if startup checks are slow. Press `R` after editing profiles elsewhere. Reloading or saving profiles can close a workspace whose saved target or transport changed, whose profile was deleted or whose SQLite file must be reopened read-only. Review the target before reconnecting.
 
 ## Browse a database
 
-1. Press `O` in the Dashboard for SQLite, or `N` to choose a server or cloud connection. Use database-enforced read-only credentials or a read-only file mode for inspection-only access. The optional **Read-Only Guard** is an editor convenience.
+1. Press `O` on the Dashboard for SQLite and leave **Open file read-only** checked, or `N` to choose a server or cloud connection. For inspection, use database-enforced read-only credentials.
 2. Press `Ctrl+P` and search for a table, view, or a qualified column such as `orders.total`. Open the match to start in Results. You can also press `Alt+T` and type in the Tables sidebar; `→` expands a table's columns and `Alt+M` shows its schema details.
-3. In Results, press `A` on a data row to fit columns or `Enter` to inspect its full values. Press `/` on a cell or header to filter by that column. Use `PgDn` and `PgUp` to page. Press `F` on a related value to explore declared foreign keys, then Backspace to return.
+3. In Results, press `Enter` to inspect a row. `N` and `P` compare the same field across loaded rows; `Esc` returns to the grid. Press `/` on a cell or header to filter. Use `PgDn` and `PgUp` to page. Press `F` on a related value to explore declared foreign keys, then Backspace to return.
 4. For a read-only SQL starting point, press `Alt+Q` and `Ctrl+Space` to see templates for the selected table. Press `Ctrl+P` from any panel for shortcuts in context, or `Alt+H` for the offline guide.
 
 Tables, views, and their data are browsable. Schema details include columns, types, keys and indexes where the engine exposes them. Supported function, procedure, and trigger definitions open as separate read-only views.
 
 ## Navigate the workspace and command palette
 
-The workspace contains Tables, Query, and Results. Direct focus shortcuts and forward/backward cycling preserve each panel's current table, row, column, scroll position, and type-ahead text.
+The top bar shows your connection and guard. Tables, Query and Results stack on narrow screens. The focused panel has a double border. The bottom bar changes with focus; click a visible shortcut or press its key. The grid is read-only, including on writable connections.
 
 - `Alt+T`, `Alt+Q`, and `Alt+R` focus Tables, Query, and Results.
 - `Tab` and `Shift+Tab` cycle the three panels.
@@ -198,17 +206,17 @@ The workspace contains Tables, Query, and Results. Direct focus shortcuts and fo
 - `Esc` closes a completion or active filter first, then moves out of Query or returns to the Dashboard.
 - `Ctrl+C` cancels an active query, import, export, or cancellable loader before it quits the app.
 
-`Ctrl+P` opens the command palette. With an empty search it starts with actions for the Dashboard or the focused workspace panel. Type to search actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, and backup jobs. Use Up/Down to select, `Enter` to open, and `Esc` to close. Palette searches use the local catalog as it loads in the background.
+`Ctrl+P` opens the command palette. With an empty search it starts with actions for the Dashboard or the focused workspace panel. Type to search actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, and backup jobs. Use Up/Down or `PgUp` / `PgDn` to navigate, `Enter` or a click to open, and `Esc` to close. Narrow the search if the top 80 don't include your match. Palette searches use the local catalog as it loads in the background.
 
 ## Browse tables, columns, and database objects
 
 The Tables panel is a searchable schema tree rather than a flat table list.
 
-- Type to search tables, views, and other database objects without mixing in columns. Up/Down cycles through matches; Enter opens the highlighted item.
+- Type to search tables, views, and other database objects without mixing in columns. Up/Down cycles through matches; the counter shows your position.
 - On wide terminal layouts, drag the Tables panel's right border to resize the sidebar.
 - Right expands a table and then enters its children. Left returns to the parent and then collapses it.
 - Clicking `▸` or `▾` expands or collapses without opening rows.
-- `Enter` opens a table; on a child column it opens the table and selects that Results header.
+- `Enter` opens a table or view and focuses Results; on a child column it opens the table and selects that Results header. `Alt+T` returns to Tables.
 - `Space` pins or unpins a table at the top for the current database connection.
 - `Shift+C` or right-click copies the complete table or column name.
 - Backspace edits the active search; `Esc` clears it, then returns to the Dashboard on a second press.
@@ -233,13 +241,17 @@ In Query, `Enter` executes the current SQL and `Shift+Enter` or `Alt+Enter` inse
 
 Metadata is refreshed away from the typing path, so opening or accepting a suggestion never performs a network or database query.
 
+Switching databases keeps a separate SQL draft in memory for each connection and database. Reconnect in the same session to resume typing. Undo does not cross connections. Closing dbterm discards drafts.
+
 Successful queries are stored per connection. `Alt+Y` opens newest-first history; `Enter` loads one into Query and `Esc` or Backspace closes the list. Failed and canceled statements are not presented as successful history.
+
+PostgreSQL and MySQL history now distinguishes database and user names exactly. Older versions grouped names such as `Reports` and `reports`. If you have older entries, use `Alt+Y` → `End` → **Browse earlier history** to review them before loading a query. They stay out of the recent SQL palette. Mixed-case or space-padded names may need their pins and column widths set again.
 
 The full query editor can execute writes. A saved profile's **Read-Only Guard** blocks only obvious write-leading tokens; `WITH`, `EXPLAIN`, and `PRAGMA` are bypass classes and may still change data. Review destructive SQL carefully and use database-enforced read-only credentials or grants whenever writes must be impossible.
 
 ## Work with result rows and columns
 
-Table browsing uses bounded server-side pages. Ad-hoc query results are also safety-limited for terminal rendering.
+Table browsing uses bounded server-side pages. The fixed header stays visible while scrolling. Row position, column position, name and type appear along the grid border when space permits. **More available** on a SQL result means the grid contains only the first rows. Change the preview size and run the SQL again; changing the limit alone never re-executes a statement.
 
 ### Navigate, find, and inspect
 
@@ -247,7 +259,8 @@ Table browsing uses bounded server-side pages. Ad-hoc query results are also saf
 - From the first data row, press Up to enter the selectable header row. Type a column name to jump, Left/Right to move, and Down or `Enter` to return to that column's data.
 - `Shift+C` on a header copies the complete column name.
 - `C` on data copies the complete cell value even when its display preview is shortened.
-- `Enter` opens **Row Inspector** at the selected column. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value; `Shift+C` copies the column name. `Esc` returns to the same grid cell.
+- Double-click a data cell or press `Enter` to open **Row Inspector**. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. `P` / `N` steps through loaded rows without changing fields. `Esc` returns to the inspected cell.
+- `F` in the inspector switches between raw and indented JSON for valid text objects or arrays up to 16 KiB and 32 levels deep. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value, even in formatted view; `Shift+C` copies the column name. In the grid, right-click copies a value or header name.
 - `Space` toggles the current row selection. `Alt+A` selects every displayed row and `Alt+C` clears the selection.
 
 ### Filter
@@ -264,12 +277,12 @@ Inside Related Data, `V` searches exact values across same-named columns in othe
 
 ### Sort, page, and size
 
-- `S` toggles sorting on the selected column. Table results use server-side order; ad-hoc query results can only sort the loaded page locally.
+- Press `S` on a data row or double-click a header to toggle sorting. Table results use server-side order; ad-hoc query results sort only the loaded rows.
 - `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page. Home jumps to the first page. End counts rows matching the current filters and jumps to the last page; press Esc to cancel. The exact total appears on the last page.
-- `A` fits the columns to the loaded page. Short fields take less space; long fields stay bounded so neighboring columns remain reachable.
+- Columns automatically fit each loaded page until you override them. On a data row, `A` saves the current fit. Short fields take less space; long fields stay bounded so neighboring columns remain reachable.
 - `+` and `-` resize the selected column.
 - `Ctrl++` and `Ctrl+-`, or the terminal-safe `>` and `<`, resize all columns.
-- `0` or `Ctrl+0` resets the current table's remembered widths.
+- `0` or `Ctrl+0` clears the current table's remembered widths and restores automatic sizing.
 - `Alt++` and `Alt+-` step through 50, 100, 250, 500, 1,000, and safe-maximum preview sizes. `Alt+0` toggles 100 rows and safe maximum.
 - `F5` refreshes the current table. `Ctrl+F5` refreshes schema objects and current data.
 
@@ -277,7 +290,7 @@ The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cell
 
 ## Import SQL and export CSV
 
-`Alt+I` imports a PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
+`Alt+I` imports a trusted PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Profiles marked read-only cannot import. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
 
 `Alt+E` exports one of three scopes:
 
@@ -639,7 +652,7 @@ Typical roots are:
 
 dbterm keeps one stable profile for the signed-in OS user. If `sudo dbterm` is launched accidentally, the interactive app hands control back to the invoking user before reading or writing connections, settings, backup plans, or profiler state. Explicit elevated service, update, uninstall, and sudo-recovery operations retain their requested privilege.
 
-Connections have a private primary file, current recovery mirror, previous generation, and state-directory vault. Settings are mirrored to the recovery vault. Missing or unreadable primary data can be restored automatically while a corrupt original is preserved for diagnosis.
+Connections have a private primary file, current recovery mirror, previous generation, and state-directory vault. Settings are mirrored to the recovery vault. Missing or unreadable primary data can be restored automatically while a corrupt original is preserved for diagnosis. With `DBTERM_CONFIG_DIR` or `DBTERM_STATE_DIR` set, the vault is scoped to the resolved configuration path. Use consistent overrides for the TUI and agents. Overridden profiles do not automatically import an old unscoped vault, which could belong to a different profile.
 
 Older releases could save connections under root. When detected, recover them non-destructively:
 
@@ -715,7 +728,7 @@ Read the startup notice and `dbterm --info`. dbterm preserves the unreadable ori
 
 - dbterm has no hosted database proxy, remote MCP endpoint, OAuth service, or autonomous agent service.
 - Connection and SMTP secrets remain local but are stored as private plaintext files/catalog fields so the app and unattended agent can use them. Use dedicated, revocable, least-privilege credentials.
-- MCP database execution uses its separate read-only policy and transaction boundary. The normal Query workspace does not: its optional **Read-Only Guard** is only a first-token convenience check. `WITH`, `EXPLAIN`, and `PRAGMA` statements can bypass that check and may have side effects, so use database-enforced read-only credentials or grants when writes must be impossible.
+- MCP database execution uses a separate read-only policy. In Query, **Read-Only Guard** checks only the first token. `WITH`, `EXPLAIN`, and `PRAGMA` can have side effects. Guarded SQLite connections also open the main file read-only. Use database-enforced read-only credentials or grants for servers.
 - SQL import and restore can perform changes allowed by the target database account. Content detection and command guards do not make untrusted SQL safe.
 - Change Profiler reports differences, not an authenticated writer identity.
 - Turso/D1 backup artifacts are inspectable, but direct restore targets in this release are PostgreSQL, MySQL/MariaDB, and local SQLite.

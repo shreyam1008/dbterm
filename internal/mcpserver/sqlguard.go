@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/shreyam1008/dbterm/internal/config"
 )
 
 var forbiddenSQLWords = map[string]struct{}{
@@ -30,14 +32,14 @@ var identifierArgumentPragmas = map[string]struct{}{
 // The database's read-only transaction/credential is still the final safety
 // boundary because SQL functions can have side effects that syntax alone
 // cannot determine.
-func validateReadOnlySQL(query string, maxBytes int) error {
+func validateReadOnlySQL(query string, maxBytes int, dbType config.DBType, explainOnly bool) error {
 	if strings.TrimSpace(query) == "" {
 		return fmt.Errorf("SQL is required")
 	}
 	if len(query) > maxBytes {
 		return fmt.Errorf("SQL exceeds the %d-byte limit", maxBytes)
 	}
-	cleaned, statements, err := lexSQL(query)
+	cleaned, statements, err := lexSQL(query, dbType)
 	if err != nil {
 		return err
 	}
@@ -47,6 +49,9 @@ func validateReadOnlySQL(query string, maxBytes int) error {
 	words := sqlWords(cleaned)
 	if len(words) == 0 {
 		return fmt.Errorf("SQL statement is empty")
+	}
+	if explainOnly && words[0] != "SELECT" && words[0] != "WITH" && words[0] != "VALUES" {
+		return fmt.Errorf("only SELECT, WITH SELECT, or VALUES can be explained")
 	}
 	switch words[0] {
 	case "SELECT", "WITH", "VALUES":
@@ -65,18 +70,6 @@ func validateReadOnlySQL(query string, maxBytes int) error {
 		if _, forbidden := forbiddenSQLWords[word]; forbidden {
 			return fmt.Errorf("SQL keyword %s is not allowed by the read-only policy", word)
 		}
-	}
-	return nil
-}
-
-func validateExplainableSQL(query string, maxBytes int) error {
-	if err := validateReadOnlySQL(query, maxBytes); err != nil {
-		return err
-	}
-	cleaned, _, _ := lexSQL(query)
-	words := sqlWords(cleaned)
-	if len(words) == 0 || (words[0] != "SELECT" && words[0] != "WITH" && words[0] != "VALUES") {
-		return fmt.Errorf("only SELECT, WITH SELECT, or VALUES can be explained")
 	}
 	return nil
 }
@@ -117,7 +110,7 @@ func validatePragma(cleaned string, words []string) error {
 
 // lexSQL removes comments and quoted contents while preserving identifiers.
 // It also counts semicolon-separated statements outside quoted regions.
-func lexSQL(input string) (string, int, error) {
+func lexSQL(input string, dbType config.DBType) (string, int, error) {
 	var out strings.Builder
 	statements := 1
 	hasAfterSemicolon := false
@@ -125,7 +118,8 @@ func lexSQL(input string) (string, int, error) {
 	for i := 0; i < len(input); {
 		c := input[i]
 		switch {
-		case c == '-' && i+1 < len(input) && input[i+1] == '-':
+		case c == '-' && strings.HasPrefix(input[i:], "--") &&
+			(dbType != config.MySQL || i+2 == len(input) || input[i+2] <= ' ' || input[i+2] == 0x7f):
 			i += 2
 			for i < len(input) && input[i] != '\n' {
 				i++
@@ -138,26 +132,34 @@ func lexSQL(input string) (string, int, error) {
 				return "", 0, fmt.Errorf("MySQL/MariaDB executable comments are not allowed")
 			}
 			i += 2
-			closed := false
-			for i+1 < len(input) {
-				if input[i] == '*' && input[i+1] == '/' {
+			depth := 1
+			for i+1 < len(input) && depth > 0 {
+				switch {
+				case input[i] == '*' && input[i+1] == '/':
+					depth--
 					i += 2
-					closed = true
-					break
+				case dbType == config.PostgreSQL && input[i] == '/' && input[i+1] == '*':
+					depth++
+					i += 2
+				default:
+					i++
 				}
-				i++
 			}
-			if !closed {
+			if depth != 0 {
 				return "", 0, fmt.Errorf("unterminated SQL block comment")
 			}
 			out.WriteByte(' ')
-		case c == '#':
+		case c == '#' && dbType == config.MySQL:
 			for i < len(input) && input[i] != '\n' {
 				i++
 			}
 			out.WriteByte(' ')
 		case c == '\'' || c == '"' || c == '`':
+			hasAfterSemicolon = hasAfterSemicolon || semicolonSeen
 			quote := c
+			backslashEscapes := quote == '\'' && (dbType == config.MySQL ||
+				(dbType == config.PostgreSQL && i > 0 && (input[i-1] == 'e' || input[i-1] == 'E') &&
+					(i == 1 || !postgresIdentifierByte(input[i-2]))))
 			if quote != '\'' {
 				out.WriteByte(quote)
 			}
@@ -173,7 +175,7 @@ func lexSQL(input string) (string, int, error) {
 					closed = true
 					break
 				}
-				if input[i] == '\\' && quote == '\'' && i+1 < len(input) {
+				if input[i] == '\\' && backslashEscapes && i+1 < len(input) {
 					i += 2
 					continue
 				}
@@ -190,16 +192,29 @@ func lexSQL(input string) (string, int, error) {
 			} else {
 				out.WriteByte(' ')
 			}
+		case c == '$' && dbType == config.PostgreSQL:
+			hasAfterSemicolon = hasAfterSemicolon || semicolonSeen
+			delimiter := postgresDollarDelimiter(input, i)
+			if delimiter == "" {
+				out.WriteByte(c)
+				i++
+				continue
+			}
+			i += len(delimiter)
+			end := strings.Index(input[i:], delimiter)
+			if end < 0 {
+				return "", 0, fmt.Errorf("unterminated dollar-quoted SQL value")
+			}
+			i += end + len(delimiter)
+			out.WriteByte(' ')
 		case c == ';':
 			semicolonSeen = true
 			i++
-		case unicode.IsSpace(rune(c)):
+		case strings.ContainsRune(" \t\r\n\f\v", rune(c)):
 			out.WriteByte(' ')
 			i++
 		default:
-			if semicolonSeen && !unicode.IsSpace(rune(c)) {
-				hasAfterSemicolon = true
-			}
+			hasAfterSemicolon = hasAfterSemicolon || semicolonSeen
 			out.WriteByte(c)
 			i++
 		}
@@ -208,6 +223,26 @@ func lexSQL(input string) (string, int, error) {
 		statements = 2
 	}
 	return out.String(), statements, nil
+}
+
+func postgresDollarDelimiter(input string, start int) string {
+	if start > 0 && postgresIdentifierByte(input[start-1]) {
+		return ""
+	}
+	for i := start + 1; i < len(input); i++ {
+		c := input[i]
+		if c == '$' {
+			return input[start : i+1]
+		}
+		if !postgresIdentifierByte(c) || (i == start+1 && '0' <= c && c <= '9') {
+			break
+		}
+	}
+	return ""
+}
+
+func postgresIdentifierByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '$' || c >= 0x80
 }
 
 func sqlWords(cleaned string) []string {

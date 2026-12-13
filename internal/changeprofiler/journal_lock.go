@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/shreyam1008/dbterm/internal/persist"
 )
 
 // lockJournalOperation serializes source-object ownership transitions for every
@@ -36,7 +38,7 @@ func (s *Store) lockJournalOperation() (func(), error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("checkpoint operation lock must be a regular file")
 	}
-	locked, err := tryLockJournalFile(file)
+	locked, err := persist.TryLockFile(file)
 	if err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("lock checkpoint catalog: %w", err)
@@ -49,7 +51,7 @@ func (s *Store) lockJournalOperation() (func(), error) {
 	releaseMutex = false
 	return func() {
 		once.Do(func() {
-			_ = unlockJournalFile(file)
+			_ = persist.UnlockFile(file)
 			_ = file.Close()
 			s.journalMu.Unlock()
 		})

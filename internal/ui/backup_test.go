@@ -42,7 +42,7 @@ func TestAltBOpensInstantBackupFromQueryAndEscapeIsReadOnly(t *testing.T) {
 		tables:     tables,
 		queryInput: query,
 		results:    results,
-		statusBar:  tview.NewTextView(),
+		statusBar:  newActionBar(nil),
 	}
 	application.SetFocus(query)
 	app.setupKeyBindings()

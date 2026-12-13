@@ -54,6 +54,31 @@ func (a *App) taggedActionShortcut(action keymapAction) string {
 	return "[yellow]" + a.escapedActionShortcut(action) + "[-]"
 }
 
+// bindActionBar lets tview do hit testing in terminal cells, including after
+// resize. A click must not leave keyboard focus on a non-interactive TextView.
+func bindActionBar(view *tview.TextView, run func(string)) {
+	view.SetRegions(true).SetScrollable(false)
+	view.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if view.InRect(event.Position()) {
+			switch action {
+			case tview.MouseLeftDown:
+				return tview.MouseConsumed, nil
+			case tview.MouseLeftDoubleClick:
+				// Treat a second press on an action (e.g. Next row) as
+				// another click, rather than dropping every other press.
+				return tview.MouseLeftClick, event
+			}
+		}
+		return action, event
+	})
+	view.SetHighlightedFunc(func(added, _, _ []string) {
+		if len(added) == 1 {
+			view.Highlight() // Also allow consecutive clicks on the same action.
+			run(added[0])
+		}
+	})
+}
+
 func (a *App) workspacePanelTitle(icon, label string, action keymapAction, suffix string) string {
 	return " " + icon + " " + label + " [yellow](" + a.escapedActionShortcut(action) + ")[-]" + suffix + " "
 }
@@ -71,7 +96,9 @@ func (a *App) refreshWorkspaceShortcutLabels() {
 	if a.queryInput != nil {
 		a.queryInput.SetTitle(a.workspacePanelTitle(iconQuery, "Query", actionFocusQuery, ""))
 	}
-	if a.results != nil {
+	if a.resultCaption.elapsed != "" {
+		a.updateResultTitle()
+	} else if a.results != nil {
 		a.results.SetTitle(replacePanelShortcut(a.results.GetTitle(), "Results", a.escapedActionShortcut(actionFocusResults)))
 	}
 }

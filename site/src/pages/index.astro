@@ -328,16 +328,16 @@ const faqJsonLd = {
 
       <div class="overflow-hidden rounded-2xl border border-[#45475a] bg-[#181825] shadow-2xl" aria-label="Backup workflow">
         <div class="flex items-center justify-between border-b border-[#313244] px-5 py-3 font-mono text-[.65rem]">
-          <span class="text-[#a6e3a1]">prod-postgres · enabled</span><span class="text-[#6c7086]">next 02:00 IST</span>
+          <span class="text-[#a6e3a1]">prod-postgres · enabled</span><span class="text-[#a6adc8]">next 02:00 IST</span>
         </div>
         <ol class="m-0 grid list-none p-0 sm:grid-cols-3">
-          <li class="border-b border-[#313244] p-5 sm:border-r sm:border-b-0"><b class="font-mono text-[.62rem] text-[#89b4fa]">01 · SOURCE</b><p class="mt-3 mb-0 text-sm text-[#cdd6f4]">Remote PostgreSQL</p><small class="text-[#6c7086]">official pg_dump</small></li>
-          <li class="border-b border-[#313244] p-5 sm:border-r sm:border-b-0"><b class="font-mono text-[.62rem] text-[#f9e2af]">02 · PIPELINE</b><p class="mt-3 mb-0 text-sm text-[#cdd6f4]">zstd level 3 + age</p><small class="text-[#6c7086]">one worker · X25519</small></li>
-          <li class="p-5"><b class="font-mono text-[.62rem] text-[#a6e3a1]">03 · RESULT</b><p class="mt-3 mb-0 text-sm text-[#cdd6f4]">Verified artifact</p><small class="text-[#6c7086]">SHA-256 · count / age / size</small></li>
+          <li class="border-b border-[#313244] p-5 sm:border-r sm:border-b-0"><b class="font-mono text-[.62rem] text-[#89b4fa]">01 · SOURCE</b><p class="mt-3 mb-0 text-sm text-[#cdd6f4]">Remote PostgreSQL</p><small class="text-[#a6adc8]">official pg_dump</small></li>
+          <li class="border-b border-[#313244] p-5 sm:border-r sm:border-b-0"><b class="font-mono text-[.62rem] text-[#f9e2af]">02 · PIPELINE</b><p class="mt-3 mb-0 text-sm text-[#cdd6f4]">zstd level 3 + age</p><small class="text-[#a6adc8]">one worker · X25519</small></li>
+          <li class="p-5"><b class="font-mono text-[.62rem] text-[#a6e3a1]">03 · RESULT</b><p class="mt-3 mb-0 text-sm text-[#cdd6f4]">Verified artifact</p><small class="text-[#a6adc8]">SHA-256 · count / age / size</small></li>
         </ol>
         <div class="border-t border-[#313244] p-5">
           <div class="mb-3 flex items-center justify-between gap-3 text-xs"><span class="text-[#a6adc8]">Native agent</span><span class="text-[#a6e3a1]">● running · 12 MiB · notifications ready</span></div>
-          <pre class="m-0 overflow-x-auto rounded-lg bg-[#11111b] p-3 font-mono text-[.68rem] text-[#cdd6f4]"><code>dbterm backup service install
+          <pre class="m-0 overflow-x-auto rounded-lg bg-[#11111b] p-3 font-mono text-[.68rem] text-[#cdd6f4]"><code class="text-inherit">dbterm backup service install
 dbterm backup inspect --identity ./age-identity.txt prod_20260805.dump.zst.age
 dbterm backup restore --connection prod --identity ./age-identity.txt --yes prod_20260805.dump.zst.age</code></pre>
         </div>

@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,11 +71,14 @@ type App struct {
 	dbType                   config.DBType
 	dbName                   string // name of current connection (from config)
 	activeConn               *config.ConnectionConfig
+	activeProfile            *config.ConnectionConfig // saved login before a picker chose a temporary database
 
 	// Main UI components
 	tables                *tview.List
 	databaseObjects       map[int]databaseObjectListItem
 	tableIdentifiers      map[int]string
+	tableIndexes          map[string]int
+	tableMatches          tableMatchCache
 	tableColumnItems      map[int]sidebarColumnRef
 	tableOrder            []string
 	tableSidebarItems     int
@@ -107,19 +108,24 @@ type App struct {
 	loadingMu             sync.Mutex
 	loadingReturns        map[uint64]loadingReturnState
 	results               *tview.Table
+	resultCaption         resultCaption
 	queryInput            *tview.TextArea
+	queryDrafts           map[queryDraftKey]string
 	sqlCompletionView     *tview.Table
 	sqlCompletionState    sqlCompletionState
 	sqlCompletionCatalog  sqlCompletionCatalog
 	sqlCompletionRoutines []sqlCompletionRoutine
 	sqlCompletionApplying bool
-	statusBar             *tview.TextView
+	workspaceBar          *actionBar
+	statusBar             *actionBar
+	statusGeneration      atomic.Uint64
 	tableCount            int
-	queryStart            time.Time
 	queryMu               sync.Mutex
 	queryRunning          bool
 	queryStartedAt        time.Time
 	queryCancel           context.CancelFunc
+	queryWarnings         []string
+	queryWarningScheduled bool
 	resultLimit           int // >0 preview rows, -1 means adaptive safe max
 	resultExportMu        sync.Mutex
 	resultExportRunning   bool
@@ -142,6 +148,11 @@ type App struct {
 	// border updates the fixed width without disturbing the responsive stack.
 	sidebarWidth    int
 	sidebarDragging bool
+	lastClick       struct {
+		x, y   int
+		page   string
+		action tview.MouseAction
+	}
 
 	// Sorting state
 	sortColumn int    // current sort column index (-1 = none)
@@ -157,6 +168,7 @@ type App struct {
 	paletteReturnPage  string
 	guideResize        func(width int)
 	dashboardResize    func(width int)
+	dashboardSelection string
 
 	// Import runtime state
 	importMu              sync.Mutex
@@ -247,43 +259,41 @@ func (a *App) setupUI() {
 	a.sortAsc = true
 
 	// ── Results Table ──
-	a.results = tview.NewTable().
-		SetBorders(true).
-		SetSelectable(true, true).
-		SetFixed(1, 0). // ★ Freeze header row
-		SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
+	a.results = newResultTable()
 	a.results.SetBorder(true).
 		SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, "")).
 		SetBorderColor(surface1).
-		SetTitleColor(peach)
+		SetTitleColor(green)
+	a.results.SetMouseCapture(a.handleResultMouse)
+	a.results.SetDrawFunc(a.drawResultWelcome)
 
 	// ── Tables List ──
 	a.tables = tview.NewList().ShowSecondaryText(false)
 	a.tables.SetBorder(true).
 		SetTitle(a.workspacePanelTitle(iconTables, "Tables", actionFocusTables, "")).
 		SetBorderColor(surface1).
-		SetTitleColor(peach)
+		SetTitleColor(mauve)
 	a.tables.SetInputCapture(a.handleTableListInput)
 	a.tables.SetMouseCapture(a.handleTableListMouse)
 	a.app.SetMouseCapture(a.handleWorkspaceMouse)
 
 	// ── Query Input ──
 	a.queryInput = tview.NewTextArea().
-		SetPlaceholder("  Write SQL here — Enter to run, Shift+Enter for newline").
-		SetPlaceholderStyle(tcell.StyleDefault.Foreground(overlay0))
+		SetPlaceholder(" Write SQL here  ·  Enter to run  ·  Ctrl+Space for ideas").
+		SetTextStyle(tcell.StyleDefault.Foreground(text).Background(mantle)).
+		SetSelectedStyle(tcell.StyleDefault.Foreground(crust).Background(blue)).
+		SetPlaceholderStyle(tcell.StyleDefault.Foreground(subtext0).Background(mantle))
 	a.queryInput.SetBorder(true).
 		SetTitle(a.workspacePanelTitle(iconQuery, "Query", actionFocusQuery, "")).
 		SetBorderColor(surface1).
-		SetTitleColor(peach)
+		SetTitleColor(blue).
+		SetBackgroundColor(mantle)
 	a.sqlCompletionView = newSQLCompletionView()
+	a.sqlCompletionView.SetMouseCapture(a.handleCompletionMouse)
 
 	// ── Status Bar ──
-	a.statusBar = tview.NewTextView().
-		SetDynamicColors(true).
-		SetTextAlign(tview.AlignLeft).
-		SetWrap(false).
-		SetWordWrap(false)
-	a.statusBar.SetBackgroundColor(crust)
+	a.workspaceBar = newActionBar(a.runWorkspaceAction)
+	a.statusBar = newActionBar(a.runWorkspaceAction)
 	a.updateStatusBar("", 0)
 
 	// ── Layout ──
@@ -298,6 +308,7 @@ func (a *App) setupUI() {
 
 	mainLayout := tview.NewFlex().
 		SetDirection(tview.FlexRow).
+		AddItem(a.workspaceBar, 1, 0, false).
 		AddItem(a.mainFlex, 0, 1, true).
 		AddItem(a.statusBar, 1, 0, false)
 
@@ -396,8 +407,12 @@ func (a *App) setupUI() {
 		}
 		return event
 	})
-	a.results.SetSelectionChangedFunc(func(_, _ int) {
-		if a.statusBar != nil {
+	header := false
+	a.results.SetSelectionChangedFunc(func(row, _ int) {
+		// Position is drawn on the grid border. Contextual commands only
+		// change when crossing between the header and data.
+		if header != (row == 0) {
+			header = row == 0
 			a.updateStatusBar("", a.currentResultRowCount())
 		}
 	})
@@ -427,93 +442,34 @@ func (a *App) setupUI() {
 
 // updateStatusBar refreshes the bottom status bar with current state
 func (a *App) updateStatusBar(extra string, rowCount int) {
+	if a.statusBar == nil {
+		return
+	}
+	a.statusGeneration.Add(1)
 	width, _ := a.getScreenSize()
-	actionText := a.statusActionText(width)
-	selectedCount := a.selectedResultRowCount()
-
+	if a.workspaceBar != nil {
+		a.workspaceBar.SetText(a.workspaceBarText(width))
+	}
 	if running := a.queryRunningStatus(width, time.Now()); running != "" {
-		a.statusBar.SetText("  " + running)
+		a.statusBar.SetText(` ["cancel"]` + running + `[""]`)
 		return
 	}
-
-	if a.db == nil {
-		helpKey := a.taggedActionShortcut(actionHelp)
-		if width < 58 {
-			a.statusBar.SetText(fmt.Sprintf("  [gray]○[-]  %s  [yellow]Q[-]", helpKey))
-			return
-		}
-		if width < 80 {
-			a.statusBar.SetText(fmt.Sprintf("  [gray]○ offline[-]  │  %s Guide  │  [yellow]Q[-] Quit", helpKey))
-			return
-		}
-		a.statusBar.SetText(fmt.Sprintf("  [gray]○ offline[-]  │  %s no DB  │  [yellow]%s[-] Palette  │  %s Guide  │  [yellow]Q[-] Quit", iconConnect, tview.Escape(a.commandPaletteShortcutHint()), helpKey))
-		return
-	}
-
-	var dbIcon, dbShort string
-	switch a.dbType {
-	case config.PostgreSQL:
-		dbIcon = "[#89b4fa]⬢ PostgreSQL[-]"
-		dbShort = "[#89b4fa]PG[-]"
-	case config.MySQL:
-		dbIcon = "[#f9e2af]⬡ MySQL[-]"
-		dbShort = "[#f9e2af]MY[-]"
-	case config.SQLite:
-		dbIcon = "[#a6e3a1]◆ SQLite[-]"
-		dbShort = "[#a6e3a1]SL[-]"
-	default:
-		dbShort = "[#6c7086]DB[-]"
-	}
-
-	nameMax := 22
-	if width < 90 {
-		nameMax = 14
-	}
-	if width < 70 {
-		nameMax = 10
-	}
-
-	parts := []string{
-		fmt.Sprintf("%s [green]●[-] %s [white]%s[-]", dbIcon, iconConnect, truncateForDisplay(a.dbName, nameMax)),
-	}
-
-	if width < 90 {
-		parts[0] = fmt.Sprintf("%s [green]●[-] %s [white]%s[-]", dbShort, iconConnect, truncateForDisplay(a.dbName, nameMax))
-	}
-
-	if width >= 90 {
-		parts = append(parts, fmt.Sprintf("[gray]%d tables[-]", a.tableCount))
-	}
-	if rowCount > 0 && width >= 64 {
-		parts = append(parts, fmt.Sprintf("[teal]%d rows[-]", rowCount))
-	}
-	if selectedCount > 0 && width >= 70 {
-		if width < 98 {
-			parts = append(parts, fmt.Sprintf("[yellow]sel:%d[-]", selectedCount))
-		} else {
-			parts = append(parts, fmt.Sprintf("[yellow]%d selected[-]", selectedCount))
-		}
-	}
-	if width >= 84 {
-		parts = append(parts, a.resultLimitStatus(width))
-	}
-	if width >= 70 {
-		parts = append(parts, a.paginationStatus(width))
-	}
-	if width >= 104 {
-		parts = append(parts, a.sortStatus(width))
-	}
-	// The focused panel's controls are the most immediately useful content.
-	// Keep them ahead of connection metadata and show feedback before either.
-	parts = append([]string{actionText}, parts...)
 	if extra != "" {
-		parts = append([]string{extra}, parts...)
+		remaining := width - tview.TaggedStringWidth(extra) - 4
+		if remaining >= 25 {
+			extra += "  " + a.statusActionText(remaining)
+		}
+		a.statusBar.SetText(" " + extra)
+		return
 	}
-	a.statusBar.SetText("  " + strings.Join(parts, "  │  "))
+	a.statusBar.SetText(" " + a.statusActionText(width))
 }
 
 // setFocusWithColor sets focus to a panel and updates border colors to indicate active panel
 func (a *App) setFocusWithColor(target tview.Primitive) {
+	if a.tableExpanded && (target == a.tables || target == a.queryInput) {
+		a.setResultsExpanded(false)
+	}
 	// Reset all panel borders to inactive color
 	a.tables.SetBorderColor(surface1)
 	a.queryInput.SetBorderColor(surface1)
@@ -538,6 +494,32 @@ func (a *App) setFocusWithColor(target tview.Primitive) {
 	}
 	// Refresh status bar so context-sensitive footer hints update
 	a.updateStatusBar("", a.currentResultRowCount())
+}
+
+func (a *App) restorePageFocus(page string, focus tview.Primitive) {
+	if a.app == nil || (page != "" && a.pages != nil && !a.pages.HasPage(page)) {
+		return
+	}
+	if page == "main" {
+		switch focus {
+		case a.tables, a.queryInput, a.results:
+			if focus != nil {
+				a.setFocusWithColor(focus)
+				return
+			}
+		}
+		if a.tableExpanded {
+			a.setFocusWithColor(a.results)
+		} else if a.focusedPanel != nil {
+			a.setFocusWithColor(a.focusedPanel)
+		} else if a.tables != nil {
+			a.setFocusWithColor(a.tables)
+		}
+		return
+	}
+	if focus != nil {
+		a.app.SetFocus(focus)
+	}
 }
 
 // cycleFocus cycles Tab focus: Tables → Query → Results → Tables
@@ -569,22 +551,26 @@ func (a *App) cycleFocusReverse() {
 
 // toggleExpandResults toggles between fullscreen results and normal layout
 func (a *App) toggleExpandResults() {
-	if a.tableExpanded {
+	a.setResultsExpanded(!a.tableExpanded)
+	a.setFocusWithColor(a.results)
+}
+
+func (a *App) setResultsExpanded(expanded bool) {
+	if a.tableExpanded == expanded {
+		return
+	}
+	a.tableExpanded = expanded
+	if !expanded {
 		w, h := a.getScreenSize()
-		a.tableExpanded = false
 		a.lastScreenW = 0
 		a.lastScreenH = 0
 		a.applyResponsiveLayout(w, h)
-		a.setFocusWithColor(a.results)
-	} else {
-		// Expand results to fill everything
-		a.mainFlex.Clear()
-		a.mainFlex.SetDirection(tview.FlexColumn)
-		a.mainFlex.AddItem(a.results, 0, 1, true)
-
-		a.tableExpanded = true
-		a.setFocusWithColor(a.results)
+		return
 	}
+	a.mainFlex.Clear()
+	a.mainFlex.SetDirection(tview.FlexColumn)
+	a.mainFlex.AddItem(a.results, 0, 1, true)
+	a.updateResultTitle()
 }
 
 // toggleSort updates sort state and applies it
@@ -680,10 +666,16 @@ func (a *App) setResultLimit(limit int) {
 		a.totalRowCount = prevTotal
 	}
 	a.resultLimit = limit
+	if a.isQueryRunning() || !a.isTableResultActive() {
+		// The current query owns its captured limit. Changing a preference
+		// must not claim its result generation or replay the SQL.
+		a.flashStatus("[#94e2d5]Next query: "+a.resultLimitReadable()+" · Run again to apply[-]", a.currentResultRowCount(), 2500*time.Millisecond)
+		return
+	}
 	a.pageOffset = 0 // reset to first page when page size changes
 	a.pageSize = 0
 	a.totalRowCount = -1
-	if a.db == nil || !a.isTableResultActive() {
+	if a.db == nil {
 		a.advanceResultGeneration()
 		a.updateStatusBar("", a.currentResultRowCount())
 		return
@@ -780,176 +772,6 @@ func (a *App) resultLimitReadable() string {
 	return fmt.Sprintf("%d rows", a.effectiveResultLimit())
 }
 
-func (a *App) resultLimitStatus(width int) string {
-	limit := a.effectiveResultLimit()
-	if width < 120 {
-		if limit == adaptiveTablePreviewLimit {
-			return "[#a6adc8]lim[-]:[yellow]auto[-]"
-		}
-		return fmt.Sprintf("[#a6adc8]lim[-]:[yellow]%d[-]", limit)
-	}
-
-	if limit == adaptiveTablePreviewLimit {
-		return "[#a6adc8]preview[-] [yellow]auto[-]"
-	}
-	return fmt.Sprintf("[#a6adc8]preview[-] [yellow]%d[-]", limit)
-}
-
-func (a *App) paginationStatus(width int) string {
-	limit := a.currentPageLimit()
-	if !a.isTableResultActive() || limit <= 0 {
-		return ""
-	}
-	page := (a.pageOffset / limit) + 1
-	if a.totalRowCount >= 0 {
-		totalPages := (a.totalRowCount + limit - 1) / limit
-		if totalPages < 1 {
-			totalPages = 1
-		}
-		if width < 120 {
-			return fmt.Sprintf("[#a6adc8]pg[-]:[yellow]%d/%d[-]", page, totalPages)
-		}
-		return fmt.Sprintf("[#a6adc8]page[-] [yellow]%d/%d[-]", page, totalPages)
-	}
-	if a.pageOffset > 0 {
-		if width < 120 {
-			return fmt.Sprintf("[#a6adc8]pg[-]:[yellow]%d[-]", page)
-		}
-		return fmt.Sprintf("[#a6adc8]page[-] [yellow]%d[-]", page)
-	}
-	return ""
-}
-
-func (a *App) sortStatus(width int) string {
-	if a.sortColumn < 0 {
-		if width < 120 {
-			return "[#6c7086]s:--[-]"
-		}
-		return "[#6c7086]sort: none[-]"
-	}
-
-	col := fmt.Sprintf("col%d", a.sortColumn+1)
-	if a.results != nil && a.sortColumn >= 0 && a.sortColumn < a.results.GetColumnCount() {
-		if cell := a.results.GetCell(0, a.sortColumn); cell != nil {
-			name := strings.TrimSpace(cell.Text)
-			name = strings.TrimSuffix(strings.TrimSuffix(name, " ▲"), " ▼")
-			if name != "" {
-				col = strings.ToLower(name)
-			}
-		}
-	}
-
-	if width < 120 {
-		dir := "↑"
-		if !a.sortAsc {
-			dir = "↓"
-		}
-		mode := "p"
-		if a.sortMode == "server" {
-			mode = "s"
-		}
-		return fmt.Sprintf("[#a6adc8]s[-]:[yellow]%s%s[-][#6c7086]%s[-]", truncateForDisplay(col, 7), dir, mode)
-	}
-
-	dir := "asc"
-	if !a.sortAsc {
-		dir = "desc"
-	}
-	mode := "page"
-	if a.sortMode == "server" {
-		mode = "server"
-	}
-	return fmt.Sprintf("[#a6adc8]sort[-] [yellow]%s %s[-] [#6c7086](%s)[-]", truncateForDisplay(col, 14), dir, mode)
-}
-
-// applySort sorts the results table based on current sort state
-func (a *App) applySort() {
-	col := a.sortColumn
-	if col == -1 {
-		return
-	}
-
-	rowCount := a.results.GetRowCount()
-	if rowCount <= 2 { // header + at most 1 row, nothing to sort
-		a.sortMode = "page"
-		a.setSortHeaderIndicator()
-		return
-	}
-
-	colCount := a.results.GetColumnCount()
-	if col < 0 || col >= colCount {
-		return
-	}
-
-	// Collect data rows (skip header at row 0)
-	type rowData struct {
-		cells []*tview.TableCell
-	}
-	rows := make([]rowData, 0, rowCount-1)
-	for r := 1; r < rowCount; r++ {
-		rd := rowData{cells: make([]*tview.TableCell, colCount)}
-		for c := 0; c < colCount; c++ {
-			rd.cells[c] = a.results.GetCell(r, c)
-		}
-		rows = append(rows, rd)
-	}
-
-	// Sort by the selected column
-	asc := a.sortAsc
-	sort.SliceStable(rows, func(i, j int) bool {
-		textI, nullI := resultCellSortText(rows[i].cells[col])
-		textJ, nullJ := resultCellSortText(rows[j].cells[col])
-		if nullI || nullJ {
-			if nullI == nullJ {
-				return false
-			}
-			if asc {
-				return nullI
-			}
-			return nullJ
-		}
-
-		// Try numeric sort first
-		numI, errI := strconv.ParseFloat(strings.TrimSpace(textI), 64)
-		numJ, errJ := strconv.ParseFloat(strings.TrimSpace(textJ), 64)
-		if errI == nil && errJ == nil {
-			if asc {
-				return numI < numJ
-			}
-			return numI > numJ
-		}
-
-		// Fall back to string sort (case-insensitive)
-		if asc {
-			return strings.ToLower(textI) < strings.ToLower(textJ)
-		}
-		return strings.ToLower(textI) > strings.ToLower(textJ)
-	})
-
-	// Re-apply sorted rows to the table
-	for r, rd := range rows {
-		for c, cell := range rd.cells {
-			a.results.SetCell(r+1, c, cell)
-		}
-	}
-
-	a.sortMode = "page"
-	a.setSortHeaderIndicator()
-}
-
-func resultCellSortText(cell *tview.TableCell) (string, bool) {
-	if cell == nil {
-		return "", true
-	}
-	if reference, ok := cell.GetReference().(resultCellReference); ok {
-		if reference.isNull {
-			return "", true
-		}
-		return reference.value, false
-	}
-	return tview.Unescape(cell.Text), false
-}
-
 func (a *App) setSortHeaderIndicator() {
 	a.refreshResultColumnHeaders()
 }
@@ -983,12 +805,9 @@ func (a *App) setupKeyBindings() {
 
 			// Cancellable loading overlays handle Ctrl+C exactly like Esc and
 			// remain visible until their worker reports the final safe outcome.
-			if page == "loading" {
-				return event
-			}
-
-			if page == pageRowDetails {
-				return event
+			if page == "loading" || page == pageRowDetails {
+				// tview treats the original Ctrl+C as an application quit.
+				return tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone)
 			}
 
 			a.cleanup()
@@ -1018,8 +837,12 @@ func (a *App) setupKeyBindings() {
 			if current == a.tables && a.hasActiveTableSearch() {
 				return event
 			}
-			// In filtered table results, the first Esc removes the filter. A
-			// second Esc follows the normal path back to the Dashboard.
+			if page == "main" && a.tableExpanded {
+				a.toggleExpandResults()
+				return nil
+			}
+			// In filtered table results, Esc removes the filter before
+			// returning to the Dashboard.
 			if page == "main" && current == a.results && a.isTableResultActive() && a.activeResultFilter(a.selectedTable) != nil {
 				a.clearResultFilterAndReload()
 				return nil
@@ -1071,7 +894,7 @@ func (a *App) setupKeyBindings() {
 		// Loading overlays own the keyboard until they finish or Esc cancels.
 		// This prevents a background completion from stealing focus from a
 		// page opened on top of the operation.
-		if page == "loading" || page == instantBackupPage || page == pageBackupForm || page == pageBackupConnectionPicker || page == pageBackupCopies || page == pageBackupCopyForm || page == pageBackupCopyHistory || page == pageBackupCopyRetention || page == pageBackupCopyInspect || page == pageBackupFileSets || page == pageBackupFileSetForm || page == pageBackupFileSetDelete || page == pageImportProgressModal || page == pageResultExport || page == pageResultExportProgress {
+		if page == "loading" || page == "createSQLite" || page == instantBackupPage || page == pageBackupForm || page == pageBackupConnectionPicker || page == pageBackupCopies || page == pageBackupCopyForm || page == pageBackupCopyHistory || page == pageBackupCopyRetention || page == pageBackupCopyInspect || page == pageBackupFileSets || page == pageBackupFileSetForm || page == pageBackupFileSetDelete || page == pageImportProgressModal || page == pageResultExport || page == pageResultExportProgress {
 			return event
 		}
 
@@ -1084,14 +907,24 @@ func (a *App) setupKeyBindings() {
 			return event
 		}
 
+		// Keep commands scoped to their visible owner. In particular Ctrl+F5
+		// must not replace a form, inspector or pending confirmation.
+		switch page {
+		case pageResultFilter, pageRowDetails, "confirmDelete", "alert":
+			return event
+		case pageCommandPalette:
+			if !hasAction || action != actionCommandPalette {
+				return event
+			}
+		}
 		// F5 — Refresh currently selected table results (preserve selection/sort)
 		// Ctrl+F5 — Full refresh (reload table list + results)
-		if event.Key() == tcell.KeyF5 {
+		if event.Key() == tcell.KeyF5 && page == "main" {
 			if event.Modifiers()&tcell.ModCtrl != 0 {
 				a.refreshDataAsync()
 				return nil
 			}
-			if page == "main" && a.selectedTable != "" {
+			if a.selectedTable != "" {
 				a.refreshCurrentTableAsync()
 				return nil
 			}
@@ -1351,7 +1184,7 @@ const (
 	defaultColBase = 30
 )
 
-// applyColumnWidths gives every result column the same bounded default width.
+// Resolve widths once per loaded page so scrolling does not move columns.
 func (a *App) applyColumnWidths() {
 	if a == nil || a.results == nil {
 		return
@@ -1367,14 +1200,18 @@ func (a *App) applyColumnWidths() {
 
 	for c := 0; c < colCount; c++ {
 		name := a.resultColumnName(c)
-		w := defaultColBase
-		if override, ok := a.colWidthOverrides[name]; ok {
-			w = override
+		w, manual := a.colWidthOverrides[name]
+		expansion := 0
+		if !manual {
+			w = a.fittedColumnWidth(c, name)
+			if c == colCount-1 {
+				expansion = 1 // Extend the last field into unused space.
+			}
 		}
 		w = clamp(w, minColWidth, maxW)
 		for r := 0; r < rowCount; r++ {
 			if cell := a.results.GetCell(r, c); cell != nil {
-				cell.SetMaxWidth(w).SetExpansion(0)
+				cell.SetMaxWidth(w).SetExpansion(expansion)
 			}
 		}
 	}
@@ -1393,10 +1230,7 @@ func (a *App) adjustColumnWidth(col, delta int) {
 	screenW, _ := a.getScreenSize()
 	maxW := max(minColWidth, screenW)
 
-	current, ok := a.colWidthOverrides[name]
-	if !ok {
-		current = defaultColBase
-	}
+	current := a.results.GetCell(0, col).MaxWidth
 	newW := clamp(current+delta, minColWidth, maxW)
 	a.colWidthOverrides[name] = newW
 	a.applyColumnWidths()
@@ -1424,10 +1258,7 @@ func (a *App) resizeAllColumns(delta int) {
 		if name == "" {
 			continue
 		}
-		current := defaultColBase
-		if override, ok := a.colWidthOverrides[name]; ok {
-			current = override
-		}
+		current := a.results.GetCell(0, col).MaxWidth
 		width := clamp(current+delta*colWidthStep, minColWidth, maxW)
 		if width != current {
 			changed = true
@@ -1449,7 +1280,7 @@ func (a *App) resizeAllColumns(delta int) {
 	a.flashStatus(message, a.currentResultRowCount(), 1200*time.Millisecond)
 }
 
-// resetColumnWidths resets all columns to the uniform default.
+// resetColumnWidths returns to automatic page sizing.
 func (a *App) resetColumnWidths() {
 	a.colWidthOverrides = nil
 	a.applyColumnWidths()
@@ -1470,7 +1301,7 @@ func (a *App) restoreColumnWidths(table string) {
 	if a == nil || a.settings == nil {
 		return
 	}
-	connection, ok := a.activeConnectionKey()
+	connection, ok := a.tablePreferenceKey()
 	if !ok {
 		return
 	}
@@ -1488,7 +1319,7 @@ func (a *App) persistColumnWidths() error {
 	if a == nil || a.settings == nil || !a.isTableResultActive() {
 		return nil
 	}
-	connection, ok := a.activeConnectionKey()
+	connection, ok := a.tablePreferenceKey()
 	if !ok {
 		return nil
 	}
@@ -1512,18 +1343,31 @@ func (a *App) persistColumnWidths() error {
 		}
 		a.settings.TableColumnWidths[connection][a.selectedTable] = columns
 	}
-	return config.SaveSettings(a.settings)
+	return config.SaveTablePreferences(a.settings)
 }
 
 // cleanup gracefully closes the database connection
 func (a *App) cleanup() {
-	a.advanceResultGeneration()
+	a.saveQueryDraft()
+	a.resetPagination()
 	a.objectGeneration.Add(1)
 	a.resetSQLCompletionCatalog()
-	a.requestActiveQueryCancel()
+	a.cancelActiveQuery()
 	a.cancelActiveResultExport()
+	a.profilerAnchorID = ""
+	a.profilerTableChanges = nil
 	a.clearTableSessionState()
-	a.resultNavStack = nil
+	a.clearResultNavigation()
+	a.resetSort()
+	a.clearColumnOverrides()
+	if a.results != nil {
+		a.results.Clear()
+		a.resultCaption = resultCaption{}
+		a.results.ScrollToBeginning()
+		a.results.Select(0, 0)
+		a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
+	}
+	a.setResultsExpanded(false)
 	if a.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		profiler.ReleaseJournalConnections(ctx, a.db)
@@ -1532,6 +1376,8 @@ func (a *App) cleanup() {
 		a.db = nil
 	}
 	a.activeConn = nil
+	a.activeProfile = nil
+	a.dbName, a.dbType = "", ""
 }
 
 // clearTableSessionState drops visual browsing history and remembered filters.
@@ -1608,10 +1454,11 @@ func (a *App) Run() error {
 	a.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		w, h := screen.Size()
 		a.applyResponsiveLayout(w, h)
+		a.scheduleQueryWarning()
 		return false
 	})
 
-	return a.app.SetRoot(a.pages, true).
+	return a.app.SetRoot(workbenchRoot{a.pages}, true).
 		EnableMouse(true).
 		EnablePaste(true).
 		Run()
@@ -1626,6 +1473,7 @@ func (a *App) applyResponsiveLayout(width, height int) {
 	}
 	a.lastScreenW = width
 	a.lastScreenH = height
+	a.updateResultTitle()
 	if a.guideResize != nil {
 		if a.pages != nil && a.pages.HasPage("help") {
 			a.guideResize(width)
@@ -1642,15 +1490,16 @@ func (a *App) applyResponsiveLayout(width, height int) {
 	}
 
 	if a.tableExpanded {
+		a.updateStatusBar("", a.currentResultRowCount())
 		return
 	}
 
 	a.mainFlex.Clear()
 	a.rightFlex.Clear()
 
-	queryHeight := clamp(height/5, 3, 9)
-	if height < 24 {
-		queryHeight = clamp(height/6, 3, 6)
+	queryHeight := clamp(height/6, 3, 9)
+	if height <= 24 {
+		queryHeight = 3
 	}
 
 	a.rightFlex.SetDirection(tview.FlexRow)
@@ -1662,12 +1511,13 @@ func (a *App) applyResponsiveLayout(width, height int) {
 	a.rightFlex.AddItem(a.sqlCompletionView, completionHeight, 0, false)
 	a.rightFlex.AddItem(a.results, 0, 1, false)
 
-	if width < 110 {
-		tablesHeight := clamp(height/4, 4, 10)
+	a.updateTableListTitle()
+	if a.stackedWorkspace(width) {
+		tablesHeight := clamp(height/5, 4, 10)
 		minResultsHeight := 8
 		usedHeight := tablesHeight + queryHeight + completionHeight
-		if remaining := (height - 1) - usedHeight; remaining < minResultsHeight {
-			reduceBy := min(minResultsHeight-remaining, tablesHeight-4)
+		if remaining := (height - 2) - usedHeight; remaining < minResultsHeight {
+			reduceBy := min(minResultsHeight-remaining, tablesHeight-3)
 			if reduceBy > 0 {
 				tablesHeight -= reduceBy
 			}
@@ -1680,109 +1530,93 @@ func (a *App) applyResponsiveLayout(width, height int) {
 		return
 	}
 
-	tablesWidth := a.sidebarWidth
-	if tablesWidth <= 0 {
-		tablesWidth = clamp(width/4, 24, 38)
-	}
-	tablesWidth = clamp(tablesWidth, 18, max(18, width-48))
 	a.mainFlex.SetDirection(tview.FlexColumn)
-	a.mainFlex.AddItem(a.tables, tablesWidth, 0, true)
+	a.mainFlex.AddItem(a.tables, a.workspaceTablesWidth(width), 0, true)
 	a.mainFlex.AddItem(a.rightFlex, 0, 1, false)
 	a.updateStatusBar("", a.currentResultRowCount())
 }
 
+func (a *App) stackedWorkspace(width int) bool {
+	return width < 110 && (width < 76 || a.lastScreenH >= 21)
+}
+
+func (a *App) workspaceTablesWidth(width int) int {
+	if a.stackedWorkspace(width) {
+		return width
+	}
+	tablesWidth := a.sidebarWidth
+	if tablesWidth <= 0 {
+		tablesWidth = clamp(width/4, 24, 38)
+	}
+	return clamp(tablesWidth, 18, max(18, width-48))
+}
+
 func (a *App) statusActionText(width int) string {
-	inQuery := a.focusedPanel == a.queryInput
-	inResults := a.focusedPanel == a.results
-	inTables := a.focusedPanel == a.tables
-	filterActive := a.isTableResultActive() && a.activeResultFilter(a.selectedTable) != nil
-	tableActive := a.isTableResultActive()
-	paletteKey := tview.Escape(a.commandPaletteShortcutHint())
-	schemaKey := a.taggedActionShortcut(actionInspectSchema)
-	exportKey := a.taggedActionShortcut(actionExportCSV)
-	helpKey := a.taggedActionShortcut(actionHelp)
-	dashboardKey := a.taggedActionShortcut(actionDashboard)
-	selectAllKey := a.taggedActionShortcut(actionSelectAll)
-	clearSelectionKey := a.taggedActionShortcut(actionClearSelection)
-	if inQuery && a.sqlCompletionState.visible {
-		return "[yellow]↑/↓[-] Choose  │  [yellow]Tab/Enter[-] Insert  │  [yellow]Esc[-] Close"
+	available := width - 2
+	if a.focusedPanel == a.queryInput && a.queryInput != nil {
+		if a.sqlCompletionState.visible {
+			return fitActions(available, "↑/↓ Choose", actionHint("insert", "Tab/Enter", "Insert"), actionHint("close", "Esc", "Close"))
+		}
+		return fitActions(available, "[#f9e2af]Enter[-] Run", actionHint("suggest", "Ctrl+Space", "Suggest"),
+			actionHint("tables", "Esc", "Tables"), "[#f9e2af]Shift+Enter[-] New line",
+			actionHint("history", a.effectiveActionShortcut(actionHistory), "History"))
 	}
-	if inResults && a.resultHeaderSelected() {
-		find := ""
+	if a.focusedPanel == a.tables && a.tables != nil {
+		copyKey, find, pin := "Shift+C", "", actionHint("pin", "Space", "Pin")
+		if width >= 90 {
+			find = "Type + ↑/↓ Find"
+		}
+		if width >= 140 {
+			copyKey = "Shift+C/Right-click"
+		}
+		back := actionHint("dashboard", "Esc", "Back")
+		if a.hasActiveTableSearch() {
+			back = actionHint("clear-search", "Esc", "Clear")
+			copyKey = "Right-click"
+			pin = ""
+		}
+		if _, ok := a.tableColumnItems[a.tables.GetCurrentItem()]; ok {
+			pin = ""
+		}
+		return fitActions(available, actionHint("open", "Enter", "Open"), actionHint("tree", "→/←", "Schema"),
+			pin, actionHint("copy-name", copyKey, "Copy"), back, find,
+			actionHint("palette", a.commandPaletteShortcutHint(), "Palette"),
+			actionHint("schema", a.effectiveActionShortcut(actionInspectSchema), "Schema"), "Drag edge to resize")
+	}
+	tables := actionHint("tables", "Tab", "Tables")
+	filter, clear, next, prev, related := "", "", "", "", ""
+	expand := actionHint("expand", a.effectiveActionShortcut(actionFullscreen), "Expand")
+	if a.tableExpanded {
+		expand = actionHint("expand", "Esc", "Restore")
+	}
+	if a.isTableResultActive() {
+		filter = actionHint("filter", "/", "Filter")
+		if a.activeResultFilter(a.selectedTable) != nil && !a.tableExpanded && !a.hasActiveResultColumnSearch() {
+			clear = actionHint("clear", "Esc", "Clear filters")
+		}
+		if a.totalRowCount < 0 && a.currentPageLimit() > 0 && a.currentResultRowCount() >= a.currentPageLimit() {
+			next = actionHint("next", "PgDn", "Next")
+		}
+		if a.pageOffset > 0 {
+			prev = actionHint("prev", "PgUp", "Prev")
+		}
+		related = actionHint("related", "F", "Related")
+	}
+	if !a.hasResultDataRows() {
+		return fitActions(available, clear, filter, prev, tables, expand, actionHint("palette", a.commandPaletteShortcutHint(), "Palette"))
+	}
+	if a.resultHeaderSelected() {
+		find := "Type to Find column"
 		if a.resultColumnSearch != "" {
-			find = fmt.Sprintf(" [#a6adc8]find:[-][yellow]%s[-]  │ ", tview.Escape(a.resultColumnSearch))
+			find += " · find: " + tview.Escape(truncateForDisplay(a.resultColumnSearch, 16))
 		}
-		filter := ""
-		if tableActive {
-			filter = "  │  [yellow]/[-] Filter"
-		}
-		full := find + "[yellow]Type[-] Find column  │  [yellow]←/→[-] Headers  │  [yellow]↓/Enter[-] Data" + filter + "  │  [yellow]Shift+C[-] Copy name  │  [yellow]Tab[-] Tables"
-		medium := find + "[yellow]Type[-] Find  │  [yellow]←/→[-] Move  │  [yellow]↓[-] Data" + filter + "  │  [yellow]Shift+C[-] Copy  │  [yellow]Tab[-] Tables"
-		short := find + "[yellow]Type[-] Find column  │  [yellow]↓[-] Data" + filter + "  │  [yellow]Tab[-] Tables"
-		minimal := "[yellow]↓[-] Data  │  [yellow]Tab[-] Tables"
-		return footerTextThatFits(max(1, width-2), full, medium, short, minimal)
+		return fitActions(available, find, actionHint("data", "↓/Enter", "Data"), filter,
+			actionHint("column", "Shift+C", "Copy name"), tables, "Double-click to sort")
 	}
-	if inTables {
-		full := fmt.Sprintf("[yellow]Type + ↑/↓[-] Find objects  │  [yellow]Drag edge[-] Resize  │  [yellow]Space[-] Pin  │  [yellow]Enter[-] Open  │  [yellow]Shift+C/Right-click[-] Copy  │  %s Schema  │  [yellow]%s[-] Palette", schemaKey, paletteKey)
-		medium := fmt.Sprintf("[yellow]→/←[-] Schema  │  [yellow]Type + ↑/↓[-] Find objects  │  [yellow]Space[-] Pin  │  [yellow]Enter[-] Open  │  [yellow]Shift+C[-] Copy  │  [yellow]%s[-] Palette", paletteKey)
-		short := "[yellow]→/←[-] Schema  │  [yellow]Space[-] Pin  │  [yellow]Enter[-] Open  │  [yellow]Shift+C[-] Copy  │  [yellow]Esc[-] Back"
-		compact := "[yellow]Enter[-] Open  │  [yellow]Shift+C[-] Copy  │  [yellow]Esc[-] Back"
-		minimal := "[yellow]Shift+C[-] Copy  │  [yellow]Esc[-] Back"
-		return footerTextThatFits(max(1, width-2), full, medium, short, compact, minimal)
-	}
-	if inResults {
-		clearFilter := "[yellow]Esc[-] Clear filters"
-		palette := "[yellow]" + paletteKey + "[-] Palette"
-		if !a.hasResultDataRows() {
-			if filterActive {
-				return clearFilter + "  │  [yellow]/[-] Change filter"
-			}
-			return palette + "  │  [yellow]Tab[-] Tables"
-		}
-		const inspect = "[yellow]Enter[-] Inspect row"
-		const copyCell = "[yellow]C[-] Copy"
-		short := inspect + "  │  " + copyCell + "  │  [yellow]A[-] Fit columns"
-		if tableActive {
-			short += "  │  [yellow]/[-] Filter"
-		}
-		medium := short + "  │  " + exportKey + " CSV"
-		full := medium + "  │  [yellow]Space[-] Select  │  " + palette
-		if tableActive {
-			full = medium + "  │  [yellow]F[-] Related rows  │  [yellow]V[-] Clipboard filter"
-		}
-		if filterActive {
-			full += "  │  " + clearFilter
-			medium += "  │  " + clearFilter
-			short += "  │  " + clearFilter
-		}
-		return footerTextThatFits(max(1, width-2), full, medium, short, inspect+"  │  "+copyCell, inspect)
-	}
-	switch {
-	case width < 72:
-		if inQuery {
-			return "[yellow]Enter[-] Run ▶  │  [yellow]Esc[-] Back"
-		}
-		return fmt.Sprintf("[yellow]Space[-] Select  │  %s CSV  │  [yellow]Esc[-] Back", exportKey)
-	case width < 90:
-		if inQuery {
-			return fmt.Sprintf("[yellow]Enter[-] Run ▶  │  [yellow]Shift+Enter[-] Newline  │  [yellow]Esc[-] Back  │  %s Guide %s", helpKey, iconHelp)
-		}
-		return fmt.Sprintf("[yellow]Space[-] Select  │  %s/%s All/Clear  │  %s CSV  │  %s %s", selectAllKey, clearSelectionKey, exportKey, helpKey, iconHelp)
-	case width < 120:
-		if inQuery {
-			return fmt.Sprintf("[yellow]Enter[-] Run ▶  │  [yellow]Shift+Enter[-] Newline  │  [yellow]F5[-] %s  │  %s/[yellow]Esc[-] Dash %s",
-				iconRefresh, dashboardKey, iconDashboard)
-		}
-		return fmt.Sprintf("[yellow]F5[-] %s  │  [yellow]Space[-] Toggle Sel  │  %s/%s/%s All/Clear/CSV  │  [yellow]Enter[-] Detail  │  %s/[yellow]Esc[-] Dash %s",
-			iconRefresh, selectAllKey, clearSelectionKey, exportKey, dashboardKey, iconDashboard)
-	default:
-		if inQuery {
-			return fmt.Sprintf("[yellow]Enter[-] Run ▶  │  [yellow]Shift+Enter[-] Newline  │  [yellow]F5[-] %s  │  %s Guide %s  │  [yellow]Esc/Bksp[-] Dashboard %s",
-				iconRefresh, helpKey, iconHelp, iconDashboard)
-		}
-		return fmt.Sprintf("[yellow]F5[-] %s  │  [yellow]Space[-] Toggle Sel  │  %s All  │  %s Clear  │  %s CSV  │  [yellow]Enter[-] Detail  │  %s Guide %s  │  [yellow]Esc/Bksp[-] Dashboard %s",
-			iconRefresh, selectAllKey, clearSelectionKey, exportKey, helpKey, iconHelp, iconDashboard)
-	}
+	return fitActions(available, actionHint("inspect", "Enter", "Inspect row"), actionHint("copy", "C", "Copy"),
+		filter, clear, prev, next, actionHint("sort", "S", "Sort"), actionHint("fit", "A", "Fit"),
+		actionHint("export", a.effectiveActionShortcut(actionExportCSV), "CSV"), related, expand,
+		actionHint("select", "Space", "Select"))
 }
 
 func (a *App) currentResultRowCount() int {
@@ -1790,17 +1624,7 @@ func (a *App) currentResultRowCount() int {
 		return 0
 	}
 
-	if a.results.GetRowCount() == 2 {
-		if cell := a.results.GetCell(1, 0); cell.GetReference() == nil && cell.Text == iconInfo+" No rows returned" {
-			return 0
-		}
-	}
-
-	rows := a.results.GetRowCount() - 1
-	if rows < 0 {
-		return 0
-	}
-	return rows
+	return max(0, a.results.GetRowCount()-1)
 }
 
 func (a *App) flashStatus(extra string, rowCount int, duration time.Duration) {
@@ -1811,21 +1635,14 @@ func (a *App) flashStatus(extra string, rowCount int, duration time.Duration) {
 	if a.app == nil {
 		return
 	}
-	go func() {
-		time.Sleep(duration)
+	generation := a.statusGeneration.Load()
+	time.AfterFunc(duration, func() {
 		a.app.QueueUpdateDraw(func() {
-			a.updateStatusBar("", rowCount)
+			if a.statusGeneration.Load() == generation {
+				a.updateStatusBar("", a.currentResultRowCount())
+			}
 		})
-	}()
-}
-
-func (a *App) tableExistsInList(name string) bool {
-	for _, identifier := range a.tableIdentifiers {
-		if identifier == name {
-			return true
-		}
-	}
-	return false
+	})
 }
 
 func (a *App) getScreenSize() (int, int) {

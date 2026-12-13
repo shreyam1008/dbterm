@@ -1,6 +1,6 @@
 //go:build !windows
 
-package backup
+package persist
 
 import (
 	"errors"
@@ -10,7 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func tryLockAgentFile(file *os.File) (bool, error) {
+// TryLockFile attempts an exclusive advisory lock without blocking.
+func TryLockFile(file *os.File) (bool, error) {
 	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	if err == nil {
 		return true, nil
@@ -21,6 +22,7 @@ func tryLockAgentFile(file *os.File) (bool, error) {
 	return false, err
 }
 
-func unlockAgentFile(file *os.File) error {
+// UnlockFile releases the advisory lock held by file.
+func UnlockFile(file *os.File) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
 }

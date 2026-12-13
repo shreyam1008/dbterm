@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +74,10 @@ type Settings struct {
 	AgentAccess           AgentAccessSettings                  `json:"agent_access"`
 	TableColumnWidths     map[string]map[string]map[string]int `json:"table_column_widths,omitempty"`
 	PinnedTables          map[string][]string                  `json:"pinned_tables,omitempty"`
+
+	// Immutable snapshot of what this editor saw. Only local changes relative
+	// to it should be applied to a newer version written by another process.
+	original *Settings
 }
 
 // DefaultSettings returns a deep-copied default settings value.
@@ -93,9 +98,27 @@ func DefaultKeymapBindings() map[string][]string {
 	return cloneKeymapBindings(defaultKeymapBindings)
 }
 
+// Clone copies the editable values and retains the same read-only baseline.
+func (s *Settings) Clone() *Settings {
+	if s == nil {
+		return DefaultSettings()
+	}
+	clone := *s
+	clone.Keymap = cloneKeymapBindings(s.Keymap)
+	clone.TableColumnWidths = cloneTableColumnWidths(s.TableColumnWidths)
+	clone.PinnedTables = clonePinnedTables(s.PinnedTables)
+	return &clone
+}
+
 // LoadSettings loads settings from the OS-native dbterm config directory.
 // Missing or empty files are replaced with defaults on disk.
 func LoadSettings() (*Settings, error) {
+	settings, err := loadSettings()
+	settings.original = settings.Clone()
+	return settings, err
+}
+
+func loadSettings() (*Settings, error) {
 	defaults := DefaultSettings()
 
 	path, err := settingsFilePath()
@@ -103,71 +126,94 @@ func LoadSettings() (*Settings, error) {
 		return defaults, err
 	}
 
+	// Even a normal load refreshes the vault. Serialize that refresh with
+	// writers so an older read cannot replace a newer recovery snapshot.
+	unlock, err := lockConfigFile(path)
+	if err != nil {
+		if snapshot, readErr := readSettingsSnapshot(path); readErr == nil {
+			return snapshot, nil
+		}
+		return defaults, err
+	}
+	defer unlock()
+
 	recoveryPath, err := profileRecoveryFilePath(settingsFileName)
 	if err != nil {
 		return defaults, fmt.Errorf("resolve settings recovery vault: %w", err)
 	}
 
 	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			if recovered, recoveryErr := loadSettingsRecovery(recoveryPath); recoveryErr == nil {
-				if saveErr := persist.SaveJSON(path, recovered); saveErr != nil {
-					return recovered, fmt.Errorf("restore settings from %s: %w", recoveryPath, saveErr)
-				}
-				return recovered, nil
-			} else if !os.IsNotExist(recoveryErr) {
-				return defaults, fmt.Errorf("primary settings are missing and recovery failed: %w", recoveryErr)
-			}
-			if saveErr := writeSettings(path, defaults); saveErr != nil {
-				return defaults, fmt.Errorf("create default settings: %w", saveErr)
-			}
-			return defaults, nil
-		}
+	missing := os.IsNotExist(err)
+	if err != nil && !missing {
 		return defaults, fmt.Errorf("read settings: %w", err)
 	}
 
-	if len(bytes.TrimSpace(data)) == 0 {
-		recovered, recoveryErr := loadSettingsRecovery(recoveryPath)
-		if recoveryErr == nil {
-			if saveErr := persist.SaveJSON(path, recovered); saveErr != nil {
-				return recovered, fmt.Errorf("restore empty settings from %s: %w", recoveryPath, saveErr)
+	if missing || len(bytes.TrimSpace(data)) == 0 {
+		recovered, recoveryErr := readSettingsSnapshot(recoveryPath)
+		if os.IsNotExist(recoveryErr) {
+			if saveErr := writeSettings(path, recoveryPath, defaults); saveErr != nil {
+				return defaults, fmt.Errorf("write default settings: %w", saveErr)
 			}
-			return recovered, fmt.Errorf("settings file was empty and was restored from %s", recoveryPath)
+			return defaults, nil
 		}
-		if !os.IsNotExist(recoveryErr) {
-			return defaults, fmt.Errorf("settings file is empty and recovery failed: %w", recoveryErr)
+		if recoveryErr != nil {
+			return defaults, fmt.Errorf("settings are missing or empty and recovery failed: %w", recoveryErr)
 		}
-		if saveErr := writeSettings(path, defaults); saveErr != nil {
-			return defaults, fmt.Errorf("write default settings: %w", saveErr)
+		if saveErr := persist.SaveJSON(path, recovered); saveErr != nil {
+			return recovered, fmt.Errorf("restore settings from %s: %w", recoveryPath, saveErr)
 		}
-		return defaults, nil
+		if missing {
+			return recovered, nil
+		}
+		return recovered, fmt.Errorf("settings file was empty and was restored from %s", recoveryPath)
 	}
 
-	var loaded Settings
-	if err := json.Unmarshal(data, &loaded); err != nil {
-		if recovered, recoveryErr := loadSettingsRecovery(recoveryPath); recoveryErr == nil {
-			preservedPath := fmt.Sprintf("%s.corrupt-%s", path, time.Now().Format("20060102-150405.000000000"))
-			if preserveErr := os.WriteFile(preservedPath, data, 0o600); preserveErr != nil {
-				return recovered, fmt.Errorf("parse settings: %w; additionally could not preserve unreadable file: %v", err, preserveErr)
-			}
-			if saveErr := persist.SaveJSON(path, recovered); saveErr != nil {
-				return recovered, fmt.Errorf("parse settings: %w; recovery restore failed: %v", err, saveErr)
-			}
-			return recovered, fmt.Errorf("settings were unreadable and restored from %s; original preserved at %s", recoveryPath, preservedPath)
+	merged, err := decodeSettings(data)
+	if err != nil {
+		recovered, recoveryErr := readSettingsSnapshot(recoveryPath)
+		source := recoveryPath
+		if os.IsNotExist(recoveryErr) {
+			// Without a vault, leave a usable primary for later edits. Never
+			// overwrite a corrupt or inaccessible vault with defaults.
+			recovered, source = defaults, "defaults"
+		} else if recoveryErr != nil {
+			return defaults, fmt.Errorf("parse settings: %w; recovery failed: %v", err, recoveryErr)
 		}
-		return defaults, fmt.Errorf("parse settings: %w", err)
+		preservedPath := fmt.Sprintf("%s.corrupt-%s", path, time.Now().Format("20060102-150405.000000000"))
+		if preserveErr := os.WriteFile(preservedPath, data, 0o600); preserveErr != nil {
+			return recovered, fmt.Errorf("parse settings: %w; additionally could not preserve unreadable file: %v", err, preserveErr)
+		}
+		if saveErr := persist.SaveJSON(path, recovered); saveErr != nil {
+			return recovered, fmt.Errorf("parse settings: %w; recovery restore failed: %v", err, saveErr)
+		}
+		return recovered, fmt.Errorf("settings were unreadable and restored from %s; original preserved at %s", source, preservedPath)
 	}
 
-	merged := mergeSettings(defaults, &loaded)
 	if err := persist.SaveJSON(recoveryPath, merged); err != nil {
 		return merged, fmt.Errorf("refresh settings recovery vault: %w", err)
 	}
 	return merged, nil
 }
 
-// SaveSettings saves settings to the OS-native dbterm config directory.
+// SaveSettings merges changes to loaded settings and refreshes the caller's
+// snapshot. A newly constructed Settings value initializes the whole file.
 func SaveSettings(settings *Settings) error {
+	return SaveValidatedSettings(settings, nil)
+}
+
+// SaveValidatedSettings validates the merged result before committing it.
+// The validator runs under the settings lock and must not call back into storage.
+func SaveValidatedSettings(settings *Settings, validate func(*Settings) error) error {
+	return saveSettings(settings, false, validate)
+}
+
+// SaveTablePreferences applies only pin and width changes. The live TUI keeps
+// its own view, including the keymap currently bound to its input handlers.
+func SaveTablePreferences(settings *Settings) error {
+	return saveSettings(settings, true, nil)
+}
+
+func saveSettings(settings *Settings, tablesOnly bool, validate func(*Settings) error) error {
 	if settings == nil {
 		return fmt.Errorf("settings are required")
 	}
@@ -176,80 +222,216 @@ func SaveSettings(settings *Settings) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := lockConfigFile(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
-	merged := mergeSettings(DefaultSettings(), settings)
-	return writeSettings(path, merged)
+	recoveryPath, err := profileRecoveryFilePath(settingsFileName)
+	if err != nil {
+		return fmt.Errorf("resolve settings recovery vault: %w", err)
+	}
+
+	// A missing primary may still have a complete vault. Leave unreadable
+	// files for LoadSettings to preserve and repair before accepting edits.
+	latest, err := readSettingsSnapshot(path)
+	if os.IsNotExist(err) {
+		latest, err = readSettingsSnapshot(recoveryPath)
+		if os.IsNotExist(err) {
+			latest, err = DefaultSettings(), nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("read latest settings: %w", err)
+	}
+
+	edited := normalizeSettings(settings)
+	if err := latest.applyEdits(settings.original, edited, tablesOnly); err != nil {
+		return err
+	}
+	if validate != nil {
+		if err := validate(latest); err != nil {
+			return err
+		}
+	}
+	if err := writeSettings(path, recoveryPath, latest); err != nil {
+		return err
+	}
+	if tablesOnly {
+		settings.original = edited
+	} else {
+		*settings = *latest
+		settings.original = latest.Clone()
+	}
+	return nil
+}
+
+func (latest *Settings) applyEdits(original, edited *Settings, tablesOnly bool) error {
+	if original == nil {
+		if !tablesOnly {
+			*latest = *edited
+			return nil
+		}
+		original = DefaultSettings()
+	}
+	latest.applyPinEdits(original, edited)
+	latest.applyWidthEdits(original, edited)
+	if tablesOnly {
+		return nil
+	}
+
+	if edited.DashboardHealthChecks != original.DashboardHealthChecks {
+		latest.DashboardHealthChecks = edited.DashboardHealthChecks
+	}
+	if edited.AgentAccess.ConnectionScope != original.AgentAccess.ConnectionScope {
+		latest.AgentAccess.ConnectionScope = edited.AgentAccess.ConnectionScope
+	}
+	if edited.AgentAccess.AllowProfileWrites != original.AgentAccess.AllowProfileWrites {
+		latest.AgentAccess.AllowProfileWrites = edited.AgentAccess.AllowProfileWrites
+	}
+	for action, bindings := range edited.Keymap {
+		before, current := original.Keymap[action], latest.Keymap[action]
+		if slices.Equal(bindings, before) || slices.Equal(bindings, current) {
+			continue
+		}
+		if !slices.Equal(before, current) {
+			return fmt.Errorf("binding for %s changed in another session; reopen Settings and retry", action)
+		}
+		latest.Keymap[action] = bindings
+	}
+	return nil
+}
+
+// Retain the latest pin order. Never re-add a pin removed in another session
+// or erase one that was not shown when this editor opened.
+func (latest *Settings) applyPinEdits(original, edited *Settings) {
+	for connection, before := range original.PinnedTables {
+		after := edited.PinnedTables[connection]
+		if slices.Equal(before, after) {
+			continue
+		}
+		removed := pinSet(before)
+		for _, table := range after {
+			delete(removed, table)
+		}
+		pins := slices.DeleteFunc(latest.PinnedTables[connection], func(table string) bool {
+			return removed[table]
+		})
+		if len(pins) == 0 {
+			delete(latest.PinnedTables, connection)
+		} else {
+			latest.PinnedTables[connection] = pins
+		}
+	}
+	for connection, after := range edited.PinnedTables {
+		before := original.PinnedTables[connection]
+		if slices.Equal(before, after) {
+			continue
+		}
+		known := pinSet(before)
+		for _, table := range latest.PinnedTables[connection] {
+			known[table] = true
+		}
+		for _, table := range after {
+			if !known[table] {
+				latest.PinnedTables[connection] = append(latest.PinnedTables[connection], table)
+			}
+		}
+	}
+}
+
+func pinSet(tables []string) map[string]bool {
+	set := make(map[string]bool, len(tables))
+	for _, table := range tables {
+		set[table] = true
+	}
+	return set
+}
+
+func (latest *Settings) applyWidthEdits(original, edited *Settings) {
+	// A reset removes only the overrides visible to the editor.
+	for connection, tables := range original.TableColumnWidths {
+		current := latest.TableColumnWidths[connection]
+		for table, columns := range tables {
+			after := edited.TableColumnWidths[connection][table]
+			for column := range columns {
+				if _, ok := after[column]; !ok {
+					delete(current[table], column)
+				}
+			}
+			if len(current[table]) == 0 {
+				delete(current, table)
+			}
+		}
+		if len(current) == 0 {
+			delete(latest.TableColumnWidths, connection)
+		}
+	}
+	for connection, tables := range edited.TableColumnWidths {
+		for table, columns := range tables {
+			before := original.TableColumnWidths[connection][table]
+			for column, width := range columns {
+				if old, ok := before[column]; !ok || old != width {
+					latest.setColumnWidth(connection, table, column, width)
+				}
+			}
+		}
+	}
+}
+
+func (s *Settings) setColumnWidth(connection, table, column string, width int) {
+	if s.TableColumnWidths[connection] == nil {
+		s.TableColumnWidths[connection] = make(map[string]map[string]int)
+	}
+	tables := s.TableColumnWidths[connection]
+	if tables[table] == nil {
+		tables[table] = make(map[string]int)
+	}
+	tables[table][column] = width
 }
 
 func settingsFilePath() (string, error) {
 	return persist.DefaultConfigFile(settingsFileName)
 }
 
-func writeSettings(path string, settings *Settings) error {
-	if path == "" {
-		return fmt.Errorf("settings path is required")
-	}
-
-	if settings == nil {
-		settings = DefaultSettings()
-	}
-
-	normalized := mergeSettings(DefaultSettings(), settings)
-	recoveryPath, err := profileRecoveryFilePath(settingsFileName)
-	if err != nil {
-		return fmt.Errorf("resolve settings recovery vault: %w", err)
-	}
-	if err := persist.SaveJSON(recoveryPath, normalized); err != nil {
+func writeSettings(path, recoveryPath string, settings *Settings) error {
+	if err := persist.SaveJSON(recoveryPath, settings); err != nil {
 		return fmt.Errorf("write settings recovery vault: %w", err)
 	}
-	if err := persist.SaveJSON(path, normalized); err != nil {
+	if err := persist.SaveJSON(path, settings); err != nil {
 		return fmt.Errorf("write settings file: %w", err)
 	}
 
 	return nil
 }
 
-func loadSettingsRecovery(path string) (*Settings, error) {
+func readSettingsSnapshot(path string) (*Settings, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, fmt.Errorf("settings recovery vault is empty: %s", path)
+	settings, err := decodeSettings(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse settings %s: %w", path, err)
 	}
-	var recovered Settings
-	if err := json.Unmarshal(data, &recovered); err != nil {
-		return nil, fmt.Errorf("parse settings recovery vault %s: %w", path, err)
-	}
-	return mergeSettings(DefaultSettings(), &recovered), nil
+	return settings, nil
 }
 
-func mergeSettings(defaults, loaded *Settings) *Settings {
-	merged := &Settings{
-		Keymap:                map[string][]string{},
-		DashboardHealthChecks: "auto",
-		AgentAccess: AgentAccessSettings{
-			ConnectionScope: AgentConnectionScopeActive,
-		},
-		TableColumnWidths: map[string]map[string]map[string]int{},
-		PinnedTables:      map[string][]string{},
+func decodeSettings(data []byte) (*Settings, error) {
+	var loaded *Settings
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		return nil, err
 	}
-
-	if defaults != nil {
-		merged.Keymap = cloneKeymapBindings(defaults.Keymap)
-		merged.DashboardHealthChecks = normalizeDashboardHealthChecks(defaults.DashboardHealthChecks)
-		merged.AgentAccess = normalizeAgentAccess(defaults.AgentAccess)
-		merged.TableColumnWidths = cloneTableColumnWidths(defaults.TableColumnWidths)
-		merged.PinnedTables = clonePinnedTables(defaults.PinnedTables)
-	}
-
 	if loaded == nil {
-		return merged
+		return nil, fmt.Errorf("expected a settings object")
 	}
+	return normalizeSettings(loaded), nil
+}
 
-	if mode := normalizeDashboardHealthChecks(loaded.DashboardHealthChecks); mode != "" {
-		merged.DashboardHealthChecks = mode
-	}
+func normalizeSettings(loaded *Settings) *Settings {
+	merged := DefaultSettings()
+	merged.DashboardHealthChecks = normalizeDashboardHealthChecks(loaded.DashboardHealthChecks)
 	merged.AgentAccess = normalizeAgentAccess(loaded.AgentAccess)
 	merged.TableColumnWidths = cloneTableColumnWidths(loaded.TableColumnWidths)
 	merged.PinnedTables = clonePinnedTables(loaded.PinnedTables)

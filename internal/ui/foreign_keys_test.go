@@ -4,10 +4,79 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
 )
+
+func openRelationshipSQLite(t *testing.T, fixture string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON;` + fixture + `PRAGMA query_only = ON;`); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestSQLiteImplicitForeignKeyTargets(t *testing.T) {
+	db := openRelationshipSQLite(t, `
+CREATE TABLE people (id INTEGER, tenant INTEGER, PRIMARY KEY (tenant, id)) WITHOUT ROWID;
+CREATE TABLE visits (visit_id INTEGER PRIMARY KEY, org INTEGER, person INTEGER,
+  FOREIGN KEY (org, person) REFERENCES people ON UPDATE CASCADE ON DELETE RESTRICT);
+CREATE TABLE payments (visit INTEGER REFERENCES visits);
+CREATE TABLE unrelated (other INTEGER REFERENCES missing, partial INTEGER REFERENCES people);`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tables := []string{"unrelated", "payments", "visits", "people"}
+
+	refs, err := loadForeignKeyReferences(ctx, db, config.SQLite, "visits", "")
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("outgoing visits: %#v, %v", refs, err)
+	}
+	checkMapping := func(ref foreignKeyReference) {
+		t.Helper()
+		if ref.targetTable != "people" || len(ref.columns) != 2 ||
+			ref.columns[0].localColumn != "org" || ref.columns[0].targetColumn != "tenant" ||
+			ref.columns[1].localColumn != "person" || ref.columns[1].targetColumn != "id" {
+			t.Fatalf("want (org, person) -> people(tenant, id), got %#v", ref)
+		}
+	}
+	checkMapping(refs[0])
+	incoming, err := loadIncomingForeignKeyReferences(ctx, db, config.SQLite, "people", "", tables)
+	if err != nil || len(incoming) != 1 || incoming[0].sourceTable != "visits" {
+		t.Fatalf("incoming people: %#v, %v", incoming, err)
+	}
+	checkMapping(incoming[0])
+	incoming, err = loadIncomingForeignKeyReferences(ctx, db, config.SQLite, "visits", "", tables)
+	if err != nil || len(incoming) != 1 || incoming[0].sourceTable != "payments" ||
+		len(incoming[0].columns) != 1 || incoming[0].columns[0].targetColumn != "visit_id" {
+		t.Fatalf("incoming visits: %#v, %v", incoming, err)
+	}
+	invalid, err := loadForeignKeyReferences(ctx, db, config.SQLite, "unrelated", "")
+	if err != nil || len(invalid) != 0 {
+		t.Fatalf("missing or partial parent keys must not be navigable: %#v, %v", invalid, err)
+	}
+
+	a := &App{db: db, dbType: config.SQLite}
+	summary, err := a.metadataSource().buildSelectedTableMetadata(ctx, "visits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := tview.NewTextView().SetDynamicColors(true).SetText(summary).GetText(true)
+	for _, want := range []string{"fk#0.0: org -> people(tenant)", "fk#0.1: person -> people(id)", "on_update=CASCADE on_delete=RESTRICT"} {
+		if !strings.Contains(visible, want) {
+			t.Fatalf("missing %q in schema:\n%s", want, visible)
+		}
+	}
+}
 
 func TestLoadSQLiteForeignKeyReferences(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")

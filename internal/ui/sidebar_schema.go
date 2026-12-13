@@ -57,7 +57,6 @@ func buildSidebarSearchIndex(tableOrder []string, catalog sqlCompletionCatalog, 
 	entries := make([]sidebarSearchEntry, 0, len(tableOrder)*4)
 	order := 0
 	for _, table := range tableOrder {
-		table = strings.TrimSpace(table)
 		if table == "" {
 			continue
 		}
@@ -75,7 +74,6 @@ func buildSidebarSearchIndex(tableOrder []string, catalog sqlCompletionCatalog, 
 			columns = relation.columns
 		}
 		for _, column := range columns {
-			column = strings.TrimSpace(column)
 			if column == "" {
 				continue
 			}
@@ -361,6 +359,8 @@ func (a *App) rebuildTableSidebarItems(selection sidebarSelection) {
 	a.tables.Clear()
 	a.sidebarRenderedSearch = sidebarSelection{}
 	a.tableIdentifiers = map[int]string{}
+	a.tableIndexes = nil
+	a.tableMatches = tableMatchCache{}
 	a.tableColumnItems = map[int]sidebarColumnRef{}
 	a.databaseObjects = map[int]databaseObjectListItem{}
 	for index, item := range a.orderedTableSidebarItems() {
@@ -387,6 +387,10 @@ func (a *App) addTableSidebarItem(index int, item tableListSnapshotItem) {
 	a.tables.AddItem(label, "", 0, nil)
 	if item.identifier != "" {
 		a.tableIdentifiers[index] = item.identifier
+		if a.tableIndexes == nil {
+			a.tableIndexes = make(map[string]int, len(a.tableOrder))
+		}
+		a.tableIndexes[item.identifier] = index
 	}
 	if item.parent != "" && item.column != "" {
 		a.tableColumnItems[index] = sidebarColumnRef{table: item.parent, column: item.column, last: item.lastColumn}
@@ -432,7 +436,7 @@ func (a *App) sidebarColumnLabel(ref sidebarColumnRef, last bool, search string)
 	}
 	typeLabel := ""
 	if meta.dataType != "" {
-		typeLabel = " [#6c7086]" + tview.Escape(strings.ToLower(meta.dataType)) + "[-]"
+		typeLabel = " [#a6adc8]" + tview.Escape(strings.ToLower(meta.dataType)) + "[-]"
 	}
 	return fmt.Sprintf("      [#6c7086]%s[-] %s%s%s", branch, nameLabel, badges, typeLabel)
 }
@@ -656,7 +660,7 @@ ORDER BY ordinal_position`, namespace, tableOnly)
 			return nil, err
 		}
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, tableOnly)))
+		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, tableName)))
 		if err != nil {
 			return nil, err
 		}

@@ -85,7 +85,7 @@ func (a *App) loadDatabaseObjects() {
 				icon := objectTypeIcon(g.objType)
 				// Section header (non-selectable styled text)
 				a.tables.AddItem(
-					fmt.Sprintf("[#6c7086]── %s %s (%d) ──[-]", icon, g.objType, len(g.names)),
+					fmt.Sprintf("[#a6adc8]── %s (%d) ──[-]", g.objType, len(g.names)),
 					"", 0, nil,
 				)
 				for _, name := range g.names {
@@ -93,7 +93,7 @@ func (a *App) loadDatabaseObjects() {
 					objType := g.objType
 					itemIndex := a.tables.GetItemCount()
 					a.tables.AddItem(
-						fmt.Sprintf("  [#a6adc8]%s[-] %s", icon, objName),
+						fmt.Sprintf("  [#a6adc8]%s[-] %s", icon, tview.Escape(objName)),
 						"", 0, nil,
 					)
 					a.databaseObjects[itemIndex] = databaseObjectListItem{
@@ -188,16 +188,16 @@ WHERE e.extname = '%s'`, escapeSQLString(objectName))
 	case "mysql":
 		switch objType {
 		case database.ObjFunctions:
-			query = fmt.Sprintf(`SHOW CREATE FUNCTION %s`, quoteIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
+			query = fmt.Sprintf(`SHOW CREATE FUNCTION %s`, quoteRelationIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
 		case database.ObjTriggers:
-			query = fmt.Sprintf(`SHOW CREATE TRIGGER %s`, quoteIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
+			query = fmt.Sprintf(`SHOW CREATE TRIGGER %s`, quoteRelationIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
 		case database.ObjStoredProcedures:
-			query = fmt.Sprintf(`SHOW CREATE PROCEDURE %s`, quoteIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
+			query = fmt.Sprintf(`SHOW CREATE PROCEDURE %s`, quoteRelationIdentifier(a.dbType, qualifiedIdentifier(namespace, objectName)))
 		}
 	}
 
 	if query == "" {
-		a.ShowAlert(fmt.Sprintf("%s %s: %s\n\n[#a6adc8]Type:[-] %s\n[#a6adc8]Read-only object[-]", iconInfo, objType, name, objType), "main")
+		a.ShowAlert(fmt.Sprintf("%s %s: %s\n\n[#a6adc8]Type:[-] %s\n[#a6adc8]Read-only object[-]", iconInfo, objType, tview.Escape(name), objType), "main")
 		return
 	}
 
@@ -314,15 +314,15 @@ func (a *App) showDatabaseObjectInfoModal(objType database.DBObjectType, name, s
 func objectTypeIcon(objType database.DBObjectType) string {
 	switch objType {
 	case database.ObjViews:
-		return "👁"
+		return "V"
 	case database.ObjFunctions:
-		return "ƒ"
+		return "f"
 	case database.ObjTriggers:
-		return "⚡"
+		return "!"
 	case database.ObjStoredProcedures:
-		return "⚙"
+		return "P"
 	case database.ObjExtensions:
-		return "🧩"
+		return "+"
 	default:
 		return "•"
 	}
@@ -333,16 +333,13 @@ func escapeSQLString(s string) string {
 }
 
 func splitQualifiedIdentifier(identifier string) (string, string) {
-	parts := strings.SplitN(strings.TrimSpace(identifier), ".", 2)
-	if len(parts) == 2 {
-		return parts[0], parts[1]
+	if namespace, name, ok := strings.Cut(identifier, "."); ok {
+		return namespace, name
 	}
-	return "", strings.TrimSpace(identifier)
+	return "", identifier
 }
 
 func qualifiedIdentifier(namespace, name string) string {
-	namespace = strings.TrimSpace(namespace)
-	name = strings.TrimSpace(name)
 	if namespace == "" {
 		return name
 	}
@@ -362,7 +359,7 @@ func (a *App) defaultObjectNamespace(namespace string) string {
 		return "public"
 	case config.MySQL:
 		if cfg := a.currentConnectionConfig(); cfg != nil {
-			return strings.TrimSpace(cfg.Database)
+			return cfg.Database
 		}
 		return strings.TrimSpace(a.dbName)
 	default:

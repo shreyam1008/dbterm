@@ -556,7 +556,7 @@ func TestTableNameCopyKeyUsesCopyLetterWithoutStealingLowercaseSearch(t *testing
 
 func TestTableContextHintsPrioritizePinAndSearch(t *testing.T) {
 	tables := tview.NewList()
-	app := &App{tables: tables, focusedPanel: tables}
+	app := &App{tables: tables, focusedPanel: tables, lastScreenW: 100, lastScreenH: 24}
 
 	for _, test := range []struct {
 		width int
@@ -576,8 +576,14 @@ func TestTableContextHintsPrioritizePinAndSearch(t *testing.T) {
 
 	app.tableCount = 3
 	app.updateTableListTitle()
-	if title := tables.GetTitle(); !strings.Contains(title, "Space") || !strings.Contains(title, iconPin) {
-		t.Fatalf("table title does not expose pin control: %q", title)
+	if title := tables.GetTitle(); !strings.Contains(title, "Type to find") || !strings.Contains(title, "Alt+T") {
+		t.Fatalf("table title does not expose type-ahead: %q", title)
+	}
+	app.lastScreenW = 120
+	app.tableSearch = "order"
+	app.updateTableListTitle()
+	if title := tables.GetTitle(); !strings.Contains(title, "order") || tview.TaggedStringWidth(title) > app.workspaceTablesWidth(120)-2 {
+		t.Fatalf("compact table title obscures search: %q", title)
 	}
 }
 
@@ -641,6 +647,8 @@ func TestTableSidebarShowsActiveVisitedAndFilteredStates(t *testing.T) {
 	}
 	app := &App{
 		tables:             list,
+		lastScreenW:        100,
+		lastScreenH:        24,
 		tableIdentifiers:   map[int]string{0: "users", 1: "orders", 2: "logs"},
 		tableCount:         3,
 		selectedTable:      "users",
@@ -670,12 +678,11 @@ func TestTableSidebarShowsActiveVisitedAndFilteredStates(t *testing.T) {
 	if strings.ContainsAny(logs, "▶•/") {
 		t.Fatalf("untouched table has a state marker: %q", logs)
 	}
-	if title := list.GetTitle(); !strings.Contains(title, "Space") || !strings.Contains(title, iconPin) || !strings.Contains(title, "▶ • /") {
-		t.Fatalf("sidebar marker legend missing: %q", list.GetTitle())
-	}
-
 	app.tableSearch = "SER"
 	app.applyTableSearch()
+	if title := list.GetTitle(); !strings.Contains(title, "1/1") {
+		t.Fatalf("missing match position: %q", title)
+	}
 	users, _ = list.GetItemText(0)
 	if !strings.Contains(users, "▶") || !strings.Contains(users, "/") || !strings.Contains(users, "[black:#f9e2af:b]ser[-:-:-]") {
 		t.Fatalf("search did not preserve sidebar state markers: %q", users)

@@ -27,7 +27,7 @@ func (c *sqlCompletionCollector) addReadyQueryTemplates(input sqlCompletionInput
 	if !ok {
 		return
 	}
-	table := sqlCompletionIdentifier(input.dbType, relation.name)
+	table := sqlCompletionRelationIdentifier(input.dbType, relation.name)
 	detail := "ready query · " + relation.name
 	c.add("Preview rows · "+relation.name,
 		"SELECT * FROM "+table+" LIMIT 100;",
@@ -211,7 +211,7 @@ func (c *sqlCompletionCollector) addRelationTypo(relation sqlCompletionRelation,
 	if relation.kind == sqlCompletionView {
 		detail = "view"
 	}
-	c.addScored(relation.name, sqlCompletionIdentifier(c.dbType, relation.name), relation.kind, detail, priority, 130+distance*12, true)
+	c.addScored(relation.name, sqlCompletionRelationIdentifier(c.dbType, relation.name), relation.kind, detail, priority, 130+distance*12, true)
 	return true
 }
 

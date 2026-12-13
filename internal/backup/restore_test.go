@@ -39,6 +39,30 @@ func TestBuildRestorePlanDefaultsAndCopiesInputs(t *testing.T) {
 	}
 }
 
+func TestPostgresRestoreKeepsLiteralDatabase(t *testing.T) {
+	for name, want := range map[string]string{
+		" orders ":            " orders ",
+		`a=b's\copy`:          `dbname='a=b\'s\\copy'`,
+		"postgres://db/local": "dbname='postgres://db/local'",
+	} {
+		target := restorePostgresTarget()
+		target.Database = name
+		plan, err := BuildRestorePlan(restoreTestInspection(FormatPostgresCustom, config.PostgreSQL), &target, RestoreOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Target.Database != name {
+			t.Fatalf("restore changed database %q to %q", name, plan.Target.Database)
+		}
+		for _, args := range [][]string{postgresArchiveRestoreArgs(plan), postgresSQLRestoreArgs(plan, "import.sql")} {
+			index := slices.Index(args, "--dbname")
+			if index < 0 || index+1 >= len(args) || args[index+1] != want {
+				t.Fatalf("wrong database argument for %q: %q", name, args)
+			}
+		}
+	}
+}
+
 func TestBuildRestorePlanRejectsUnsafeCombinations(t *testing.T) {
 	t.Parallel()
 

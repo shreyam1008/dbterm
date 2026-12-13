@@ -42,8 +42,8 @@ const features = [
     step: "04",
     label: "See changes",
     title: "Ask what changed after this point.",
-    body: "Create a named Change Profiler anchor, run the process you care about, then review exact row, column, table, and schema differences.",
-    meta: "Local baseline · No database triggers",
+    body: "Start a named checkpoint, run the process you care about, then stop and review the changes. Incremental journaling is the default where supported and adds private source tables and triggers with your consent. Snapshot comparison uses full reads without triggers.",
+    meta: "Incremental journal · Trigger-free snapshot option",
   },
   {
     id: "backup",
@@ -198,7 +198,7 @@ const jsonLd = {
                       <div class="diff-row"><code>orders / #825</code><span class="old">status: pending</span><svg aria-hidden="true" viewBox="0 0 30 12"><path d="M1 6h26m-4-4 4 4-4 4" /></svg><span class="new">status: paid</span></div>
                       <div class="diff-row"><code>payments / #17503</code><span class="new wide">new row</span></div>
                     </div>
-                    <p class="terminal-status"><kbd>Enter</kbd> inspect change <span>baseline removed after report</span></p>
+                    <p class="terminal-status"><kbd>Enter</kbd> inspect change <span>local diff saved</span></p>
                   </div>
                 )}
               </article>
@@ -318,7 +318,7 @@ const jsonLd = {
   .feature-tabs button:hover { color: var(--ink); background: color-mix(in srgb, var(--surface) 55%, transparent); }
   .feature-tabs button[aria-selected="true"] { color: var(--surface); background: var(--brand-strong); }
   .feature-tabs button[aria-selected="true"] svg { opacity: 1; transform: translateX(0); }
-  .feature-step { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .66rem; letter-spacing: .06em; opacity: .65; }
+  .feature-step { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .66rem; letter-spacing: .06em; }
   .feature-stage { min-width: 0; }
   .feature-panel { height: 100%; padding: clamp(1.5rem, 3vw, 2.75rem); }
   .feature-panel[hidden] { display: none; }

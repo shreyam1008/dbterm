@@ -135,7 +135,7 @@ func (a *App) resultColumnName(col int) string {
 	if header == nil {
 		return ""
 	}
-	if name, ok := header.GetReference().(string); ok && strings.TrimSpace(name) != "" {
+	if name, ok := header.GetReference().(string); ok && name != "" {
 		return name
 	}
 	return stripSortIndicator(header.Text)
@@ -175,7 +175,7 @@ func (a *App) showResultFilterModal() {
 
 	form := tview.NewForm()
 	form.SetBorder(true).
-		SetTitle(fmt.Sprintf(" %s Filters: %s.%s ", iconResults, a.selectedTable, column)).
+		SetTitle(fmt.Sprintf(" %s Filters: %s.%s ", iconResults, tview.Escape(a.selectedTable), tview.Escape(column))).
 		SetTitleColor(mauve).
 		SetBorderColor(surface1)
 	form.SetBackgroundColor(bg)
@@ -187,8 +187,9 @@ func (a *App) showResultFilterModal() {
 
 	valueInput := tview.NewInputField().
 		SetLabel("Value").
+		SetPlaceholderTextColor(subtext0).
 		SetText(initialValue).
-		SetFieldWidth(46).
+		SetFieldWidth(0).
 		SetPlaceholder("type an exact value")
 	form.AddFormItem(valueInput)
 
@@ -257,12 +258,12 @@ func (a *App) showResultFilterModal() {
 
 	form.AddButton("Apply", func() { applyTypedValue(false) })
 	form.AddButton("Add AND", func() { applyTypedValue(true) })
-	form.AddButton("Use Clipboard", applyClipboardValue)
-	form.AddButton("Remove Last", func() {
+	form.AddButton("Paste", applyClipboardValue)
+	form.AddButton("Undo Last", func() {
 		closeModal()
 		a.removeLastResultFilterAndReload()
 	})
-	form.AddButton("Clear All", func() {
+	form.AddButton("Clear", func() {
 		closeModal()
 		a.clearResultFilterAndReload()
 	})
@@ -346,7 +347,6 @@ func (a *App) withClipboardResultPredicate(column string, operator resultFilterO
 }
 
 func (a *App) cachedCopiedSQLNullPredicate(column string) (resultFilterPredicate, bool) {
-	column = strings.TrimSpace(column)
 	if column == "" || !a.cachedCopiedCellIsNull() {
 		return resultFilterPredicate{}, false
 	}
@@ -369,7 +369,7 @@ func (a *App) addResultPredicateAND(column string, operator resultFilterOperator
 }
 
 func (a *App) changeResultPredicate(column string, operator resultFilterOperator, value any, addAND bool) {
-	if a == nil || a.selectedTable == "" || strings.TrimSpace(column) == "" {
+	if a == nil || a.selectedTable == "" || column == "" {
 		return
 	}
 
@@ -435,7 +435,7 @@ func resultFilterPredicateReplacementIndex(predicates []resultFilterPredicate, r
 	// Apply is intentionally a replacement action for the selected column.
 	// Users who want a range or another same-column condition choose Add AND.
 	for index := len(predicates) - 1; index >= 0; index-- {
-		if strings.TrimSpace(predicates[index].column) == replacement.column {
+		if predicates[index].column == replacement.column {
 			return index
 		}
 	}
@@ -609,34 +609,33 @@ func (a *App) setCurrentResultFilter(filter *resultValueFilter) {
 	if a == nil {
 		return
 	}
-	table := strings.TrimSpace(a.selectedTable)
+	table := a.selectedTable
 	a.resultFilter = cloneResultValueFilter(filter)
 	if a.resultFilter != nil && table != "" {
 		a.resultFilter.table = table
 	}
 	if table == "" {
-		a.refreshTableSidebarState()
 		return
 	}
 	if a.resultFilter == nil || len(a.resultFilter.orderedPredicates()) == 0 {
 		if a.resultFilters != nil {
 			delete(a.resultFilters, table)
 		}
-		a.refreshTableSidebarState()
+		a.refreshTableMarker(table)
 		return
 	}
 	if a.resultFilters == nil {
 		a.resultFilters = make(map[string]*resultValueFilter)
 	}
 	a.resultFilters[table] = cloneResultValueFilter(a.resultFilter)
-	a.refreshTableSidebarState()
+	a.refreshTableMarker(table)
 }
 
 func (a *App) rememberCurrentResultFilter() {
 	if a == nil {
 		return
 	}
-	table := strings.TrimSpace(a.selectedTable)
+	table := a.selectedTable
 	if table == "" {
 		return
 	}
@@ -657,17 +656,15 @@ func (a *App) restoreRememberedResultFilter(table string) {
 	if a == nil {
 		return
 	}
-	table = strings.TrimSpace(table)
 	a.resultFilter = nil
 	if table == "" || a.resultFilters == nil {
-		a.refreshTableSidebarState()
 		return
 	}
 	if filter := a.resultFilters[table]; filter != nil {
 		a.resultFilter = cloneResultValueFilter(filter)
 		a.resultFilter.table = table
 	}
-	a.refreshTableSidebarState()
+	a.refreshTableMarker(table)
 }
 
 func (a *App) selectTableWithRememberedFilter(table string) {
@@ -787,7 +784,6 @@ func normalizeResultFilterOperator(operator resultFilterOperator) resultFilterOp
 }
 
 func normalizedResultFilterPredicate(predicate resultFilterPredicate) resultFilterPredicate {
-	predicate.column = strings.TrimSpace(predicate.column)
 	predicate.operator = normalizeResultFilterOperator(predicate.operator)
 	if !resultFilterOperatorNeedsValue(predicate.operator) {
 		predicate.value = nil
@@ -842,11 +838,11 @@ func (filter *resultValueFilter) orderedPredicates() []resultFilterPredicate {
 		}
 		return predicates
 	}
-	if strings.TrimSpace(filter.column) == "" {
+	if filter.column == "" {
 		return nil
 	}
 	return []resultFilterPredicate{{
-		column:   strings.TrimSpace(filter.column),
+		column:   filter.column,
 		operator: normalizeResultFilterOperator(filter.operator),
 		value:    filter.value,
 	}}
@@ -957,6 +953,10 @@ func (a *App) resultFilterBadge() string {
 }
 
 func resultValuePreview(value string, maxRunes int) string {
-	value = strings.NewReplacer("\r", `\r`, "\n", `\n`, "\t", `\t`).Replace(value)
-	return truncateForDisplay(value, maxRunes)
+	preview := truncateForDisplay(value, maxRunes)
+	visible := visibleResultText(preview, false)
+	if len(visible) != len(preview) {
+		return truncateForDisplay(visible, maxRunes)
+	}
+	return visible
 }

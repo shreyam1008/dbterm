@@ -283,7 +283,6 @@ func normalizeAndValidateRestoreTarget(target *config.ConnectionConfig) error {
 		target.Host = strings.TrimSpace(target.Host)
 		target.Port = strings.TrimSpace(target.Port)
 		target.User = strings.TrimSpace(target.User)
-		target.Database = strings.TrimSpace(target.Database)
 		if target.Host == "" {
 			target.Host = "localhost"
 		}
@@ -293,7 +292,7 @@ func normalizeAndValidateRestoreTarget(target *config.ConnectionConfig) error {
 		if target.User == "" {
 			return fmt.Errorf("%s restore target is missing a user name", target.TypeLabel())
 		}
-		if target.Database == "" {
+		if strings.TrimSpace(target.Database) == "" {
 			return fmt.Errorf("%s restore target is missing a database name", target.TypeLabel())
 		}
 		for label, value := range map[string]string{

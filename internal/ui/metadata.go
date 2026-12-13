@@ -18,7 +18,7 @@ func (a *App) showSelectedTableMetadata() {
 		a.ShowAlert(fmt.Sprintf("%s Connect to a database first.", iconInfo), "main")
 		return
 	}
-	tableName := strings.TrimSpace(a.selectedTable)
+	tableName := a.selectedTable
 	if selection := a.currentSidebarSelection(); selection.table != "" {
 		tableName = selection.table
 	}
@@ -34,19 +34,20 @@ func (a *App) showSelectedTableMetadata() {
 			cancel()
 		}))
 
+	source := a.metadataSource()
 	go func() {
 		defer cancel()
-		summary, err := a.buildSelectedTableMetadata(ctx, tableName)
+		summary, err := source.buildSelectedTableMetadata(ctx, tableName)
 		a.app.QueueUpdateDraw(func() {
 			if !a.finishLoadingModal(loadingToken) {
 				return
 			}
 			if canceled.Load() {
-				a.ShowAlert(fmt.Sprintf("%s Schema inspection canceled for %s.", iconWarn, tableName), "main")
+				a.ShowAlert(fmt.Sprintf("%s Schema inspection canceled for %s.", iconWarn, tview.Escape(tableName)), "main")
 				return
 			}
 			if err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Could not inspect %s:\n\n%v", iconWarn, tableName, err), "main")
+				a.ShowAlert(fmt.Sprintf("%s Could not inspect %s:\n\n%s", iconWarn, tview.Escape(tableName), tview.Escape(err.Error())), "main")
 				return
 			}
 			a.showMetadataModal(tableName, summary)
@@ -61,7 +62,7 @@ func (a *App) showMetadataModal(tableName, summary string) {
 		SetWrap(true).
 		SetText(summary)
 	view.SetBorder(true).
-		SetTitle(fmt.Sprintf(" %s Structure: %s [yellow](Esc/Enter to close)[-] ", iconDatabase, tableName)).
+		SetTitle(fmt.Sprintf(" %s Structure: %s [yellow](Esc/Enter to close)[-] ", iconDatabase, tview.Escape(tableName))).
 		SetBorderColor(surface1).
 		SetTitleColor(mauve).
 		SetBackgroundColor(mantle)
@@ -69,7 +70,7 @@ func (a *App) showMetadataModal(tableName, summary string) {
 	view.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEscape || event.Key() == tcell.KeyEnter {
 			a.pages.RemovePage("tableMetadata")
-			a.app.SetFocus(a.tables)
+			a.restorePageFocus("main", nil)
 			return nil
 		}
 		return event
@@ -88,7 +89,24 @@ func (a *App) showMetadataModal(tableName, summary string) {
 	a.app.SetFocus(view)
 }
 
-func (a *App) buildSelectedTableMetadata(ctx context.Context, tableName string) (string, error) {
+// Cancellation hands control back before the driver's final read returns.
+// Keep the pool, namespace and display identity together for every query.
+type metadataSource struct {
+	db        *sql.DB
+	dbType    config.DBType
+	dbName    string
+	namespace string
+	profile   *config.ConnectionConfig
+}
+
+func (a *App) metadataSource() metadataSource {
+	return metadataSource{
+		db: a.db, dbType: a.dbType, dbName: a.dbName,
+		namespace: a.defaultObjectNamespace(""), profile: a.currentConnectionConfig(),
+	}
+}
+
+func (a metadataSource) buildSelectedTableMetadata(ctx context.Context, tableName string) (string, error) {
 	switch a.dbType {
 	case config.PostgreSQL:
 		return a.buildPostgresTableMetadata(ctx, tableName)
@@ -101,16 +119,18 @@ func (a *App) buildSelectedTableMetadata(ctx context.Context, tableName string) 
 	}
 }
 
-func (a *App) buildPostgresTableMetadata(ctx context.Context, tableName string) (string, error) {
+func (a metadataSource) buildPostgresTableMetadata(ctx context.Context, tableName string) (string, error) {
 	schemaName, tableOnly := splitQualifiedIdentifier(tableName)
-	schemaName = a.defaultObjectNamespace(schemaName)
+	if schemaName == "" {
+		schemaName = a.namespace
+	}
 
 	var out strings.Builder
-	out.WriteString(fmt.Sprintf("[::b][#89b4fa]%s[-][-]\n\n", tableName))
-	if cfg := a.currentConnectionConfig(); cfg != nil {
-		out.WriteString(fmt.Sprintf("[#a6adc8]Database:[-] %s\n", nonEmptyOr(cfg.Database, a.dbName)))
+	fmt.Fprintf(&out, "[::b][#89b4fa]%s[-][-]\n\n", tview.Escape(tableName))
+	if cfg := a.profile; cfg != nil {
+		fmt.Fprintf(&out, "[#a6adc8]Database:[-] %s\n", tview.Escape(nonEmptyOr(cfg.Database, a.dbName)))
 	}
-	out.WriteString(fmt.Sprintf("[#a6adc8]Schema:[-] %s\n\n", schemaName))
+	fmt.Fprintf(&out, "[#a6adc8]Schema:[-] %s\n\n", tview.Escape(schemaName))
 
 	appendSectionTitle(&out, "Columns")
 	colRows, err := a.db.QueryContext(ctx, `SELECT column_name, data_type, is_nullable, COALESCE(column_default, '')
@@ -127,14 +147,14 @@ ORDER BY ordinal_position`, schemaName, tableOnly)
 		if err := colRows.Scan(&name, &dataType, &nullable, &defaultValue); err != nil {
 			return "", err
 		}
-		line := fmt.Sprintf("• %s  [%s]", name, dataType)
+		line := fmt.Sprintf("%s  [%s]", name, dataType)
 		if nullable == "NO" {
 			line += " not null"
 		}
 		if strings.TrimSpace(defaultValue) != "" {
 			line += " default=" + defaultValue
 		}
-		out.WriteString(line + "\n")
+		appendMetadataItem(&out, line)
 	}
 
 	appendSectionTitle(&out, "Primary / Unique")
@@ -157,28 +177,14 @@ ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position`, schemaNa
 	}
 
 	appendSectionTitle(&out, "Foreign Keys")
-	fkRows, err := a.db.QueryContext(ctx, `SELECT tc.constraint_name, kcu.column_name, ccu.table_schema, ccu.table_name, ccu.column_name
-FROM information_schema.table_constraints tc
-JOIN information_schema.key_column_usage kcu
-  ON tc.constraint_name = kcu.constraint_name
- AND tc.table_schema = kcu.table_schema
-JOIN information_schema.constraint_column_usage ccu
-  ON tc.constraint_name = ccu.constraint_name
- AND tc.table_schema = ccu.table_schema
-WHERE tc.constraint_type = 'FOREIGN KEY'
-  AND tc.table_schema = $1
-  AND tc.table_name = $2
-ORDER BY tc.constraint_name, kcu.ordinal_position`, schemaName, tableOnly)
+	refs, err := loadPostgresForeignKeyReferences(ctx, a.db, schemaName, tableOnly)
 	if err != nil {
 		return "", err
 	}
-	defer fkRows.Close()
-	for fkRows.Next() {
-		var name, columnName, refSchema, refTable, refColumn string
-		if err := fkRows.Scan(&name, &columnName, &refSchema, &refTable, &refColumn); err != nil {
-			return "", err
+	for _, ref := range refs {
+		for _, column := range ref.columns {
+			appendMetadataItem(&out, fmt.Sprintf("%s: %s -> %s(%s)", ref.name, column.localColumn, ref.targetTable, column.targetColumn))
 		}
-		out.WriteString(fmt.Sprintf("• %s: %s -> %s.%s(%s)\n", name, columnName, refSchema, refTable, refColumn))
 	}
 
 	appendSectionTitle(&out, "Indexes")
@@ -195,19 +201,21 @@ ORDER BY indexname`, schemaName, tableOnly)
 		if err := indexRows.Scan(&name, &definition); err != nil {
 			return "", err
 		}
-		out.WriteString(fmt.Sprintf("• %s\n  %s\n", name, definition))
+		appendMetadataItem(&out, fmt.Sprintf("%s\n  %s", name, definition))
 	}
 
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (a *App) buildMySQLTableMetadata(ctx context.Context, tableName string) (string, error) {
+func (a metadataSource) buildMySQLTableMetadata(ctx context.Context, tableName string) (string, error) {
 	schemaName, tableOnly := splitQualifiedIdentifier(tableName)
-	schemaName = a.defaultObjectNamespace(schemaName)
+	if schemaName == "" {
+		schemaName = a.namespace
+	}
 
 	var out strings.Builder
-	out.WriteString(fmt.Sprintf("[::b][#f9e2af]%s[-][-]\n\n", tableName))
-	out.WriteString(fmt.Sprintf("[#a6adc8]Database:[-] %s\n\n", schemaName))
+	fmt.Fprintf(&out, "[::b][#f9e2af]%s[-][-]\n\n", tview.Escape(tableName))
+	fmt.Fprintf(&out, "[#a6adc8]Database:[-] %s\n\n", tview.Escape(schemaName))
 
 	appendSectionTitle(&out, "Columns")
 	colRows, err := a.db.QueryContext(ctx, `SELECT column_name, column_type, is_nullable, COALESCE(column_default, ''), column_key, extra
@@ -223,7 +231,7 @@ ORDER BY ordinal_position`, schemaName, tableOnly)
 		if err := colRows.Scan(&name, &columnType, &nullable, &defaultValue, &columnKey, &extra); err != nil {
 			return "", err
 		}
-		line := fmt.Sprintf("• %s  [%s]", name, columnType)
+		line := fmt.Sprintf("%s  [%s]", name, columnType)
 		if nullable == "NO" {
 			line += " not null"
 		}
@@ -236,7 +244,7 @@ ORDER BY ordinal_position`, schemaName, tableOnly)
 		if strings.TrimSpace(defaultValue) != "" {
 			line += " default=" + defaultValue
 		}
-		out.WriteString(line + "\n")
+		appendMetadataItem(&out, line)
 	}
 
 	appendSectionTitle(&out, "Foreign Keys")
@@ -255,7 +263,7 @@ ORDER BY constraint_name, ordinal_position`, schemaName, tableOnly)
 		if err := fkRows.Scan(&name, &columnName, &refSchema, &refTable, &refColumn); err != nil {
 			return "", err
 		}
-		out.WriteString(fmt.Sprintf("• %s: %s -> %s.%s(%s)\n", name, columnName, refSchema, refTable, refColumn))
+		appendMetadataItem(&out, fmt.Sprintf("%s: %s -> %s.%s(%s)", name, columnName, refSchema, refTable, refColumn))
 	}
 
 	appendSectionTitle(&out, "Indexes")
@@ -277,26 +285,25 @@ ORDER BY index_name, seq_in_index`, schemaName, tableOnly)
 		if nonUnique == 1 {
 			kind = "index"
 		}
-		out.WriteString(fmt.Sprintf("• %s [%s] #%d %s\n", indexName, kind, seqInIndex, columnName))
+		appendMetadataItem(&out, fmt.Sprintf("%s [%s] #%d %s", indexName, kind, seqInIndex, columnName))
 	}
 
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (a *App) buildSQLiteTableMetadata(ctx context.Context, tableName string) (string, error) {
-	_, tableOnly := splitQualifiedIdentifier(tableName)
-	target := quoteIdentifier(a.dbType, tableOnly)
+func (a metadataSource) buildSQLiteTableMetadata(ctx context.Context, tableName string) (string, error) {
+	target := quoteIdentifier(a.dbType, tableName)
 
 	var out strings.Builder
-	out.WriteString(fmt.Sprintf("[::b][#a6e3a1]%s[-][-]\n\n", tableName))
-	if cfg := a.currentConnectionConfig(); cfg != nil {
+	fmt.Fprintf(&out, "[::b][#a6e3a1]%s[-][-]\n\n", tview.Escape(tableName))
+	if cfg := a.profile; cfg != nil {
 		switch a.dbType {
 		case config.SQLite:
-			out.WriteString(fmt.Sprintf("[#a6adc8]File:[-] %s\n\n", nonEmptyOr(cfg.FilePath, cfg.Name)))
+			fmt.Fprintf(&out, "[#a6adc8]File:[-] %s\n\n", tview.Escape(nonEmptyOr(cfg.FilePath, cfg.Name)))
 		case config.Turso:
-			out.WriteString(fmt.Sprintf("[#a6adc8]Host:[-] %s\n\n", nonEmptyOr(cfg.Host, cfg.Name)))
+			fmt.Fprintf(&out, "[#a6adc8]Host:[-] %s\n\n", tview.Escape(nonEmptyOr(cfg.Host, cfg.Name)))
 		case config.CloudflareD1:
-			out.WriteString(fmt.Sprintf("[#a6adc8]Database ID:[-] %s\n\n", nonEmptyOr(cfg.DatabaseID, cfg.Name)))
+			fmt.Fprintf(&out, "[#a6adc8]Database ID:[-] %s\n\n", tview.Escape(nonEmptyOr(cfg.DatabaseID, cfg.Name)))
 		}
 	}
 
@@ -313,7 +320,7 @@ func (a *App) buildSQLiteTableMetadata(ctx context.Context, tableName string) (s
 		if err := colRows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &pk); err != nil {
 			return "", err
 		}
-		line := fmt.Sprintf("• %s  [%s]", name, dataType)
+		line := fmt.Sprintf("%s  [%s]", name, dataType)
 		if notNull == 1 {
 			line += " not null"
 		}
@@ -323,22 +330,20 @@ func (a *App) buildSQLiteTableMetadata(ctx context.Context, tableName string) (s
 		if defaultValue.Valid && strings.TrimSpace(defaultValue.String) != "" {
 			line += " default=" + defaultValue.String
 		}
-		out.WriteString(line + "\n")
+		appendMetadataItem(&out, line)
 	}
 
 	appendSectionTitle(&out, "Foreign Keys")
-	fkRows, err := a.db.QueryContext(ctx, fmt.Sprintf(`PRAGMA foreign_key_list(%s)`, target))
+	keys, err := loadSQLiteForeignKeyRows(ctx, a.db, a.dbType, tableName, "", nil)
 	if err != nil {
 		return "", err
 	}
-	defer fkRows.Close()
-	for fkRows.Next() {
-		var id, seq int
-		var refTable, fromCol, toCol, onUpdate, onDelete, match string
-		if err := fkRows.Scan(&id, &seq, &refTable, &fromCol, &toCol, &onUpdate, &onDelete, &match); err != nil {
-			return "", err
+	for _, key := range keys {
+		column := key.targetColumn.String
+		if !key.targetColumn.Valid {
+			column = "unresolved primary key"
 		}
-		out.WriteString(fmt.Sprintf("• fk#%d.%d: %s -> %s(%s) on_update=%s on_delete=%s\n", id, seq, fromCol, refTable, toCol, onUpdate, onDelete))
+		appendMetadataItem(&out, fmt.Sprintf("fk#%d.%d: %s -> %s(%s) on_update=%s on_delete=%s", key.id, key.seq, key.localColumn, key.targetTable, column, key.onUpdate, key.onDelete))
 	}
 
 	appendSectionTitle(&out, "Indexes")
@@ -358,10 +363,18 @@ func (a *App) buildSQLiteTableMetadata(ctx context.Context, tableName string) (s
 		if unique == 1 {
 			kind = "unique"
 		}
-		out.WriteString(fmt.Sprintf("• %s [%s origin=%s partial=%t]\n", name, kind, origin, partial == 1))
+		appendMetadataItem(&out, fmt.Sprintf("%s [%s origin=%s partial=%t]", name, kind, origin, partial == 1))
 	}
 
 	return strings.TrimSpace(out.String()), nil
+}
+
+// Escape the complete item once: brackets around a plain type such as
+// [INTEGER] would otherwise turn it into a tview style tag.
+func appendMetadataItem(out *strings.Builder, item string) {
+	out.WriteString("• ")
+	out.WriteString(tview.Escape(item))
+	out.WriteByte('\n')
 }
 
 func appendSectionTitle(out *strings.Builder, title string) {
@@ -383,10 +396,10 @@ func appendConstraintRows(out *strings.Builder, rows *sql.Rows, emptyLabel strin
 			return err
 		}
 		wrote = true
-		out.WriteString(fmt.Sprintf("• %s [%s] %s\n", constraintName, strings.ToLower(constraintType), columnName))
+		appendMetadataItem(out, fmt.Sprintf("%s [%s] %s", constraintName, strings.ToLower(constraintType), columnName))
 	}
 	if !wrote {
-		out.WriteString(fmt.Sprintf("• no %s metadata\n", emptyLabel))
+		appendMetadataItem(out, fmt.Sprintf("no %s metadata", emptyLabel))
 	}
 	return nil
 }

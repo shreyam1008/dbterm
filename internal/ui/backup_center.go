@@ -218,7 +218,7 @@ func (a *App) showBackupCenter() {
 		}
 		if returnState.page != "" && a.pages.HasPage(returnState.page) {
 			a.pages.ShowPage(returnState.page)
-			a.restoreLoadingReturnState(returnState)
+			a.restorePageFocus(returnState.page, returnState.focus)
 			return
 		}
 		a.showDashboard()
@@ -1852,7 +1852,7 @@ func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity 
 			return
 		}
 		if hint, ok := form.GetFormItemByLabel("Clean target (type exactly)").(*tview.TextView); ok {
-			hint.SetText(tview.Escape(restoreConfirmationValue(matching[index])))
+			hint.SetText(restoreConfirmationHint(matching[index]))
 		}
 	})
 	form.AddDropDown("Mode", modeOptions, selectedMode, func(_ string, index int) { selectedMode = index })
@@ -1869,7 +1869,7 @@ func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity 
 		form.AddInputField("File targets", "", 64, nil, nil)
 		form.AddCheckbox("Overwrite selected files", false, nil)
 	}
-	form.AddTextView("Clean target (type exactly)", tview.Escape(restoreConfirmationValue(matching[selectedTarget])), 0, 2, true, true)
+	form.AddTextView("Clean target (type exactly)", restoreConfirmationHint(matching[selectedTarget]), 0, 2, true, true)
 	form.AddInputField("Confirm Clean Target", "", 64, nil, nil)
 	form.AddButton("Review Restore", func() {
 		if selectedTarget < 0 || selectedTarget >= len(matching) {
@@ -1885,8 +1885,8 @@ func (a *App) showRestoreTargetForm(inspection *backupcore.Inspection, identity 
 		if selectedMode == 1 {
 			mode = backupcore.RestoreModeClean
 			expected := restoreConfirmationValue(target)
-			if formInputValueByLabel(form, "Confirm Clean Target") != expected {
-				a.ShowAlert(fmt.Sprintf("%s Clean restore can remove or replace data.\n\nType exactly: %s", iconWarn, expected), "restoreTarget")
+			if form.GetFormItemByLabel("Confirm Clean Target").(*tview.InputField).GetText() != expected {
+				a.ShowAlert(fmt.Sprintf("%s Clean restore can remove or replace data.\n\nType exactly: %s", iconWarn, restoreConfirmationHint(target)), "restoreTarget")
 				return
 			}
 		}
@@ -2144,6 +2144,14 @@ func restoreTargetLabel(target config.ConnectionConfig) string {
 	return fmt.Sprintf("%s@%s:%s/%s", nonEmptyOr(target.User, "user"), nonEmptyOr(target.Host, "localhost"), defaultPortFor(&target), target.Database)
 }
 
+func restoreConfirmationHint(target config.ConnectionConfig) string {
+	value := restoreConfirmationValue(target)
+	if value != strings.TrimSpace(value) {
+		return "Include spaces between the arrows: →" + tview.Escape(value) + "←"
+	}
+	return tview.Escape(value)
+}
+
 func restoreConfirmationValue(target config.ConnectionConfig) string {
 	if target.Type == config.SQLite {
 		value := filepath.Clean(strings.TrimSpace(target.FilePath))
@@ -2152,7 +2160,7 @@ func restoreConfirmationValue(target config.ConnectionConfig) string {
 		}
 		return value
 	}
-	return strings.TrimSpace(target.Database)
+	return target.Database
 }
 
 func (a *App) showBackupAgentManager() {

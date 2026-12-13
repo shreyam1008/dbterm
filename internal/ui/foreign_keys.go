@@ -36,16 +36,17 @@ type foreignKeyRowValue struct {
 var errForeignKeyValueIsNull = errors.New("foreign key contains NULL and does not reference a row")
 
 type resultNavigationState struct {
-	table         string
-	filter        *resultValueFilter
-	pageOffset    int
-	pageSize      int
-	totalRowCount int
-	sortColumn    int
-	sortAsc       bool
-	sortMode      string
-	selectedRow   int
-	selectedCol   int
+	table          string
+	filter         *resultValueFilter
+	pageOffset     int
+	pageSize       int
+	totalRowCount  int
+	sortColumn     int
+	sortColumnName string
+	sortAsc        bool
+	sortMode       string
+	selectedRow    int
+	selectedCol    int
 }
 
 func loadForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, tableName, defaultNamespace string) ([]foreignKeyReference, error) {
@@ -67,7 +68,7 @@ func loadForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBT
 	case config.MySQL:
 		return loadMySQLForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		return loadSQLiteForeignKeyReferences(ctx, db, dbType, tableOnly)
+		return loadSQLiteForeignKeyReferences(ctx, db, dbType, tableName)
 	default:
 		return nil, fmt.Errorf("foreign-key navigation is not supported for %s", dbType)
 	}
@@ -158,27 +159,106 @@ ORDER BY constraint_name, ordinal_position`, schemaName, tableName)
 }
 
 func loadSQLiteForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, tableName string) ([]foreignKeyReference, error) {
-	if strings.TrimSpace(tableName) == "" {
+	if tableName == "" {
 		return nil, fmt.Errorf("table name is required")
 	}
+	keys, err := loadSQLiteForeignKeyRows(ctx, db, dbType, tableName, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]foreignKeyReference, 0)
+	for _, key := range keys {
+		if key.targetColumn.Valid {
+			refs = appendForeignKeyComponent(refs, fmt.Sprintf("fk#%d", key.id), key.targetTable, key.component())
+		}
+	}
+	return sortedForeignKeyReferences(refs), nil
+}
+
+type sqliteForeignKeyRow struct {
+	id, seq                  int
+	targetTable, localColumn string
+	targetColumn             sql.NullString
+	onUpdate, onDelete       string
+}
+
+func (key sqliteForeignKeyRow) component() foreignKeyColumnReference {
+	return foreignKeyColumnReference{localColumn: key.localColumn, targetColumn: key.targetColumn.String, ordinal: key.seq}
+}
+
+// Incoming discovery shares the parent lookup across all referencing tables.
+type sqlitePrimaryKeys map[string]map[int]string
+
+func loadSQLiteForeignKeyRows(ctx context.Context, db *sql.DB, dbType config.DBType, tableName, onlyTarget string, primaryKeys sqlitePrimaryKeys) ([]sqliteForeignKeyRow, error) {
 	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA foreign_key_list(%s)", quoteIdentifier(dbType, tableName)))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	refs := make([]foreignKeyReference, 0)
+	var keys []sqliteForeignKeyRow
+	arity := make(map[int]int)
 	for rows.Next() {
-		var id, seq int
-		var targetTable, localColumn, targetColumn, onUpdate, onDelete, match string
-		if err := rows.Scan(&id, &seq, &targetTable, &localColumn, &targetColumn, &onUpdate, &onDelete, &match); err != nil {
+		var key sqliteForeignKeyRow
+		var match string
+		if err := rows.Scan(&key.id, &key.seq, &key.targetTable, &key.localColumn, &key.targetColumn, &key.onUpdate, &key.onDelete, &match); err != nil {
 			return nil, err
 		}
-		refs = appendForeignKeyComponent(refs, fmt.Sprintf("fk#%d", id), targetTable, foreignKeyColumnReference{
-			localColumn: localColumn, targetColumn: targetColumn, ordinal: seq,
-		})
+		if onlyTarget != "" && !strings.EqualFold(key.targetTable, onlyTarget) {
+			continue
+		}
+		keys = append(keys, key)
+		arity[key.id]++
 	}
-	return sortedForeignKeyReferences(refs), rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// REFERENCES parent omits "to". Finish the cursor before looking up the
+	// parent's PK so this also works with a single SQLite connection.
+	for i := range keys {
+		key := &keys[i]
+		if key.targetColumn.Valid {
+			continue
+		}
+		pk, ok := primaryKeys[key.targetTable]
+		if !ok {
+			pk, err = loadSQLitePrimaryKey(ctx, db, dbType, key.targetTable)
+			if err != nil {
+				return nil, err
+			}
+			if primaryKeys == nil {
+				primaryKeys = make(sqlitePrimaryKeys)
+			}
+			primaryKeys[key.targetTable] = pk
+		}
+		// Never follow just a prefix of an invalid composite reference.
+		if len(pk) == arity[key.id] {
+			key.targetColumn.String, key.targetColumn.Valid = pk[key.seq+1]
+		}
+	}
+	return keys, nil
+}
+
+func loadSQLitePrimaryKey(ctx context.Context, db *sql.DB, dbType config.DBType, table string) (map[int]string, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, table)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := make(map[int]string)
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &pk); err != nil {
+			return nil, err
+		}
+		if pk > 0 {
+			columns[pk] = name
+		}
+	}
+	return columns, rows.Err()
 }
 
 func appendForeignKeyComponent(refs []foreignKeyReference, name, targetTable string, component foreignKeyColumnReference) []foreignKeyReference {
@@ -201,11 +281,10 @@ func sortedForeignKeyReferences(refs []foreignKeyReference) []foreignKeyReferenc
 }
 
 func foreignKeysForColumn(refs []foreignKeyReference, column string) []foreignKeyReference {
-	column = strings.TrimSpace(column)
 	exactMatches := make([]foreignKeyReference, 0, 1)
 	for _, ref := range refs {
 		for _, component := range ref.columns {
-			if strings.TrimSpace(component.localColumn) == column {
+			if component.localColumn == column {
 				exactMatches = append(exactMatches, ref)
 				break
 			}
@@ -222,7 +301,7 @@ func foreignKeysForColumn(refs []foreignKeyReference, column string) []foreignKe
 	spellings := make(map[string]struct{})
 	for _, ref := range refs {
 		for _, component := range ref.columns {
-			localColumn := strings.TrimSpace(component.localColumn)
+			localColumn := component.localColumn
 			if strings.EqualFold(localColumn, column) {
 				spellings[localColumn] = struct{}{}
 				foldedMatches = append(foldedMatches, ref)
@@ -242,7 +321,7 @@ func (a *App) captureForeignKeyRowValues(row int) map[string]foreignKeyRowValue 
 		return values
 	}
 	for column := 0; column < a.results.GetColumnCount(); column++ {
-		name := strings.TrimSpace(a.resultColumnName(column))
+		name := a.resultColumnName(column)
 		if name == "" {
 			continue
 		}
@@ -253,14 +332,13 @@ func (a *App) captureForeignKeyRowValues(row int) map[string]foreignKeyRowValue 
 }
 
 func foreignKeyRowValueForColumn(values map[string]foreignKeyRowValue, column string) (foreignKeyRowValue, bool) {
-	column = strings.TrimSpace(column)
 	if value, ok := values[column]; ok {
 		return value, true
 	}
 	var match foreignKeyRowValue
 	found := false
 	for name, value := range values {
-		if !strings.EqualFold(strings.TrimSpace(name), column) {
+		if !strings.EqualFold(name, column) {
 			continue
 		}
 		if found {
@@ -289,13 +367,13 @@ func resultReferenceQueryValue(cell *tview.TableCell) (any, bool) {
 }
 
 func foreignKeyTargetPredicates(ref foreignKeyReference, rowValues map[string]foreignKeyRowValue) ([]resultFilterPredicate, error) {
-	if strings.TrimSpace(ref.targetTable) == "" || len(ref.columns) == 0 {
+	if ref.targetTable == "" || len(ref.columns) == 0 {
 		return nil, fmt.Errorf("foreign key target is incomplete")
 	}
 	predicates := make([]resultFilterPredicate, 0, len(ref.columns))
 	for _, component := range ref.columns {
-		localColumn := strings.TrimSpace(component.localColumn)
-		targetColumn := strings.TrimSpace(component.targetColumn)
+		localColumn := component.localColumn
+		targetColumn := component.targetColumn
 		if localColumn == "" || targetColumn == "" {
 			return nil, fmt.Errorf("foreign key column mapping is incomplete")
 		}
@@ -346,14 +424,15 @@ func (a *App) navigateBackFromRelationship() bool {
 
 func (a *App) captureResultNavigationState() resultNavigationState {
 	state := resultNavigationState{
-		table:         a.selectedTable,
-		filter:        cloneResultValueFilter(a.resultFilter),
-		pageOffset:    a.pageOffset,
-		pageSize:      a.pageSize,
-		totalRowCount: a.totalRowCount,
-		sortColumn:    a.sortColumn,
-		sortAsc:       a.sortAsc,
-		sortMode:      a.sortMode,
+		table:          a.selectedTable,
+		filter:         cloneResultValueFilter(a.resultFilter),
+		pageOffset:     a.pageOffset,
+		pageSize:       a.pageSize,
+		totalRowCount:  a.totalRowCount,
+		sortColumn:     a.sortColumn,
+		sortColumnName: a.serverSortColumnName(),
+		sortAsc:        a.sortAsc,
+		sortMode:       a.sortMode,
 	}
 	if a.results != nil {
 		state.selectedRow, state.selectedCol = a.results.GetSelection()
@@ -383,6 +462,10 @@ func (a *App) restoreResultNavigationSelection(state resultNavigationState) {
 
 func (a *App) selectTableListIdentifier(identifier string) {
 	if a == nil || a.tables == nil {
+		return
+	}
+	if index, ok := a.tableIndexes[identifier]; ok {
+		a.tables.SetCurrentItem(index)
 		return
 	}
 	for index, tableName := range a.tableIdentifiers {

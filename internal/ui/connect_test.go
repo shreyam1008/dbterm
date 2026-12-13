@@ -1,13 +1,91 @@
 package ui
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
 )
+
+func TestConnectionActivationDropsPreviousResultState(t *testing.T) {
+	a := &App{app: tview.NewApplication(), store: &config.Store{}}
+	a.setupUI()
+	oldDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = oldDB.Close() })
+	newDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = newDB.Close() })
+	a.db = oldDB
+	a.results.SetCell(0, 0, tview.NewTableCell("OLD"))
+	a.results.SetCell(1, 0, tview.NewTableCell("old result"))
+	a.pageOffset, a.pageSize = 100, 50
+	a.sortColumn, a.sortMode = 0, "server"
+	a.profilerAnchorID = "old-report"
+	a.profilerTableChanges = map[string]profiler.TableSummary{"items": {Name: "items", Updated: 1}}
+	a.toggleExpandResults()
+
+	cfg := &config.ConnectionConfig{Type: config.SQLite, Name: "New", FilePath: "new.db"}
+	a.activateConnection(newDB, cfg)
+	if a.db != newDB || oldDB.Ping() == nil {
+		t.Fatal("the new connection did not replace and close the old one")
+	}
+	if a.results.GetRowCount() != 0 || a.results.GetColumnCount() != 0 ||
+		a.tableExpanded || a.pageOffset != 0 || a.pageSize != 0 || a.sortMode != "" {
+		t.Fatal("the prior result grid or navigation survived the connection switch")
+	}
+	if a.profilerAnchorID != "" || len(a.profilerTableChanges) != 0 {
+		t.Fatal("the old connection's report could still highlight the new grid")
+	}
+	a.activateProfilerReport(profiler.Anchor{ID: "unrelated", ConnectionKey: "different"}, []profiler.TableSummary{{Name: "items"}})
+	if a.profilerAnchorID != "" {
+		t.Fatal("opening an unrelated saved report activated its highlights")
+	}
+}
+
+func TestWorkspaceKeysRestoreVisiblePanelFocus(t *testing.T) {
+	keymap, err := newActionKeymap(config.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{app: tview.NewApplication(), store: &config.Store{}, keymap: keymap}
+	a.setupUI()
+	a.setupKeyBindings()
+	a.pages.ShowPage("main")
+	a.app.SetRoot(a.pages, true)
+	a.setFocusWithColor(a.queryInput)
+	a.ShowAlert("Could not run query", "main")
+	a.pages.InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, 0), func(p tview.Primitive) { a.app.SetFocus(p) })
+	if a.app.GetFocus() != a.queryInput || a.focusedPanel != a.queryInput {
+		t.Fatal("dismissing the alert did not return to the editor")
+	}
+
+	for _, test := range []struct {
+		key   *tcell.EventKey
+		panel tview.Primitive
+	}{
+		{tcell.NewEventKey(tcell.KeyTab, 0, 0), a.tables},
+		{tcell.NewEventKey(tcell.KeyBacktab, 0, 0), a.queryInput},
+		{tcell.NewEventKey(tcell.KeyRune, 'q', tcell.ModAlt), a.queryInput},
+		{tcell.NewEventKey(tcell.KeyEscape, 0, 0), a.results},
+	} {
+		a.toggleExpandResults()
+		a.app.GetInputCapture()(test.key)
+		if page, _ := a.pages.GetFrontPage(); a.tableExpanded || page != "main" ||
+			a.app.GetFocus() != test.panel || a.focusedPanel != test.panel {
+			t.Fatalf("%s did not restore the layout and focus", test.key.Name())
+		}
+	}
+}
 
 func TestReadOnlyConnectionLabelDoesNotPromiseWriteEnforcement(t *testing.T) {
 	label := strings.ToLower(connLabelReadOnly)

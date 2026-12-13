@@ -262,8 +262,8 @@ func TestFitResultColumnsUsesPageDataAndPreservesCursor(t *testing.T) {
 		t.Fatalf("fit moved the cursor to (%d, %d)", row, col)
 	}
 	app.resetColumnWidths()
-	if got := table.GetCell(0, 0).MaxWidth; got != defaultColBase {
-		t.Fatalf("reset did not restore the default width: %d", got)
+	if got := table.GetCell(0, 0).MaxWidth; got != minColWidth || app.colWidthOverrides != nil {
+		t.Fatalf("reset did not restore automatic sizing: %d", got)
 	}
 }
 
@@ -413,7 +413,7 @@ func TestApplyTableResultSnapshotRejectsStaleRequest(t *testing.T) {
 		dbName:        "test",
 		selectedTable: "users",
 		results:       newResultTable(),
-		statusBar:     tview.NewTextView(),
+		statusBar:     newActionBar(nil),
 		resultLimit:   100,
 		totalRowCount: -1,
 		sortColumn:    -1,
@@ -488,7 +488,7 @@ func TestManualQueryResultOwnershipRejectsNewerTableIntent(t *testing.T) {
 	}
 }
 
-func TestApplyColumnWidthsUsesUniformFixedDefault(t *testing.T) {
+func TestApplyColumnWidthsFitsPageWithRoomForSort(t *testing.T) {
 	table := newResultTable()
 	table.SetCell(0, 0, tview.NewTableCell("ID").SetReference("id").SetExpansion(1))
 	table.SetCell(0, 1, tview.NewTableCell("VERY_LONG_PROFILE_COLUMN").SetReference("profile").SetExpansion(1))
@@ -498,22 +498,22 @@ func TestApplyColumnWidthsUsesUniformFixedDefault(t *testing.T) {
 	app := &App{results: table, lastScreenW: 120, lastScreenH: 40}
 	app.applyColumnWidths()
 
-	for col := 0; col < table.GetColumnCount(); col++ {
+	for col, want := range []int{minColWidth, len("profile") + 2} {
 		for row := 0; row < table.GetRowCount(); row++ {
 			cell := table.GetCell(row, col)
-			if cell.MaxWidth != defaultColBase || cell.Expansion != 0 {
-				t.Fatalf("cell (%d,%d) width/expansion = %d/%d, want %d/0", row, col, cell.MaxWidth, cell.Expansion, defaultColBase)
+			if cell.MaxWidth != want || cell.Expansion != col {
+				t.Fatalf("cell (%d,%d) width/expansion = %d/%d, want %d/%d", row, col, cell.MaxWidth, cell.Expansion, want, col)
 			}
 		}
-		if got := tview.TaggedStringWidth(table.GetCell(0, col).Text); got != defaultColBase {
-			t.Fatalf("header %d rendered width = %d, want %d", col, got, defaultColBase)
+		if got := tview.TaggedStringWidth(table.GetCell(0, col).Text); got != want {
+			t.Fatalf("header %d rendered width = %d, want %d", col, got, want)
 		}
 	}
 	app.sortColumn = 0
 	app.sortAsc = true
 	app.setSortHeaderIndicator()
-	if got := tview.TaggedStringWidth(table.GetCell(0, 0).Text); got != defaultColBase {
-		t.Fatalf("sorted header width = %d, want %d", got, defaultColBase)
+	if got := tview.TaggedStringWidth(table.GetCell(0, 0).Text); got != minColWidth {
+		t.Fatalf("sorted header width = %d, want %d", got, minColWidth)
 	}
 }
 
@@ -675,6 +675,33 @@ func TestFetchTableResultSnapshotAppliesComposableFiltersAndNull(t *testing.T) {
 	}
 }
 
+func TestTableRefreshPublishesOnlyRequestedSort(t *testing.T) {
+	db := openRelationshipSQLite(t, `
+CREATE TABLE items(id INTEGER PRIMARY KEY, rank INTEGER);
+INSERT INTO items VALUES (1,20),(2,10);`)
+	a := &App{db: db, dbType: config.SQLite, selectedTable: "items", results: newResultTable()}
+	// A manual result was sorted locally before refreshing the original table.
+	a.results.SetCell(0, 0, tview.NewTableCell("RANK").SetReference("rank"))
+	a.sortMode, a.sortColumn, a.sortAsc = "page", 0, true
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	if a.sortColumn != -1 || a.sortMode != "" || a.serverSortColumnName() != "" {
+		t.Fatal("the refreshed table advertised the previous query's local ordering")
+	}
+	// Simulate a view whose column order changed since the previous page.
+	for asc, first := range map[bool]string{true: "2", false: "1"} {
+		a.results.SetCell(0, 0, tview.NewTableCell("RANK").SetReference("rank"))
+		a.sortMode, a.sortColumn, a.sortAsc = "server", 0, asc
+		if err := a.LoadResults(); err != nil {
+			t.Fatal(err)
+		}
+		if a.results.GetCell(1, 0).Text != first || a.sortColumn != 1 || a.sortAsc != asc || a.serverSortColumnName() != "rank" {
+			t.Fatalf("the sort indicator or next page lost the order (ascending=%t) or column position", asc)
+		}
+	}
+}
+
 func TestTablePaginationFindsExactFilteredEnd(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -689,7 +716,7 @@ func TestTablePaginationFindsExactFilteredEnd(t *testing.T) {
 	}
 	app := &App{
 		db: db, dbType: config.SQLite, selectedTable: "items", results: newResultTable(),
-		resultLimit: 3, statusBar: tview.NewTextView(),
+		resultLimit: 3, statusBar: newActionBar(nil),
 		resultFilter: &resultValueFilter{table: "items", column: "code", value: "a"},
 		sortColumn:   0, sortMode: "server", sortAsc: false,
 	}
@@ -779,14 +806,65 @@ func TestTablePaginationRecoversFromStaleColumnHint(t *testing.T) {
 }
 
 func TestQuoteIdentifierQualifiedNames(t *testing.T) {
-	if got := quoteIdentifier(config.PostgreSQL, "public.users"); got != `"public"."users"` {
+	if got := quoteRelationIdentifier(config.PostgreSQL, "public.users"); got != `"public"."users"` {
 		t.Fatalf("postgres qualified quote = %q", got)
 	}
 
-	if got := quoteIdentifier(config.MySQL, "app.users"); got != "`app`.`users`" {
+	if got := quoteRelationIdentifier(config.MySQL, "app.users"); got != "`app`.`users`" {
 		t.Fatalf("mysql qualified quote = %q", got)
 	}
 }
+
+func TestDottedSQLiteNamesInBrowseSortFilterAndExport(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE " v1.items " ("sort.key " TEXT, "meta.key " INTEGER);
+		INSERT INTO " v1.items " VALUES ('b', 1), ('a', 1), ('c', 2);`); err != nil {
+		t.Fatal(err)
+	}
+	const table = " v1.items "
+	a := &App{
+		db: db, dbType: config.SQLite, selectedTable: table,
+		results: newResultTable(), statusBar: newActionBar(nil), sortColumn: -1,
+	}
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	a.sortColumn, a.sortMode, a.sortAsc = 0, "server", true
+	a.setCurrentResultFilter(newResultValueFilter(table, []resultFilterPredicate{
+		{column: "meta.key ", operator: resultFilterEqual, value: 1},
+	}))
+	if err := a.LoadResults(); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.results.GetCell(1, 0).Text; a.currentResultRowCount() != 2 || got != "a" {
+		t.Fatalf("filter and sort produced %d rows starting with %q", a.currentResultRowCount(), got)
+	}
+	query, args, err := a.allMatchingResultExportQuery()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	var value int
+	if err := db.QueryRow(query, args...).Scan(&key, &value); err != nil || key != "a" || value != 1 {
+		t.Fatalf("export query first row = %q, %d, %v", key, value, err)
+	}
+	columns, err := loadSidebarColumnMetadata(t.Context(), db, config.SQLite, table, "")
+	if err != nil || len(columns) != 2 || columns[1].name != "meta.key " {
+		t.Fatalf("column metadata = %#v, %v", columns, err)
+	}
+	if got := sqlCompletionRelationIdentifier(config.SQLite, table); got != `" v1.items "` {
+		t.Fatalf("SQLite completion = %q", got)
+	}
+	if got := sqlCompletionIdentifier(config.PostgreSQL, "meta.key "); got != `"meta.key "` {
+		t.Fatalf("PostgreSQL column completion = %q", got)
+	}
+}
+
 func TestResultRowSelectionPreservesCellValueReference(t *testing.T) {
 	app := &App{results: newResultTable()}
 	app.results.SetCell(0, 0, tview.NewTableCell("ID").SetReference("id"))

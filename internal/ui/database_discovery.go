@@ -35,6 +35,9 @@ func buildDatabaseDiscoveryConfig(form *tview.Form) (*config.ConnectionConfig, e
 	if dbType != config.MySQL && dbType != config.PostgreSQL {
 		return nil, fmt.Errorf("database discovery is available for MySQL and PostgreSQL connections")
 	}
+	if _, err := importConnectionString(form, dbType); err != nil {
+		return nil, err
+	}
 
 	cfg := &config.ConnectionConfig{
 		Name:     "database discovery",
@@ -45,31 +48,7 @@ func buildDatabaseDiscoveryConfig(form *tview.Form) (*config.ConnectionConfig, e
 		Password: formInputValue(form, connFieldPassword),
 		Database: formInputValue(form, connFieldDatabase),
 		SSLMode:  formInputValue(form, connFieldSSLMode),
-	}
-
-	if dsn := formInputValue(form, connFieldDSN); dsn != "" {
-		parsed, err := parseConnectionString(dbType, dsn)
-		if err != nil {
-			return nil, err
-		}
-		if parsed.Host != "" {
-			cfg.Host = parsed.Host
-		}
-		if parsed.Port != "" {
-			cfg.Port = parsed.Port
-		}
-		if parsed.User != "" {
-			cfg.User = parsed.User
-		}
-		if parsed.Password != "" {
-			cfg.Password = parsed.Password
-		}
-		if parsed.Database != "" {
-			cfg.Database = parsed.Database
-		}
-		if parsed.SSLMode != "" {
-			cfg.SSLMode = parsed.SSLMode
-		}
+		ReadOnly: formCheckboxChecked(form, connFieldReadOnly),
 	}
 
 	if cfg.Host == "" {
@@ -98,39 +77,21 @@ func buildDatabaseDiscoveryConfig(form *tview.Form) (*config.ConnectionConfig, e
 	return cfg, nil
 }
 
-func applyDiscoveryConnectionFields(form *tview.Form, cfg *config.ConnectionConfig) {
-	if form == nil || cfg == nil {
-		return
-	}
-	setFormInputValue(form, connFieldHost, cfg.Host)
-	setFormInputValue(form, connFieldPort, cfg.Port)
-	setFormInputValue(form, connFieldUser, cfg.User)
-	setFormInputValue(form, connFieldPassword, cfg.Password)
-	setFormInputValue(form, connFieldSSLMode, cfg.SSLMode)
-}
-
 func applyDiscoveredDatabase(form *tview.Form, discoveryCfg *config.ConnectionConfig, databaseName string) {
 	if form == nil || discoveryCfg == nil {
 		return
 	}
 
-	databaseName = strings.TrimSpace(databaseName)
 	if databaseName == "" {
 		return
 	}
 
-	applyDiscoveryConnectionFields(form, discoveryCfg)
+	if formInputValue(form, connFieldPort) == "" {
+		setFormInputValue(form, connFieldPort, discoveryCfg.Port)
+	}
 	setFormInputValue(form, connFieldDatabase, databaseName)
 	if formInputValue(form, connFieldName) == "" {
 		setFormInputValue(form, connFieldName, databaseName)
-	}
-
-	// If discovery used a DSN, keep it authoritative while updating its
-	// database component so Save does not restore the old DSN database.
-	if formInputValue(form, connFieldDSN) != "" {
-		selectedCfg := *discoveryCfg
-		selectedCfg.Database = databaseName
-		setFormInputValue(form, connFieldDSN, selectedCfg.BuildConnString())
 	}
 }
 
@@ -144,7 +105,7 @@ func discoverDatabaseNames(ctx context.Context, cfg *config.ConnectionConfig) ([
 		return nil, fmt.Errorf("database discovery is not supported for %s", cfg.TypeLabel())
 	}
 
-	db, err := database.Connect(cfg)
+	db, err := database.ConnectContext(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +127,6 @@ func discoverDatabaseNames(ctx context.Context, cfg *config.ConnectionConfig) ([
 		if err := rows.Scan(&name); err != nil {
 			return nil, fmt.Errorf("could not read a database name: %w", err)
 		}
-		name = strings.TrimSpace(name)
 		if name != "" {
 			names = append(names, name)
 		}
@@ -178,14 +138,27 @@ func discoverDatabaseNames(ctx context.Context, cfg *config.ConnectionConfig) ([
 	return names, nil
 }
 
+// Distinguish a quoted identifier with significant edge spaces from its
+// unpadded neighbor. Never put the display quoting back in the form or DSN.
+func databaseLabel(name string) string {
+	if name != strings.TrimSpace(name) {
+		return fmt.Sprintf("%q", name)
+	}
+	return visibleResultText(name, false)
+}
+
+func databaseDiscoveryError(cfg *config.ConnectionConfig, err error) string {
+	return fmt.Sprintf("%s Could not find databases on %s:%s:\n\n%s\n\n%s",
+		iconWarn, tview.Escape(cfg.Host), tview.Escape(cfg.Port), tview.Escape(err.Error()),
+		tview.Escape(connectionHint(err, cfg)))
+}
+
 func (a *App) discoverConnectionDatabases(form *tview.Form) {
 	cfg, err := buildDatabaseDiscoveryConfig(form)
 	if err != nil {
 		a.ShowAlert(fmt.Sprintf("%s Could not find databases:\n\n%v", iconWarn, err), "connectModal")
 		return
 	}
-	applyDiscoveryConnectionFields(form, cfg)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	loadingToken := a.showLoadingModal(
 		fmt.Sprintf("Finding databases on %s:%s...", cfg.Host, cfg.Port),
@@ -204,8 +177,7 @@ func (a *App) discoverConnectionDatabases(form *tview.Form) {
 				return
 			}
 			if discoveryErr != nil {
-				a.ShowAlert(fmt.Sprintf("%s Could not find databases on %s:%s:\n\n%v\n\n%s",
-					iconWarn, cfg.Host, cfg.Port, discoveryErr, connectionHint(discoveryErr, cfg)), "connectModal")
+				a.ShowAlert(databaseDiscoveryError(cfg, discoveryErr), "connectModal")
 				return
 			}
 			if len(names) == 0 {
@@ -240,7 +212,7 @@ func (a *App) showConnectionDatabasePicker(form *tview.Form, discoveryCfg *confi
 
 	for _, name := range names {
 		databaseName := name
-		list.AddItem(fmt.Sprintf("  %s  %s", iconDatabase, tview.Escape(databaseName)), "", 0, func() {
+		list.AddItem(fmt.Sprintf("  %s  %s", iconDatabase, tview.Escape(databaseLabel(databaseName))), "", 0, func() {
 			applyDiscoveredDatabase(form, discoveryCfg, databaseName)
 			returnToForm()
 		})
@@ -277,12 +249,7 @@ func (a *App) showConnectionDatabasePicker(form *tview.Form, discoveryCfg *confi
 // browseDatabasesForSavedConnection starts from the selected saved database.
 // Server databases can be discovered directly; single-database local/cloud
 // connections instead open a new form with their reusable scope credentials.
-func (a *App) browseDatabasesForSavedConnection(storeIndex int) {
-	if a.store == nil || storeIndex < 0 || storeIndex >= len(a.store.Connections) {
-		a.ShowAlert(fmt.Sprintf("%s Select a saved connection first.", iconInfo), "dashboard")
-		return
-	}
-	base := a.store.Connections[storeIndex]
+func (a *App) browseDatabasesForSavedConnection(base config.ConnectionConfig) {
 	if base.Type != config.PostgreSQL && base.Type != config.MySQL {
 		prefill := newConnectionInSameScope(base)
 		title := fmt.Sprintf(" %s Add Another %s Database ", iconConnect, base.TypeLabel())
@@ -307,8 +274,7 @@ func (a *App) browseDatabasesForSavedConnection(storeIndex int) {
 				return
 			}
 			if discoveryErr != nil {
-				a.ShowAlert(fmt.Sprintf("%s Could not list databases on %s:%s:\n\n%v\n\n%s",
-					iconWarn, base.Host, base.Port, discoveryErr, connectionHint(discoveryErr, &base)), "dashboard")
+				a.ShowAlert(databaseDiscoveryError(&base, discoveryErr), "dashboard")
 				return
 			}
 			names = databasesWithCurrentFirst(names, base.Database)
@@ -317,13 +283,12 @@ func (a *App) browseDatabasesForSavedConnection(storeIndex int) {
 					iconInfo, base.User, base.Host, base.Port), "dashboard")
 				return
 			}
-			a.showServerDatabasePicker(storeIndex, base, names)
+			a.showServerDatabasePicker(base, names)
 		})
 	}()
 }
 
 func databasesWithCurrentFirst(names []string, current string) []string {
-	current = strings.TrimSpace(current)
 	seen := make(map[string]struct{}, len(names)+1)
 	ordered := make([]string, 0, len(names)+1)
 	if current != "" {
@@ -331,7 +296,6 @@ func databasesWithCurrentFirst(names []string, current string) []string {
 		ordered = append(ordered, current)
 	}
 	for _, name := range names {
-		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
 		}
@@ -344,7 +308,7 @@ func databasesWithCurrentFirst(names []string, current string) []string {
 	return ordered
 }
 
-func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConfig, names []string) {
+func (a *App) showServerDatabasePicker(base config.ConnectionConfig, names []string) {
 	list := tview.NewList().ShowSecondaryText(true)
 	list.SetBorder(true).
 		SetTitle(fmt.Sprintf(" %s Databases on %s:%s ", iconDatabase, tview.Escape(base.Host), tview.Escape(base.Port))).
@@ -376,10 +340,10 @@ func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConf
 			secondary = fmt.Sprintf("Default database for %s", tview.Escape(base.Name))
 		}
 
-		list.AddItem(fmt.Sprintf("  %s  %s  %s", iconDatabase, tview.Escape(databaseName), status), secondary, 0, func() {
+		list.AddItem(fmt.Sprintf("  %s  %s  %s", iconDatabase, tview.Escape(databaseLabel(databaseName)), status), secondary, 0, func() {
 			a.pages.RemovePage(pageServerDatabasePicker)
 			selected := connectionForDatabase(base, databaseName)
-			a.connectWithConfig(&selected, baseIndex)
+			a.connectWithConfig(&selected)
 		})
 	}
 
@@ -397,7 +361,7 @@ func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConf
 		}
 		a.pages.RemovePage(pageServerDatabasePicker)
 		prefill := newConnectionForDatabase(base, databaseName)
-		title := fmt.Sprintf(" %s Save %s on %s:%s ", iconConnect, tview.Escape(databaseName), tview.Escape(base.Host), tview.Escape(base.Port))
+		title := fmt.Sprintf(" %s Save %s on %s:%s ", iconConnect, tview.Escape(databaseLabel(databaseName)), tview.Escape(base.Host), tview.Escape(base.Port))
 		a.showPrefilledConnectionForm(&prefill, title)
 	}
 	setDefaultDatabase := func() {
@@ -407,14 +371,19 @@ func (a *App) showServerDatabasePicker(baseIndex int, base config.ConnectionConf
 		}
 		updated := base
 		updated.Database = databaseName
-		if err := a.store.Update(baseIndex, updated); err != nil {
+		if _, err := a.store.Update(base, updated); err != nil {
 			a.ShowAlert(fmt.Sprintf("%s Could not set the default database:\n\n%v", iconWarn, err), pageServerDatabasePicker)
 			return
 		}
+		a.reconcileSavedConnection()
 		a.pages.RemovePage(pageServerDatabasePicker)
 		a.pages.RemovePage("dashboard")
 		a.showDashboard()
-		a.ShowAlert(fmt.Sprintf("%s %s is now the default database for %s.", iconSuccess, tview.Escape(databaseName), tview.Escape(base.Name)), "dashboard")
+		message := fmt.Sprintf("%s %s is now the default database for %s.", iconSuccess, tview.Escape(databaseLabel(databaseName)), tview.Escape(base.Name))
+		if a.activeConn != nil && a.activeConn.ID == base.ID && a.activeConn.Database != databaseName {
+			message += "\n\nWorkspace still open on " + tview.Escape(databaseLabel(a.activeConn.Database)) + "."
+		}
+		a.ShowAlert(message, "dashboard")
 	}
 
 	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -470,7 +439,7 @@ func savedDatabaseIndex(connections []config.ConnectionConfig, base config.Conne
 func newConnectionForDatabase(base config.ConnectionConfig, databaseName string) config.ConnectionConfig {
 	connection := base
 	connection.ID = ""
-	connection.Database = strings.TrimSpace(databaseName)
+	connection.Database = databaseName
 	connection.LastUsed = ""
 	connection.Active = false
 	if strings.EqualFold(strings.TrimSpace(base.Name), strings.TrimSpace(base.Database)) || strings.TrimSpace(base.Name) == "" {
@@ -483,7 +452,7 @@ func newConnectionForDatabase(base config.ConnectionConfig, databaseName string)
 
 func connectionForDatabase(base config.ConnectionConfig, databaseName string) config.ConnectionConfig {
 	connection := base
-	connection.Database = strings.TrimSpace(databaseName)
+	connection.Database = databaseName
 	connection.Name = connection.Database
 	return connection
 }

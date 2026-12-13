@@ -14,7 +14,6 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
-	"github.com/shreyam1008/dbterm/internal/database"
 	"github.com/shreyam1008/dbterm/internal/format"
 )
 
@@ -689,14 +688,29 @@ type loadingModalOptions struct {
 	cancelText  string
 	onCancel    func()
 	waitForDone bool
+	delay       time.Duration
 }
 
 type loadingReturnState struct {
 	page  string
 	focus tview.Primitive
+	timer *time.Timer
 }
 
 type loadingModalOption func(*loadingModalOptions)
+
+// Fast page loads should never flash a dialog over the rows. Only defer
+// painting: the loader owns input, including cancellation, immediately.
+type delayedLoader struct {
+	*tview.Modal
+	showAt time.Time
+}
+
+func (loader *delayedLoader) Draw(screen tcell.Screen) {
+	if !time.Now().Before(loader.showAt) {
+		loader.Modal.Draw(screen)
+	}
+}
 
 func withLoadingCancel(cancelText string, onCancel func()) loadingModalOption {
 	return func(opts *loadingModalOptions) {
@@ -736,12 +750,6 @@ func (a *App) showLoadingModal(message string, options ...loadingModalOption) ui
 		a.loadingMu.Unlock()
 	}
 	token := a.loadingGeneration.Add(1)
-	a.loadingMu.Lock()
-	if a.loadingReturns == nil {
-		a.loadingReturns = make(map[uint64]loadingReturnState)
-	}
-	a.loadingReturns[token] = returnState
-	a.loadingMu.Unlock()
 	opts := loadingModalOptions{
 		cancelText: "Please wait; this step cannot be cancelled safely.",
 	}
@@ -777,7 +785,23 @@ func (a *App) showLoadingModal(message string, options ...loadingModalOption) ui
 		})
 	}
 
-	a.pages.AddPage("loading", modal, true, true)
+	var overlay tview.Primitive = modal
+	returnState.timer = nil
+	if opts.delay > 0 {
+		overlay = &delayedLoader{Modal: modal, showAt: time.Now().Add(opts.delay)}
+		returnState.timer = time.AfterFunc(opts.delay, func() {
+			if a.loadingGeneration.Load() == token {
+				a.app.Draw()
+			}
+		})
+	}
+	a.loadingMu.Lock()
+	if a.loadingReturns == nil {
+		a.loadingReturns = make(map[uint64]loadingReturnState)
+	}
+	a.loadingReturns[token] = returnState
+	a.loadingMu.Unlock()
+	a.pages.AddPage("loading", overlay, true, true)
 	a.app.SetFocus(modal)
 	return token
 }
@@ -790,6 +814,9 @@ func (a *App) finishLoadingModal(token uint64) bool {
 	returnState, hasReturnState := a.loadingReturns[token]
 	delete(a.loadingReturns, token)
 	a.loadingMu.Unlock()
+	if returnState.timer != nil {
+		returnState.timer.Stop()
+	}
 	if !a.loadingGeneration.CompareAndSwap(token, token+1) {
 		return false
 	}
@@ -805,37 +832,9 @@ func (a *App) finishLoadingModal(token uint64) bool {
 	// case remove only the underlying loading page and preserve the newer
 	// primitive's keyboard focus.
 	if loaderWasFront && hasReturnState {
-		a.restoreLoadingReturnState(returnState)
+		a.restorePageFocus(returnState.page, returnState.focus)
 	}
 	return true
-}
-
-func (a *App) restoreLoadingReturnState(state loadingReturnState) {
-	if a == nil || a.app == nil {
-		return
-	}
-	if state.page != "" && a.pages != nil && !a.pages.HasPage(state.page) {
-		state.focus = nil
-	}
-	if state.page == "main" {
-		switch state.focus {
-		case a.tables, a.queryInput, a.results:
-			a.setFocusWithColor(state.focus)
-			return
-		}
-		switch a.focusedPanel {
-		case a.tables, a.queryInput, a.results:
-			a.setFocusWithColor(a.focusedPanel)
-			return
-		}
-		if a.tables != nil {
-			a.setFocusWithColor(a.tables)
-		}
-		return
-	}
-	if state.focus != nil {
-		a.app.SetFocus(state.focus)
-	}
 }
 
 // runCmd runs a command with a 3-second timeout and returns stdout, or empty on error
@@ -942,11 +941,28 @@ func serviceLoginLabel(connection config.ConnectionConfig) string {
 	if host == "" {
 		host = "localhost"
 	}
-	databaseName := strings.TrimSpace(connection.Database)
+	databaseName := databaseLabel(connection.Database)
 	if databaseName == "" {
 		databaseName = "server"
 	}
-	return fmt.Sprintf("%s · %s@%s/%s", connection.TypeLabel(), connection.User, host, databaseName)
+	return fmt.Sprintf("%s · %s · %s@%s:%s/%s", connection.TypeLabel(), visibleResultText(connection.Name, false),
+		connection.User, host, normalizedConnectionPort(connection.Type, connection.Port), databaseName)
+}
+
+// Picking another database still uses the saved server login. Edits to the
+// endpoint, credentials or policy instead belong to a temporary session.
+func serviceLoginID(saved, session config.ConnectionConfig) string {
+	if saved.Host == "" {
+		saved.Host = "localhost"
+	}
+	if saved.Type == config.PostgreSQL && saved.SSLMode == "" {
+		saved.SSLMode = "disable"
+	}
+	if session.Type == saved.Type && session.Host == saved.Host && session.Port == normalizedConnectionPort(saved.Type, saved.Port) &&
+		session.User == saved.User && session.Password == saved.Password && session.ReadOnly == saved.ReadOnly && session.SSLMode == saved.SSLMode {
+		return saved.ID
+	}
+	return ""
 }
 
 func buildServiceConnectionConfig(form *tview.Form) (*config.ConnectionConfig, error) {
@@ -960,14 +976,12 @@ func buildServiceConnectionConfig(form *tview.Form) (*config.ConnectionConfig, e
 	_, serviceName := dropdown.GetCurrentOption()
 
 	cfg := &config.ConnectionConfig{
-		Host:     formInputValueByLabel(form, connLabelHost),
-		Port:     formInputValueByLabel(form, connLabelPort),
-		User:     formInputValueByLabel(form, connLabelUser),
-		Database: formInputValueByLabel(form, connLabelDatabase),
-	}
-	if passwordField, ok := form.GetFormItemByLabel(connLabelPassword).(*tview.InputField); ok {
-		// A password is not prose: preserve whitespace exactly as entered.
-		cfg.Password = passwordField.GetText()
+		Host:     formInputValue(form, connFieldHost),
+		Port:     formInputValue(form, connFieldPort),
+		User:     formInputValue(form, connFieldUser),
+		Password: formInputValue(form, connFieldPassword),
+		Database: formInputValue(form, connFieldDatabase),
+		ReadOnly: formCheckboxChecked(form, connFieldReadOnly),
 	}
 
 	if cfg.Host == "" {
@@ -979,7 +993,10 @@ func buildServiceConnectionConfig(form *tview.Form) (*config.ConnectionConfig, e
 	switch serviceName {
 	case "PostgreSQL":
 		cfg.Type = config.PostgreSQL
-		cfg.SSLMode = "disable"
+		cfg.SSLMode = formInputValue(form, connFieldSSLMode)
+		if cfg.SSLMode == "" {
+			cfg.SSLMode = "disable"
+		}
 		if cfg.Port == "" {
 			cfg.Port = "5432"
 		}
@@ -1002,7 +1019,7 @@ func buildServiceConnectionConfig(form *tview.Form) (*config.ConnectionConfig, e
 
 // showConnectServiceModal displays a focused local-service connection flow.
 // Discovery and connection both use the values visible in this form.
-func (a *App) showConnectServiceModal() {
+func (a *App) showConnectServiceModal() *tview.Form {
 	form := tview.NewForm()
 	form.SetTitle(fmt.Sprintf(" %s Connect to a Local Service ", iconConnect))
 	form.SetTitleColor(blue)
@@ -1014,7 +1031,7 @@ func (a *App) showConnectServiceModal() {
 	selectedSavedLogin := 0
 	for index, connection := range savedLogins {
 		savedOptions = append(savedOptions, serviceLoginLabel(connection))
-		if connection.Active || (a.activeConn != nil && a.activeConn.ID != "" && connection.ID == a.activeConn.ID) {
+		if (connection.Active && selectedSavedLogin == 0) || (a.activeConn != nil && a.activeConn.ID != "" && connection.ID == a.activeConn.ID) {
 			selectedSavedLogin = index + 1
 		}
 	}
@@ -1026,63 +1043,73 @@ func (a *App) showConnectServiceModal() {
 	form.AddInputField(connLabelDatabase, "", 30, nil, nil)
 	form.AddInputField(connLabelUser, "root", 30, nil, nil)
 	form.AddPasswordField(connLabelPassword, "", 30, '*', nil)
+	form.AddCheckbox(connLabelReadOnly, false, nil)
 
 	savedDropDown := form.GetFormItemByLabel(serviceLabelSavedLogin).(*tview.DropDown)
 	savedDropDown.SetUseStyleTags(false)
 	serviceDropDown := form.GetFormItemByLabel(serviceLabelType).(*tview.DropDown)
-	applyingSavedLogin := false
-	serviceDropDown.SetSelectedFunc(func(serviceName string, _ int) {
-		if !applyingSavedLogin {
-			savedDropDown.SetCurrentOption(0)
+	readOnly := form.GetFormItemByLabel(connLabelReadOnly).(*tview.Checkbox)
+	_, currentService := serviceDropDown.GetCurrentOption()
+	applyLogin := func(connection config.ConnectionConfig) {
+		setFormInputValue(form, connFieldHost, connection.Host)
+		setFormInputValue(form, connFieldPort, connection.Port)
+		setFormInputValue(form, connFieldDatabase, connection.Database)
+		setFormInputValue(form, connFieldUser, connection.User)
+		setFormInputValue(form, connFieldPassword, connection.Password)
+		readOnly.SetChecked(connection.ReadOnly)
+		if index := form.GetFormItemIndex(connLabelSSLMode); index >= 0 {
+			form.RemoveFormItem(index)
 		}
-		userInput := form.GetFormItemByLabel(connLabelUser).(*tview.InputField)
-		portInput := form.GetFormItemByLabel(connLabelPort).(*tview.InputField)
-		if serviceName == "PostgreSQL" {
-			userInput.SetText("postgres")
-			portInput.SetText("5432")
-		} else {
-			userInput.SetText("root")
-			portInput.SetText("3306")
+		if connection.Type == config.PostgreSQL {
+			form.AddInputField(connLabelSSLMode, connection.SSLMode, 18, nil, nil)
+		}
+	}
+	serviceDropDown.SetSelectedFunc(func(serviceName string, _ int) {
+		if serviceName != currentService {
+			currentService = serviceName
+			savedDropDown.SetCurrentOption(0)
 		}
 	})
 	savedDropDown.SetSelectedFunc(func(_ string, optionIndex int) {
 		if optionIndex <= 0 || optionIndex > len(savedLogins) {
+			// Do not carry a saved password over to a different login or engine.
+			if currentService == "PostgreSQL" {
+				applyLogin(config.ConnectionConfig{Type: config.PostgreSQL, Host: "localhost", Port: "5432", User: "postgres", SSLMode: "disable"})
+			} else {
+				applyLogin(config.ConnectionConfig{Type: config.MySQL, Host: "localhost", Port: "3306", User: "root"})
+			}
 			return
 		}
 		connection := savedLogins[optionIndex-1]
-		applyingSavedLogin = true
+		currentService = connection.TypeLabel()
 		if connection.Type == config.PostgreSQL {
 			serviceDropDown.SetCurrentOption(1)
 		} else {
 			serviceDropDown.SetCurrentOption(0)
 		}
-		setFormInputValueByLabel(form, connLabelHost, connection.Host)
-		setFormInputValueByLabel(form, connLabelPort, connection.Port)
-		setFormInputValueByLabel(form, connLabelDatabase, connection.Database)
-		setFormInputValueByLabel(form, connLabelUser, connection.User)
-		setFormInputValueByLabel(form, connLabelPassword, connection.Password)
-		applyingSavedLogin = false
+		applyLogin(connection)
 	})
 	if selectedSavedLogin > 0 {
 		savedDropDown.SetCurrentOption(selectedSavedLogin)
 	}
 
-	form.AddButton("Connect / Browse", func() {
+	connect := func(browse bool) {
 		cfg, err := buildServiceConnectionConfig(form)
 		if err != nil {
 			a.ShowAlert(fmt.Sprintf("%s Cannot connect:\n\n%v", iconInfo, err), serviceConnectionPage)
 			return
 		}
-		if strings.TrimSpace(cfg.Database) == "" {
-			a.discoverServiceDatabases(form)
+		if index, _ := savedDropDown.GetCurrentOption(); index > 0 {
+			cfg.ID = serviceLoginID(savedLogins[index-1], *cfg)
+		}
+		if browse || cfg.Database == "" {
+			a.discoverServiceDatabases(form, cfg)
 			return
 		}
-		a.connectServiceConfig(cfg)
-	})
-
-	form.AddButton("Find DBs", func() {
-		a.discoverServiceDatabases(form)
-	})
+		a.openWorkspace(cfg, serviceConnectionPage)
+	}
+	form.AddButton("Connect / Browse", func() { connect(false) })
+	form.AddButton("Find DBs", func() { connect(true) })
 
 	closeForm := func() {
 		a.pages.RemovePage(serviceConnectionPage)
@@ -1103,16 +1130,24 @@ func (a *App) showConnectServiceModal() {
 		return event
 	})
 
+	modalW, modalH := a.modalSize(68, 92, 20, 24)
+	// Leave room for the ninth field (PostgreSQL SSL mode) and the actions
+	// together on a standard 80x24 terminal.
+	if modalH < 24 {
+		form.SetBorderPadding(0, 0, 1, 1)
+	}
+	if modalH < 22 {
+		form.SetItemPadding(0)
+	}
 	hint := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter).
-		SetText(fmt.Sprintf(" [yellow]Database is optional[-] — Connect lists every database visible to this DB login  │  [yellow]Esc[-] Back %s", iconBack))
+		SetText(footerTextThatFits(modalW, " Leave the database blank to browse  │  [yellow]Esc[-] Back", " [yellow]Esc[-] Back"))
 	hint.SetBackgroundColor(crust)
 	formWithHint := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(form, 0, 1, true).
 		AddItem(hint, 1, 0, false)
 
-	modalW, modalH := a.modalSize(68, 92, 20, 24)
 	grid := tview.NewGrid().
 		SetColumns(0, modalW, 0).
 		SetRows(0, modalH, 0).
@@ -1120,64 +1155,10 @@ func (a *App) showConnectServiceModal() {
 
 	a.pages.AddPage(serviceConnectionPage, grid, true, true)
 	a.app.SetFocus(form)
+	return form
 }
 
-func (a *App) connectServiceConfig(cfg *config.ConnectionConfig) {
-	loadingToken := a.showLoadingModal(fmt.Sprintf("Connecting to %s...", cfg.Database))
-	selectedTable := a.selectedTable
-	currentTableIndex := a.tables.GetCurrentItem()
-
-	go func() {
-		db, connectErr := database.Connect(cfg)
-		var snapshot *tableListSnapshot
-		var tableLoadErr error
-		if connectErr == nil {
-			snapshot, tableLoadErr = loadTableListSnapshot(db, cfg.Type, selectedTable, currentTableIndex)
-		}
-		a.app.QueueUpdateDraw(func() {
-			if !a.finishLoadingModal(loadingToken) {
-				if db != nil {
-					_ = db.Close()
-				}
-				return
-			}
-			if connectErr != nil {
-				a.ShowAlert(fmt.Sprintf("%s Connection failed:\n\n%v\n\n%s",
-					iconFail, connectErr, connectionHint(connectErr, cfg)), serviceConnectionPage)
-				return
-			}
-
-			a.cleanup()
-			a.db = db
-			a.dbType = cfg.Type
-			a.dbName = cfg.Name
-			a.activeConn = cloneConnectionConfig(cfg)
-			if tableLoadErr != nil {
-				a.applyTableListSnapshot(&tableListSnapshot{
-					items: []tableListSnapshotItem{{label: fmt.Sprintf("[gray]%s Tables could not be loaded[-]", iconWarn)}},
-				})
-				a.ShowAlert(fmt.Sprintf("%s Connected, but could not load tables:\n\n%v\n\nYou can still run queries manually.", iconWarn, tableLoadErr), "main")
-			} else {
-				a.applyTableListSnapshot(snapshot)
-				a.loadDatabaseObjects()
-			}
-			a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
-			a.pages.RemovePage(serviceConnectionPage)
-			a.pages.RemovePage("services")
-			a.pages.ShowPage("main")
-			a.setFocusWithColor(a.tables)
-			a.updateStatusBar(fmt.Sprintf("[green]Connected to %s[-]", cfg.Database), 0)
-		})
-	}()
-}
-
-func (a *App) discoverServiceDatabases(form *tview.Form) {
-	cfg, err := buildServiceConnectionConfig(form)
-	if err != nil {
-		a.ShowAlert(fmt.Sprintf("%s Cannot find databases:\n\n%v", iconInfo, err), serviceConnectionPage)
-		return
-	}
-
+func (a *App) discoverServiceDatabases(form *tview.Form, cfg *config.ConnectionConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	loadingToken := a.showLoadingModal(
 		fmt.Sprintf("Finding databases on %s:%s...", cfg.Host, cfg.Port),
@@ -1195,8 +1176,7 @@ func (a *App) discoverServiceDatabases(form *tview.Form) {
 				return
 			}
 			if discoveryErr != nil {
-				a.ShowAlert(fmt.Sprintf("%s Could not find databases on %s:%s:\n\n%v\n\n%s",
-					iconWarn, cfg.Host, cfg.Port, discoveryErr, connectionHint(discoveryErr, cfg)), serviceConnectionPage)
+				a.ShowAlert(databaseDiscoveryError(cfg, discoveryErr), serviceConnectionPage)
 				return
 			}
 			if len(names) == 0 {
@@ -1204,7 +1184,7 @@ func (a *App) discoverServiceDatabases(form *tview.Form) {
 					iconInfo, cfg.User, cfg.Host, cfg.Port), serviceConnectionPage)
 				return
 			}
-			names = databasesWithCurrentFirst(names, formInputValueByLabel(form, connLabelDatabase))
+			names = databasesWithCurrentFirst(names, formInputValue(form, connFieldDatabase))
 			a.showServiceDatabasePicker(form, cfg, names)
 		})
 	}()
@@ -1231,11 +1211,11 @@ func (a *App) showServiceDatabasePicker(parentForm *tview.Form, cfg *config.Conn
 
 	for _, name := range names {
 		databaseName := name
-		list.AddItem(fmt.Sprintf("  %s  %s", iconDatabase, tview.Escape(databaseName)), "", 0, func() {
+		list.AddItem(fmt.Sprintf("  %s  %s", iconDatabase, tview.Escape(databaseLabel(databaseName))), "", 0, func() {
 			setFormInputValueByLabel(parentForm, connLabelDatabase, databaseName)
 			a.pages.RemovePage(serviceDatabasePicker)
 			selected := connectionForDatabase(*cfg, databaseName)
-			a.connectServiceConfig(&selected)
+			a.openWorkspace(&selected, serviceConnectionPage)
 		})
 	}
 

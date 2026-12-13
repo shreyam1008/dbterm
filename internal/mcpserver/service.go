@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,7 +28,7 @@ func newService(options Options) *service {
 		options.StoreLoader = config.LoadStore
 	}
 	if options.Connector == nil {
-		options.Connector = database.Connect
+		options.Connector = database.ConnectContext
 	}
 	maxRows := options.MaxRows
 	if maxRows <= 0 {
@@ -129,56 +128,14 @@ func (s *service) connect(ctx context.Context, cfg config.ConnectionConfig) (*sq
 	ctx, cancel := context.WithTimeout(ctx, s.limits.queryTimeout)
 	connectCfg := cfg
 	if cfg.Type == config.SQLite {
-		readOnlyPath, err := sqliteReadOnlyDSN(cfg.FilePath)
-		if err != nil {
-			cancel()
-			return nil, nil, nil, err
-		}
-		connectCfg.FilePath = readOnlyPath
 		connectCfg.ReadOnly = true
 	}
-	db, err := s.options.Connector(&connectCfg)
+	db, err := s.options.Connector(ctx, &connectCfg)
 	if err != nil {
 		cancel()
 		return nil, nil, nil, fmt.Errorf("connect to profile %q: %s", cfg.ID, redactError(err, cfg))
 	}
 	return db, ctx, func() { cancel(); db.Close() }, nil
-}
-
-func sqliteReadOnlyDSN(path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", fmt.Errorf("SQLite file path is required")
-	}
-	if path == ":memory:" || strings.Contains(path, "mode=memory") {
-		return "", fmt.Errorf("in-memory SQLite profiles are not available to the MCP server")
-	}
-	if strings.HasPrefix(path, "file:") {
-		parsed, err := url.Parse(path)
-		if err != nil {
-			return "", fmt.Errorf("parse SQLite file URI: %w", err)
-		}
-		query := parsed.Query()
-		query.Set("mode", "ro")
-		parsed.RawQuery = query.Encode()
-		return parsed.String(), nil
-	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve SQLite file path: %w", err)
-	}
-	// URL.Path uses slash separators. Feeding a Windows path with backslashes
-	// to url.URL percent-encodes those separators and modernc SQLite can parse
-	// the result as an invalid URI (observed as SQLITE_NOMEM).
-	slashed := filepath.ToSlash(absolute)
-	if filepath.VolumeName(absolute) != "" && !strings.HasPrefix(slashed, "/") {
-		slashed = "/" + slashed
-	}
-	parsed := &url.URL{Scheme: "file", Path: slashed}
-	query := parsed.Query()
-	query.Set("mode", "ro")
-	parsed.RawQuery = query.Encode()
-	return parsed.String(), nil
 }
 
 func redactError(err error, cfg config.ConnectionConfig) string {

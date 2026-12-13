@@ -30,10 +30,10 @@ their own versions and verified hashes.
 | Go module / pkg.go.dev | Published |
 | Homebrew | Published in [`shreyam1008/homebrew-tap`](https://github.com/shreyam1008/homebrew-tap); the tap formula records the current channel version |
 | Scoop | Published in [`shreyam1008/scoop-bucket`](https://github.com/shreyam1008/scoop-bucket); the bucket manifest records the current channel version |
-| WinGet | [`Shreyam1008.dbterm`](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) is public at v0.11.2 via [PR 445489](https://github.com/microsoft/winget-pkgs/pull/445489). Update the existing portable package after validating both Windows assets. |
-| Microsoft Store | [Public listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8); its approved package can lag GitHub. See [Store packaging and updates](../docs/microsoft-store.md). |
+| WinGet | [`Shreyam1008.dbterm`](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) is public at v0.13.0 via [PR #498309](https://github.com/microsoft/winget-pkgs/pull/498309). Update the existing portable package after validating both Windows assets. |
+| Microsoft Store | The [US Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves v0.11.1.0. The [v0.13.0.0 x64 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/47616843896) is a build candidate; upload awaits listing access and installed-package acceptance. |
 | AUR | Local packaging recipe only; AUR RPC returned no published `dbterm-bin` package |
-| Snap Store | Classic Snap candidate is built in the release workflow; candidate/stable publication requires an authenticated Snap Store account and review |
+| Snap Store | Tamor's classic Snap is a GitHub release artifact. No public Snap Store channel. |
 | Flatpak | Held for now; dbterm is a terminal-first client with local database drivers and no hosted GUI service |
 
 ## Snap candidate

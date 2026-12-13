@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/rivo/uniseg"
 	backupcore "github.com/shreyam1008/dbterm/internal/backup"
 	"github.com/shreyam1008/dbterm/internal/ui"
 )
@@ -87,6 +88,7 @@ func main() {
 	fmt.Println("  \033[38;2;166;227;161mStarting...\033[0m Press \033[33mCtrl+P\033[0m for the palette or \033[33mAlt+H\033[0m for the guide.")
 	fmt.Println()
 
+	uniseg.VTECellWidths = os.Getenv("VTE_VERSION") != "" && os.Getenv("TMUX") == "" && os.Getenv("STY") == ""
 	app := ui.NewAppWithBuildInfo(ui.BuildInfo{
 		Version:     buildVersion(),
 		ReleaseName: buildReleaseName(buildVersion()),

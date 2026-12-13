@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 // sqliteJournalSpec is kept with the local checkpoint and in its durable source
@@ -44,6 +45,25 @@ type sqliteJournalChange struct {
 	Before   *encodedRow
 	After    *encodedRow
 	Probe    bool
+}
+
+func checkSQLiteJournalConflict(ctx context.Context, source Queryer) error {
+	rows, err := source.QueryContext(ctx, `SELECT type,name FROM main.sqlite_schema WHERE type IN ('table','trigger') AND name GLOB '__dbterm_cp_*'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			return err
+		}
+		if kind == "table" && database.IsCheckpointJournalTable(config.SQLite, name) ||
+			kind == "trigger" && database.IsSQLiteCheckpointTrigger(name) {
+			return fmt.Errorf("this SQLite file already contains a checkpoint journal; stop or remove it before starting another")
+		}
+	}
+	return rows.Err()
 }
 
 func installSQLiteJournal(ctx context.Context, source *sql.DB, id string, plans []TablePlan) (JournalSpec, error) {
@@ -196,36 +216,66 @@ func cleanupSQLiteJournal(ctx context.Context, source *sql.DB, spec JournalSpec)
 		return err
 	}
 	defer tx.Rollback()
-	var journalSQL string
-	err = tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name=?`, state.Name).Scan(&journalSQL)
-	if err == sql.ErrNoRows {
-		// DROP TABLE on the journal does not remove triggers attached to the
-		// application tables. They would keep rejecting writes to their missing
-		// destination. The saved local receipt still proves their exact names
-		// and SQL; remove those verified objects even without the source owner
-		// row. Any replacement definition makes cleanup fail and roll back.
-		if err := sqliteJournalDrop(ctx, tx, state); err != nil {
-			return err
-		}
-		return tx.Commit()
+	// DROP TABLE leaves triggers attached to the application tables. The
+	// saved receipt still proves their exact names and SQL. Also allow a retry
+	// after the source cleanup committed but the local state save failed.
+	if err := verifySQLiteJournalOwner(ctx, tx, spec.ID, state); err != nil && err != sql.ErrNoRows {
+		return err
 	}
-	if err != nil {
+	if err := sqliteJournalDrop(ctx, tx, state); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Only a missing journal table returns sql.ErrNoRows. A missing or invalid
+// owner row in an existing table is an ownership failure, even on retry.
+func verifySQLiteJournalOwner(ctx context.Context, source Queryer, id string, state sqliteJournalSpec) error {
+	var journalSQL string
+	if err := source.QueryRowContext(ctx, `SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?`, state.Name).Scan(&journalSQL); err != nil {
 		return err
 	}
 	if len(state.Objects) == 0 || state.Objects[0].Type != "table" || state.Objects[0].Name != state.Name || state.Objects[0].SQL != journalSQL {
 		return fmt.Errorf("refuse cleanup: SQLite journal table ownership definition changed")
 	}
 	var owner string
-	if err := tx.QueryRowContext(ctx, `SELECT before_row FROM `+quoteName(config.SQLite, state.Name)+` WHERE seq=0 AND op='meta'`).Scan(&owner); err != nil {
+	if err := source.QueryRowContext(ctx, `SELECT before_row FROM main.`+quoteName(config.SQLite, state.Name)+` WHERE seq=0 AND op='meta'`).Scan(&owner); err != nil {
 		return fmt.Errorf("refuse cleanup without SQLite journal ownership receipt: %w", err)
 	}
-	if owner != spec.ID {
+	if owner != id {
 		return fmt.Errorf("refuse cleanup: SQLite journal belongs to another checkpoint")
 	}
-	if err := sqliteJournalDrop(ctx, tx, state); err != nil {
+	return nil
+}
+
+// A relative file name alone cannot identify a journal across launches.
+// Demand a positive match before binding the old checkpoint to an absolute
+// path, even though normal cleanup of an already bound file is idempotent.
+func verifySQLiteJournalFile(ctx context.Context, source Queryer, spec JournalSpec) error {
+	var state sqliteJournalSpec
+	if err := json.Unmarshal(spec.State, &state); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := sqliteJournalCheckReceipt(spec, state); err != nil {
+		return err
+	}
+	if err := verifySQLiteJournalOwner(ctx, source, spec.ID, state); err != sql.ErrNoRows {
+		return err
+	}
+	for _, object := range state.Objects {
+		if object.Type != "trigger" || object.Dropped {
+			continue
+		}
+		var found bool
+		if err := source.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.sqlite_schema
+			WHERE type='trigger' AND name=? AND sql=?)`, object.Name, object.SQL).Scan(&found); err != nil {
+			return err
+		}
+		if found {
+			return nil
+		}
+	}
+	return fmt.Errorf("the open file has no matching checkpoint journal or owned triggers; connect to the original SQLite file")
 }
 
 type sqliteJournalExecutor interface {

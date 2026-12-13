@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,57 +17,54 @@ import (
 	"github.com/shreyam1008/dbterm/internal/database"
 )
 
-// DirectConnect connects to a database using provided parameters
-func (a *App) DirectConnect(dbType config.DBType, dsn, name string) error {
-	// Create a temporary config
-	cfg := &config.ConnectionConfig{
-		Name: name,
-		Type: dbType,
-	}
-
-	// For DirectConnect, we need to handle DSN differently since database.Connect expects
-	// specific fields for some DBs, or we can patch it to use DSN if available.
-	// parseConnectionString fills the structured fields used below.
-	// Since we constructed the DSN in services.go, let's parse it back to config fields!
-	// This ensures database.Connect (which uses fields) works correctly.
-
-	parsed, err := parseConnectionString(dbType, dsn)
-	if err != nil {
-		return err
-	}
-	// Copy parsed fields to our config
-	cfg.Host = parsed.Host
-	cfg.Port = parsed.Port
-	cfg.User = parsed.User
-	cfg.Password = parsed.Password
-	cfg.Database = parsed.Database
-	cfg.SSLMode = parsed.SSLMode
-
-	// Connect
-	db, err := database.Connect(cfg)
-	if err != nil {
-		return err
-	}
-
-	// Update App state
+func (a *App) activateConnection(db *sql.DB, cfg *config.ConnectionConfig) {
 	a.cleanup()
 	a.db = db
 	a.dbType = cfg.Type
 	a.dbName = cfg.Name
 	a.activeConn = cloneConnectionConfig(cfg)
-
-	// Load tables
-	if err := a.LoadTables(); err != nil {
-		// We connected but failed to list tables. This is a partial success/warning state.
-		// For DirectConnect, let's just return the error so the UI shows it,
-		// but we keep the connection open.
-		return fmt.Errorf("connected but failed to list tables: %w", err)
+	if a.store != nil {
+		if index := a.store.ConnectionIndex(cfg.ID); index >= 0 {
+			a.activeProfile = cloneConnectionConfig(&a.store.Connections[index])
+		}
 	}
+	a.setQueryDraft(a.queryDrafts[draftKey(cfg)])
+}
 
-	// Reset page title for results
-	a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
-
-	return nil
+// Every store mutation reloads the whole file. Compare with the login captured
+// at activation, not the potentially newer snapshot already in the store.
+// The session itself may be browsing a different database on that server.
+func (a *App) reconcileSavedConnection() {
+	if a.activeProfile == nil || a.activeConn == nil {
+		return
+	}
+	index := a.store.ConnectionIndex(a.activeProfile.ID)
+	if index < 0 {
+		a.cleanup()
+		return
+	}
+	previous, saved := *a.activeProfile, a.store.Connections[index]
+	previous.Name, previous.Active, previous.LastUsed, previous.ReadOnly = saved.Name, saved.Active, saved.LastUsed, saved.ReadOnly
+	if saved.Type == config.PostgreSQL || saved.Type == config.MySQL {
+		// The default is for the next connection. Changing it must neither
+		// retarget nor discard the database already open on this login.
+		previous.Database = saved.Database
+	}
+	if previous != saved || (saved.Type == config.SQLite && saved.ReadOnly && !a.activeConn.ReadOnly) {
+		a.cleanup()
+		return
+	}
+	if *a.activeProfile == saved {
+		return
+	}
+	if saved.ReadOnly {
+		a.activeConn.ReadOnly = true
+	}
+	if a.activeConn.Name == a.activeProfile.Name {
+		a.activeConn.Name, a.dbName = saved.Name, saved.Name
+	}
+	*a.activeProfile = saved
+	a.updateStatusBar("", a.currentResultRowCount())
 }
 
 func cloneConnectionConfig(cfg *config.ConnectionConfig) *config.ConnectionConfig {
@@ -77,20 +76,21 @@ func cloneConnectionConfig(cfg *config.ConnectionConfig) *config.ConnectionConfi
 }
 
 const (
-	connLabelName       = "Name (*)"
-	connLabelType       = "Type (*) " + iconDropdown
-	connLabelReadOnly   = "Read-Only Guard (not DB-enforced)"
-	connLabelDSN        = "Connection String (Optional)"
-	connLabelHost       = "Host"
-	connLabelPort       = "Port"
-	connLabelUser       = "User"
-	connLabelPassword   = "Password"
-	connLabelDatabase   = "Default Database (optional)"
-	connLabelSSLMode    = "SSL Mode (PostgreSQL)"
-	connLabelFilePath   = "File Path (SQLite)"
-	connLabelAuthToken  = "Auth Token"
-	connLabelAccountID  = "Account ID"
-	connLabelDatabaseID = "Database ID (UUID)"
+	connLabelName        = "Name (*)"
+	connLabelType        = "Type (*) " + iconDropdown
+	connLabelReadOnly    = "Read-Only Guard (not DB-enforced)"
+	connLabelSQLiteGuard = "Open file read-only"
+	connLabelDSN         = "Connection String (import once)"
+	connLabelHost        = "Host"
+	connLabelPort        = "Port"
+	connLabelUser        = "User"
+	connLabelPassword    = "Password"
+	connLabelDatabase    = "Default Database (optional)"
+	connLabelSSLMode     = "SSL Mode (PostgreSQL)"
+	connLabelFilePath    = "File Path (SQLite)"
+	connLabelAuthToken   = "Auth Token"
+	connLabelAccountID   = "Account ID"
+	connLabelDatabaseID  = "Database ID (UUID)"
 )
 
 type connectFieldKey string
@@ -157,39 +157,34 @@ type connectionSaveContinuation struct {
 
 // showConnectionForm displays the standard form for creating or editing a
 // connection from Dashboard.
-func (a *App) showConnectionForm(editConn *config.ConnectionConfig, editIndex int) {
-	a.showConnectionFormWithContinuation(editConn, editIndex, nil)
+func (a *App) showConnectionForm(editConn *config.ConnectionConfig) {
+	a.showConnectionFormWithInitial(editConn, nil, nil, "")
 }
 
 // showNewConnectionForBackup keeps the user's backup intent while they add a
 // connection. Scheduled jobs must reference a saved connection so the
 // background agent can resolve it after the interactive TUI exits.
 func (a *App) showNewConnectionForBackup(onSaved func(config.ConnectionConfig)) *tview.Form {
-	return a.showConnectionFormWithContinuation(nil, -1, &connectionSaveContinuation{
+	return a.showConnectionFormWithInitial(nil, &connectionSaveContinuation{
 		title:                   fmt.Sprintf(" %s Add Database for Backup ", iconConnect),
 		buttonLabel:             "Save & Continue",
 		requireSpecificDatabase: true,
 		onSaved:                 onSaved,
 		returnFocus:             a.app.GetFocus(),
-	})
-}
-
-func (a *App) showConnectionFormWithContinuation(editConn *config.ConnectionConfig, editIndex int, continuation *connectionSaveContinuation) *tview.Form {
-	return a.showConnectionFormWithInitial(editConn, editIndex, continuation, nil, "")
+	}, nil, "")
 }
 
 // showPrefilledConnectionForm creates a distinct saved connection while
 // retaining the selected server's credentials and transport settings.
 func (a *App) showPrefilledConnectionForm(prefill *config.ConnectionConfig, title string) *tview.Form {
-	return a.showConnectionFormWithInitial(nil, -1, nil, prefill, title)
+	return a.showConnectionFormWithInitial(nil, nil, prefill, title)
 }
 
 func (a *App) showSQLiteConnectionForm() {
-	a.showPrefilledConnectionForm(&config.ConnectionConfig{Type: config.SQLite}, " Connect a SQLite file ")
+	a.showPrefilledConnectionForm(&config.ConnectionConfig{Type: config.SQLite, ReadOnly: true}, " Connect a SQLite file ")
 }
 
-func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, editIndex int, continuation *connectionSaveContinuation, prefill *config.ConnectionConfig, titleOverride string) *tview.Form {
-	isEdit := editConn != nil
+func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, continuation *connectionSaveContinuation, prefill *config.ConnectionConfig, titleOverride string) *tview.Form {
 	initialConn := editConn
 	if initialConn == nil {
 		initialConn = prefill
@@ -200,7 +195,6 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 	dbTypes := []string{"PostgreSQL", "MySQL", "SQLite", "Turso", "Cloudflare D1"}
 	initialType := 0
 	nameDefault := ""
-	connStringDefault := ""
 	hostDefault, portDefault, userDefault, passDefault, dbDefault, fileDefault := "localhost", "5432", "", "", "", ""
 	sslModeDefault := ""
 	readOnlyDefault := false
@@ -233,9 +227,9 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 	form.AddInputField(connLabelName, nameDefault, 30, nil, nil)
 	form.AddDropDown(connLabelType, dbTypes, initialType, nil)
 	form.AddCheckbox(connLabelReadOnly, readOnlyDefault, nil)
+	guard := form.GetFormItemByLabel(connLabelReadOnly).(*tview.Checkbox)
 
 	fieldValues := map[connectFieldKey]string{
-		connFieldDSN:        connStringDefault,
 		connFieldHost:       hostDefault,
 		connFieldPort:       portDefault,
 		connFieldUser:       userDefault,
@@ -264,7 +258,7 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 	}
 
 	addNetworkFields := func(typeName string) {
-		form.AddInputField(connLabelDSN, fieldValues[connFieldDSN], 0, nil, nil)
+		form.AddPasswordField(connLabelDSN, fieldValues[connFieldDSN], 0, '*', nil)
 		form.AddInputField(connLabelHost, fieldValues[connFieldHost], 30, nil, nil)
 		form.AddInputField(connLabelPort, fieldValues[connFieldPort], 10, nil, nil)
 		form.AddInputField(connLabelUser, fieldValues[connFieldUser], 30, nil, nil)
@@ -293,35 +287,48 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 
 	_, initialTypeName := form.GetFormItemByLabel(connLabelType).(*tview.DropDown).GetCurrentOption()
 	currentTypeName := initialTypeName
+	sqliteGuard, otherGuard := true, readOnlyDefault
+	if initialTypeName == "SQLite" {
+		sqliteGuard = readOnlyDefault
+	}
 
 	var footer *tview.TextView
 	updateFooter := func() {
 		if footer == nil {
 			return
 		}
-		screenW, _ := a.getScreenSize()
-		footer.SetText(connectFooterText(screenW, dbTypeFromName(currentTypeName)))
+		modalW, _ := a.modalSize(56, 88, 18, 28)
+		footer.SetText(connectFooterText(modalW, dbTypeFromName(currentTypeName)))
 	}
 
 	applyFieldsForType := func(typeName string) {
 		removeDynamicFields()
+		previousType := currentTypeName
+		if previousType == "SQLite" {
+			sqliteGuard = guard.IsChecked()
+		} else {
+			otherGuard = guard.IsChecked()
+		}
 		currentTypeName = typeName
+		guard.SetLabel(connLabelReadOnly).SetChecked(otherGuard)
 		switch typeName {
 		case "SQLite":
+			guard.SetLabel(connLabelSQLiteGuard).SetChecked(sqliteGuard)
 			addSQLiteFields()
 		case "Turso":
 			addTursoFields()
 		case "Cloudflare D1":
 			addD1Fields()
 		default:
-			// Auto-default ports for network DBs if empty or swapped.
+			// Only translate a default when switching engines. A saved or
+			// imported endpoint may intentionally use the other default port.
 			switch typeName {
 			case "PostgreSQL":
-				if fieldValues[connFieldPort] == "" || fieldValues[connFieldPort] == "3306" {
+				if fieldValues[connFieldPort] == "" || (previousType == "MySQL" && fieldValues[connFieldPort] == "3306") {
 					fieldValues[connFieldPort] = "5432"
 				}
 			case "MySQL":
-				if fieldValues[connFieldPort] == "" || fieldValues[connFieldPort] == "5432" {
+				if fieldValues[connFieldPort] == "" || (previousType == "PostgreSQL" && fieldValues[connFieldPort] == "5432") {
 					fieldValues[connFieldPort] = "3306"
 				}
 			}
@@ -330,23 +337,22 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 		updateFooter()
 	}
 
-	typeDropDown := form.GetFormItemByLabel(connLabelType).(*tview.DropDown)
-	typeDropDown.SetSelectedFunc(func(option string, _ int) {
-		applyFieldsForType(option)
-	})
 	applyFieldsForType(initialTypeName)
 
 	// ── Buttons ──
+	const updateAndConnect = "Update & Connect"
+	editTitle := fmt.Sprintf(" ✎ Edit %s ", iconConnect)
 	title := fmt.Sprintf(" %s New Connection ", iconConnect)
 	btnLabel := "Save & Connect"
 	if strings.TrimSpace(titleOverride) != "" {
 		title = titleOverride
 	}
-	if isEdit {
-		title = fmt.Sprintf(" ✎ Edit %s ", iconConnect)
-		btnLabel = "Update & Connect"
+	if editConn != nil {
+		title = editTitle
+		btnLabel = updateAndConnect
 	}
 
+	profileSaved := false
 	if continuation != nil {
 		if strings.TrimSpace(continuation.title) != "" {
 			title = continuation.title
@@ -367,6 +373,7 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 				a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%v", iconWarn, err), "connectModal")
 				return
 			}
+			a.reconcileSavedConnection()
 			saved := a.store.Connections[len(a.store.Connections)-1]
 			a.pages.RemovePage("connectModal")
 			if continuation.onSaved != nil {
@@ -374,44 +381,46 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 			}
 		})
 	} else {
-		form.AddButton(btnLabel, func() {
+		saveProfile := func() *config.ConnectionConfig {
 			cfg := a.buildConfigFromForm(form)
 			if cfg == nil {
-				return
+				return nil
 			}
-			if isEdit {
-				if err := a.store.Update(editIndex, *cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not update connection:\n\n%v", iconWarn, err), "connectModal")
-					return
+
+			var index int
+			if editConn != nil {
+				savedIndex, err := a.store.Update(*editConn, *cfg)
+				if err != nil {
+					a.ShowAlert(fmt.Sprintf("%s Could not update connection:\n\n%s", iconWarn, tview.Escape(err.Error())), "connectModal")
+					return nil
 				}
-				saved := a.store.Connections[editIndex]
-				a.connectWithConfig(&saved, editIndex)
+				index = savedIndex
 			} else {
 				if err := a.store.Add(*cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%v", iconWarn, err), "connectModal")
-					return
+					a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%s", iconWarn, tview.Escape(err.Error())), "connectModal")
+					return nil
 				}
-				idx := len(a.store.Connections) - 1
-				saved := a.store.Connections[idx]
-				a.connectWithConfig(&saved, idx)
+				index = len(a.store.Connections) - 1
+				form.SetTitle(editTitle)
+				form.GetButton(0).SetLabel(updateAndConnect)
+			}
+			saved := a.store.Connections[index]
+			a.dashboardSelection = saved.ID
+			a.reconcileSavedConnection()
+			// Retain the persisted profile as the base of every subsequent
+			// edit, including when the first connection attempt fails.
+			editConn = &saved
+			profileSaved = true
+			return editConn
+		}
+		form.AddButton(btnLabel, func() {
+			if saved := saveProfile(); saved != nil {
+				a.connectWithConfig(saved)
 			}
 		})
-
 		form.AddButton("Save Only", func() {
-			cfg := a.buildConfigFromForm(form)
-			if cfg == nil {
+			if saveProfile() == nil {
 				return
-			}
-			if isEdit {
-				if err := a.store.Update(editIndex, *cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not update connection:\n\n%v", iconWarn, err), "connectModal")
-					return
-				}
-			} else {
-				if err := a.store.Add(*cfg); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Could not save connection:\n\n%v", iconWarn, err), "connectModal")
-					return
-				}
 			}
 			a.pages.RemovePage("connectModal")
 			a.pages.RemovePage("dashboard")
@@ -419,23 +428,22 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 		})
 	}
 
-	form.AddButton("Find DBs", func() {
-		a.discoverConnectionDatabases(form)
-	})
-
-	form.AddButton("Test", func() {
+	test := func() {
 		cfg := a.buildConfigFromForm(form)
 		if cfg == nil {
 			return
 		}
 		a.testConnection(cfg)
-	})
+	}
 
-	form.AddButton("Parse DSN", func() {
+	parseDSN := func() {
 		if _, err := a.applyConnectionStringToForm(form); err != nil {
 			a.ShowAlert(fmt.Sprintf("%s Could not parse connection string:\n\n%v", iconWarn, err), "connectModal")
+			return
 		}
-	})
+		form.SetFocus(form.GetFormItemIndex(connLabelHost))
+		a.app.SetFocus(form)
+	}
 
 	closeForm := func() {
 		a.pages.RemovePage("connectModal")
@@ -444,11 +452,36 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 			return
 		}
 		front, _ := a.pages.GetFrontPage()
-		if front == "" {
+		if front == "" || (front == "dashboard" && profileSaved) {
 			a.showDashboard()
 		}
 	}
-	form.AddButton("Cancel", closeForm)
+	modalW, modalH := a.modalSize(56, 88, 18, 28)
+	saveButtons := form.GetButtonCount()
+	setActions := func(engine string) {
+		for form.GetButtonCount() > saveButtons {
+			form.RemoveButton(saveButtons)
+		}
+		network := engine == "PostgreSQL" || engine == "MySQL"
+		if network {
+			form.AddButton("Find DBs", func() { a.discoverConnectionDatabases(form) })
+		}
+		form.AddButton("Test", test)
+		if network {
+			form.AddButton("Parse DSN", parseDSN)
+		}
+		// Form clips the last button instead of wrapping it. Esc is always
+		// available and shown in the footer, even on the narrow layout.
+		if !network || modalW >= 86 {
+			form.AddButton("Cancel", closeForm)
+		}
+	}
+	typeDropDown := form.GetFormItemByLabel(connLabelType).(*tview.DropDown)
+	typeDropDown.SetSelectedFunc(func(option string, _ int) {
+		applyFieldsForType(option)
+		setActions(option)
+	})
+	setActions(initialTypeName)
 
 	form.SetBorder(true).SetTitle(title).SetTitleColor(mauve).SetBorderColor(surface1)
 	form.SetFieldBackgroundColor(mantle).
@@ -477,7 +510,6 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 		return event
 	})
 
-	modalW, modalH := a.modalSize(56, 88, 18, 28)
 	connectModal := tview.NewGrid().
 		SetColumns(0, modalW, 0).
 		SetRows(0, modalH, 0).
@@ -489,11 +521,15 @@ func (a *App) showConnectionFormWithInitial(editConn *config.ConnectionConfig, e
 }
 
 func connectionNeedsDatabaseChoice(connection config.ConnectionConfig) bool {
-	return (connection.Type == config.PostgreSQL || connection.Type == config.MySQL) && strings.TrimSpace(connection.Database) == ""
+	return (connection.Type == config.PostgreSQL || connection.Type == config.MySQL) && connection.Database == ""
 }
 
 // testConnection tries to connect and shows a result toast
 func (a *App) testConnection(cfg *config.ConnectionConfig) {
+	if cfg.Type == config.SQLite {
+		cfg = cloneConnectionConfig(cfg)
+		cfg.ReadOnly = true
+	}
 	loadingToken := a.showLoadingModal(fmt.Sprintf("Testing %s connection...", cfg.TypeLabel()))
 
 	go func() {
@@ -508,11 +544,11 @@ func (a *App) testConnection(cfg *config.ConnectionConfig) {
 			}
 			if err != nil {
 				a.ShowAlert(fmt.Sprintf("%s Connection failed\n\n%s\n\n%s", iconFail,
-					err.Error(), connectionHint(err, cfg)), "connectModal")
+					tview.Escape(err.Error()), tview.Escape(connectionHint(err, cfg))), "connectModal")
 				return
 			}
 			a.ShowAlert(fmt.Sprintf("%s Connection successful\n\n%s -> %s", iconSuccess,
-				cfg.TypeLabel(), cfg.Name), "connectModal")
+				cfg.TypeLabel(), tview.Escape(cfg.Name)), "connectModal")
 		})
 	}()
 }
@@ -521,14 +557,20 @@ func (a *App) testConnection(cfg *config.ConnectionConfig) {
 func (a *App) buildConfigFromForm(form *tview.Form) *config.ConnectionConfig {
 	getText := func(key connectFieldKey) string { return formInputValue(form, key) }
 
+	_, typeName := form.GetFormItemByLabel(connLabelType).(*tview.DropDown).GetCurrentOption()
+	dbType := dbTypeFromName(typeName)
+	if dbType == config.PostgreSQL || dbType == config.MySQL {
+		if _, err := importConnectionString(form, dbType); err != nil {
+			a.ShowAlert(fmt.Sprintf("%s Could not parse connection string:\n\n%v", iconWarn, err), "connectModal")
+			return nil
+		}
+	}
+
 	name := getText(connFieldName)
 	if name == "" {
 		a.ShowAlert(fmt.Sprintf("%s Connection name is required.\n\nGive it a short, descriptive name like \"local-dev\" or \"prod-db\".", iconInfo), "connectModal")
 		return nil
 	}
-
-	_, typeName := form.GetFormItemByLabel(connLabelType).(*tview.DropDown).GetCurrentOption()
-	dbType := dbTypeFromName(typeName)
 
 	cfg := &config.ConnectionConfig{
 		Name:       name,
@@ -546,55 +588,24 @@ func (a *App) buildConfigFromForm(form *tview.Form) *config.ConnectionConfig {
 		DatabaseID: getText(connFieldDatabaseID),
 	}
 
-	// Optional network DSN: if present, parse and auto-fill individual fields.
-	if dbType != config.SQLite && dbType != config.Turso && dbType != config.CloudflareD1 {
-		if connString := getText(connFieldDSN); connString != "" {
-			parsedCfg, err := parseConnectionString(dbType, connString)
-			if err != nil {
-				a.ShowAlert(fmt.Sprintf("%s Could not parse connection string:\n\n%v", iconWarn, err), "connectModal")
-				return nil
-			}
-			if parsedCfg.Host != "" {
-				cfg.Host = parsedCfg.Host
-				setFormInputValue(form, connFieldHost, parsedCfg.Host)
-			}
-			if parsedCfg.Port != "" {
-				cfg.Port = parsedCfg.Port
-				setFormInputValue(form, connFieldPort, parsedCfg.Port)
-			}
-			if parsedCfg.User != "" {
-				cfg.User = parsedCfg.User
-				setFormInputValue(form, connFieldUser, parsedCfg.User)
-			}
-			if parsedCfg.Password != "" {
-				cfg.Password = parsedCfg.Password
-				setFormInputValue(form, connFieldPassword, parsedCfg.Password)
-			}
-			if parsedCfg.Database != "" {
-				cfg.Database = parsedCfg.Database
-				setFormInputValue(form, connFieldDatabase, parsedCfg.Database)
-			}
-			if parsedCfg.SSLMode != "" {
-				cfg.SSLMode = parsedCfg.SSLMode
-			}
-		}
-	}
-
 	// ── Validation ──
 	switch dbType {
 	case config.SQLite:
 		if cfg.FilePath == "" {
-			a.ShowAlert(fmt.Sprintf("%s File path is required for SQLite.\n\nExample: /home/user/data.db\nA new file will be created if it doesn't exist.", iconInfo), "connectModal")
+			a.ShowAlert(fmt.Sprintf("%s Enter the path of a SQLite file.\n\nExample: /home/user/data.db", iconInfo), "connectModal")
 			return nil
 		}
-		// Check parent directory exists for new files
-		dir := filepath.Dir(cfg.FilePath)
-		if dir != "." && dir != "" {
-			if _, err := os.Stat(dir); os.IsNotExist(err) {
-				a.ShowAlert(fmt.Sprintf("%s Directory does not exist:\n%s\n\nPlease create it first.", iconWarn, dir), "connectModal")
-				return nil
-			}
+		if cfg.FilePath == ":memory:" || strings.HasPrefix(cfg.FilePath, "file:") {
+			a.ShowAlert("Use a local filesystem path, not a SQLite connection string.", "connectModal")
+			return nil
 		}
+		path, err := filepath.Abs(cfg.FilePath)
+		if err != nil {
+			a.ShowAlert("Could not resolve the SQLite file path:\n"+tview.Escape(err.Error()), "connectModal")
+			return nil
+		}
+		cfg.FilePath = path
+		setFormInputValue(form, connFieldFilePath, path)
 	case config.Turso:
 		if cfg.Host == "" {
 			a.ShowAlert(fmt.Sprintf("%s Database URL is required for Turso.\n\nExample: libsql://mydb-user.turso.io", iconInfo), "connectModal")
@@ -653,12 +664,8 @@ func dbTypeFromName(typeName string) config.DBType {
 func connectFooterText(width int, dbType config.DBType) string {
 	switch dbType {
 	case config.SQLite:
-		switch {
-		case width < 78:
-			return fmt.Sprintf(" [yellow]Tab[-] Next  │  [yellow]Esc[-] Back %s", iconBack)
-		default:
-			return fmt.Sprintf(" [yellow]Tab[-] Navigate  │  [yellow]Esc[-] Back %s  │  [#a6adc8]Enter a name and a local file path[-]", iconBack)
-		}
+		return footerTextThatFits(width, "[yellow]Tab[-] Next  │  [yellow]Esc[-] Back  │  Test never creates a file",
+			"[yellow]Esc[-] Back  ·  Test never creates a file", "[yellow]Esc[-] Back")
 	case config.Turso:
 		return fmt.Sprintf(" [yellow]Tab[-] Navigate  │  [yellow]Esc[-] Back %s  │  [gray]Turso: URL + Auth Token[-]", iconBack)
 	case config.CloudflareD1:
@@ -674,11 +681,10 @@ func connectFooterText(width int, dbType config.DBType) string {
 }
 
 func formInputValue(form *tview.Form, key connectFieldKey) string {
-	if key == connFieldPassword {
+	if key == connFieldPassword || key == connFieldDatabase {
 		item := form.GetFormItemByLabel(connectFieldLabel(key))
 		if input, ok := item.(*tview.InputField); ok {
-			// Passwords are opaque credentials; surrounding spaces may be part of
-			// the value and must not be normalized like ordinary form text.
+			// Spaces can be part of the credential or the database identifier.
 			return input.GetText()
 		}
 		return ""
@@ -696,6 +702,9 @@ func formInputValueByLabel(form *tview.Form, label string) string {
 
 func formCheckboxChecked(form *tview.Form, key connectFieldKey) bool {
 	item := form.GetFormItemByLabel(connectFieldLabel(key))
+	if item == nil && key == connFieldReadOnly {
+		item = form.GetFormItemByLabel(connLabelSQLiteGuard)
+	}
 	if checkbox, ok := item.(*tview.Checkbox); ok {
 		return checkbox.IsChecked()
 	}
@@ -714,8 +723,7 @@ func setFormInputValueByLabel(form *tview.Form, label, value string) {
 }
 
 func (a *App) applyConnectionStringToForm(form *tview.Form) (*config.ConnectionConfig, error) {
-	dsn := formInputValue(form, connFieldDSN)
-	if dsn == "" {
+	if formInputValue(form, connFieldDSN) == "" {
 		return nil, fmt.Errorf("connection string is empty")
 	}
 
@@ -726,9 +734,16 @@ func (a *App) applyConnectionStringToForm(form *tview.Form) (*config.ConnectionC
 	}
 
 	_, typeName := typeDropDown.GetCurrentOption()
-	dbType := dbTypeFromName(typeName)
-	if dbType == config.SQLite || dbType == config.Turso || dbType == config.CloudflareD1 {
-		return nil, fmt.Errorf("this database type does not support DSN parsing here")
+	return importConnectionString(form, dbTypeFromName(typeName))
+}
+
+// Parse DSN, Find DBs, Test and Save consume the same one-time import. After
+// success only the editable fields are authoritative, even if validation or
+// the connection attempt subsequently fails.
+func importConnectionString(form *tview.Form, dbType config.DBType) (*config.ConnectionConfig, error) {
+	dsn := formInputValue(form, connFieldDSN)
+	if dsn == "" {
+		return nil, nil
 	}
 
 	parsedCfg, err := parseConnectionString(dbType, dsn)
@@ -741,7 +756,10 @@ func (a *App) applyConnectionStringToForm(form *tview.Form) (*config.ConnectionC
 	setFormInputValue(form, connFieldUser, parsedCfg.User)
 	setFormInputValue(form, connFieldPassword, parsedCfg.Password)
 	setFormInputValue(form, connFieldDatabase, parsedCfg.Database)
-	setFormInputValue(form, connFieldSSLMode, parsedCfg.SSLMode)
+	if parsedCfg.SSLMode != "" {
+		setFormInputValue(form, connFieldSSLMode, parsedCfg.SSLMode)
+	}
+	setFormInputValue(form, connFieldDSN, "")
 	return parsedCfg, nil
 }
 
@@ -757,14 +775,39 @@ func parseConnectionString(dbType config.DBType, connString string) (*config.Con
 }
 
 func parseMySQLConnectionString(connString string) (*config.ConnectionConfig, error) {
-	cfg, err := mysql.ParseDSN(strings.TrimSpace(connString))
-	if err != nil {
-		return nil, fmt.Errorf("invalid MySQL DSN: %w", err)
+	dsn := strings.TrimSpace(connString)
+	// Passwords and socket paths can contain both '/' and '?'. Only the part
+	// after the final slash can contain driver options. Check it before calling
+	// ParseDSN, which panics on the removed "strict" option.
+	_, query, _ := strings.Cut(dsn[strings.LastIndexByte(dsn, '/')+1:], "?")
+	for option := range strings.SplitSeq(query, "&") {
+		key, value, _ := strings.Cut(option, "=")
+		switch key {
+		case "tls":
+			if !strings.EqualFold(value, "false") && value != "0" {
+				return nil, fmt.Errorf("MySQL profiles cannot preserve TLS settings; this DSN cannot be imported")
+			}
+		case "", "timeout", "readTimeout", "writeTimeout", "parseTime", "charset", "collation", "loc":
+		default:
+			return nil, fmt.Errorf("unsupported MySQL DSN option; profiles support a TCP host, port, login and database")
+		}
 	}
-
-	host, port := splitHostPortWithDefault(cfg.Addr, "3306")
-	if cfg.Net == "unix" {
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		// Driver and URL errors may quote the input, including credentials.
+		return nil, fmt.Errorf("invalid MySQL DSN; use user:password@tcp(host:port)/database")
+	}
+	if cfg.Net != "tcp" {
+		return nil, fmt.Errorf("MySQL profiles support TCP only; socket and other network transports cannot be imported")
+	}
+	host, port, err := net.SplitHostPort(cfg.Addr)
+	if err != nil || strings.ContainsAny(host, `/\`) {
+		return nil, fmt.Errorf("invalid MySQL TCP address")
+	}
+	if host == "" {
 		host = "localhost"
+	}
+	if port == "" {
 		port = "3306"
 	}
 
@@ -789,49 +832,71 @@ func parsePostgresConnectionString(connString string) (*config.ConnectionConfig,
 
 func parsePostgresURL(connString string) (*config.ConnectionConfig, error) {
 	u, err := url.Parse(connString)
-	if err != nil {
-		return nil, fmt.Errorf("invalid PostgreSQL URL: %w", err)
+	if err != nil || u.Fragment != "" {
+		return nil, fmt.Errorf("invalid PostgreSQL URL; check the host, port and percent-encoding")
 	}
 	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
-		return nil, fmt.Errorf("unsupported PostgreSQL URL scheme: %s", u.Scheme)
+		return nil, fmt.Errorf("unsupported PostgreSQL URL scheme")
 	}
 
-	host, port := splitHostPortWithDefault(u.Host, "5432")
-	database := strings.TrimPrefix(u.Path, "/")
-
-	user := ""
-	password := ""
+	values := map[string]string{
+		"host": u.Hostname(), "port": u.Port(), "dbname": strings.TrimPrefix(u.Path, "/"),
+	}
 	if u.User != nil {
-		user = u.User.Username()
-		password, _ = u.User.Password()
+		values["user"] = u.User.Username()
+		values["password"], _ = u.User.Password()
 	}
-
-	return &config.ConnectionConfig{
-		Type:     config.PostgreSQL,
-		Host:     host,
-		Port:     port,
-		User:     user,
-		Password: password,
-		Database: database,
-		SSLMode:  u.Query().Get("sslmode"),
-	}, nil
+	options, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("invalid PostgreSQL URL options")
+	}
+	for key, option := range options {
+		key = strings.ToLower(key)
+		if len(option) != 1 || values[key] != "" {
+			return nil, fmt.Errorf("duplicate PostgreSQL URL option")
+		}
+		values[key] = option[0]
+	}
+	return postgresConfigFromValues(values)
 }
 
 func parsePostgresKeyValueDSN(connString string) (*config.ConnectionConfig, error) {
 	fields := splitConnectionStringTokens(connString)
 	values := make(map[string]string, len(fields))
 	for _, field := range fields {
-		keyValue := strings.SplitN(field, "=", 2)
-		if len(keyValue) != 2 {
-			continue
+		key, value, ok := strings.Cut(field, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid PostgreSQL DSN; expected key=value pairs")
 		}
-		key := strings.ToLower(strings.TrimSpace(keyValue[0]))
-		value := strings.TrimSpace(keyValue[1])
-		value = strings.Trim(value, `"'`)
+		key = strings.ToLower(key)
+		if _, duplicate := values[key]; duplicate {
+			return nil, fmt.Errorf("duplicate PostgreSQL DSN option")
+		}
+		// The tokenizer already removed delimiters. Spaces and escaped quotes
+		// inside a quoted password are part of the credential.
 		values[key] = value
 	}
+	return postgresConfigFromValues(values)
+}
 
+func postgresConfigFromValues(values map[string]string) (*config.ConnectionConfig, error) {
+	for key := range values {
+		switch key {
+		case "sslmode":
+			switch values[key] {
+			case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+			default:
+				return nil, fmt.Errorf("invalid PostgreSQL sslmode; use disable, allow, prefer, require, verify-ca or verify-full")
+			}
+		case "host", "port", "user", "password", "dbname", "database", "connect_timeout", "application_name":
+		default:
+			return nil, fmt.Errorf("unsupported PostgreSQL DSN option; profiles support a TCP host, port, login, database and sslmode")
+		}
+	}
 	database := values["dbname"]
+	if database != "" && values["database"] != "" {
+		return nil, fmt.Errorf("specify the PostgreSQL database only once")
+	}
 	if database == "" {
 		database = values["database"]
 	}
@@ -841,6 +906,9 @@ func parsePostgresKeyValueDSN(connString string) (*config.ConnectionConfig, erro
 	}
 
 	host := values["host"]
+	if strings.HasPrefix(host, "@") || strings.ContainsAny(host, `/\,`) || strings.Contains(values["port"], ",") {
+		return nil, fmt.Errorf("PostgreSQL profiles require a single TCP host and port")
+	}
 	if host == "" {
 		host = "localhost"
 	}
@@ -890,68 +958,71 @@ func splitConnectionStringTokens(connString string) []string {
 			}
 		case r == '\'' || r == '"':
 			quote = r
-		case r == ' ' || r == '\t' || r == '\n':
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			flush()
 		default:
 			current.WriteRune(r)
 		}
 	}
+	if quote != 0 || escaped {
+		return nil
+	}
 	flush()
 	return tokens
 }
 
-func splitHostPortWithDefault(address, defaultPort string) (string, string) {
-	address = strings.TrimSpace(address)
-	if address == "" {
-		return "localhost", defaultPort
-	}
-
-	if host, port, err := net.SplitHostPort(address); err == nil {
-		if host == "" {
-			host = "localhost"
-		}
-		if port == "" {
-			port = defaultPort
-		}
-		return host, port
-	}
-
-	// Handle plain host:port forms that may not be bracketed IPv6 values.
-	if strings.Count(address, ":") == 1 && !strings.HasPrefix(address, "[") {
-		parts := strings.SplitN(address, ":", 2)
-		host := strings.TrimSpace(parts[0])
-		port := strings.TrimSpace(parts[1])
-		if host == "" {
-			host = "localhost"
-		}
-		if port == "" {
-			port = defaultPort
-		}
-		return host, port
-	}
-
-	return address, defaultPort
-}
-
 // connectWithConfig connects and transitions to the main workspace
-func (a *App) connectWithConfig(cfg *config.ConnectionConfig, storeIndex int) {
-	if cfg != nil && storeIndex >= 0 &&
-		(cfg.Type == config.PostgreSQL || cfg.Type == config.MySQL) && strings.TrimSpace(cfg.Database) == "" {
-		a.pages.RemovePage("connectModal")
-		a.browseDatabasesForSavedConnection(storeIndex)
+func (a *App) connectWithConfig(cfg *config.ConnectionConfig) {
+	if cfg.Type == config.SQLite && !strings.HasPrefix(cfg.FilePath, "file:") {
+		if !filepath.IsAbs(cfg.FilePath) {
+			// Older profiles were relative to whichever directory launched
+			// dbterm. Let the user review the exact target before saving.
+			absolute, err := filepath.Abs(cfg.FilePath)
+			if err != nil || cfg.FilePath == "" || cfg.FilePath == ":memory:" {
+				a.ShowAlert("Edit this connection and choose an existing SQLite file.", "dashboard")
+				return
+			}
+			form := a.showConnectionFormWithInitial(cfg, nil, nil, " Confirm SQLite file path ")
+			setFormInputValue(form, connFieldFilePath, absolute)
+			a.ShowAlert("This saved path is relative to your working directory.\n\nReview the resolved target before saving:\n"+tview.Escape(absolute), "connectModal")
+			return
+		}
+		if !cfg.ReadOnly {
+			if _, err := os.Stat(cfg.FilePath); os.IsNotExist(err) {
+				a.confirmCreateSQLite(*cfg)
+				return
+			}
+		}
+	}
+	if cfg.ID != "" && connectionNeedsDatabaseChoice(*cfg) {
+		if a.pages.HasPage("connectModal") {
+			a.pages.RemovePage("connectModal")
+			// Discovery captures its return page and focus when the loader opens.
+			// Give cancel and failure the newly saved list, not the pre-save one.
+			a.showDashboard()
+		}
+		a.browseDatabasesForSavedConnection(*cfg)
 		return
 	}
-	loadingToken := a.showLoadingModal(fmt.Sprintf("%s Connecting to %s...", iconConnect, cfg.Name))
 	failureReturnPage := "dashboard"
 	if a.pages.HasPage("connectModal") {
 		failureReturnPage = "connectModal"
 	}
+	a.openWorkspace(cfg, failureReturnPage)
+}
 
-	selectedTable := a.selectedTable
-	currentTableIndex := a.tables.GetCurrentItem()
+// Both Dashboard and Services must validate the saved login before publishing
+// a pool, and leave the current workspace usable on connection failure.
+func (a *App) openWorkspace(cfg *config.ConnectionConfig, failureReturnPage string) {
+	loadingToken := a.showLoadingModal(fmt.Sprintf("%s Connecting to %s...", iconConnect, cfg.Name))
+	var selectedTable string
+	var currentTableIndex int
+	if a.activeConn != nil && draftKey(a.activeConn) == draftKey(cfg) {
+		selectedTable, currentTableIndex = a.selectedTable, a.tables.GetCurrentItem()
+	}
 
 	go func() {
-		db, err := database.Connect(cfg)
+		db, err := database.ConnectExisting(cfg)
 		var snapshot *tableListSnapshot
 		var tableLoadErr error
 		if err == nil {
@@ -968,42 +1039,79 @@ func (a *App) connectWithConfig(cfg *config.ConnectionConfig, storeIndex int) {
 
 			if err != nil {
 				a.ShowAlert(fmt.Sprintf("%s Connection failed\n\n%s\n\n%s", iconFail,
-					err.Error(), connectionHint(err, cfg)), failureReturnPage)
+					tview.Escape(err.Error()), tview.Escape(connectionHint(err, cfg))), failureReturnPage)
 				return
 			}
 
-			// Close previous connection only after the new one is ready.
-			a.cleanup()
-			a.db = db
-			a.dbType = cfg.Type
-			a.dbName = cfg.Name
-			a.activeConn = cloneConnectionConfig(cfg)
-
-			if storeIndex >= 0 {
-				if err := a.store.MarkUsed(storeIndex); err != nil {
-					a.ShowAlert(fmt.Sprintf("%s Connected, but failed to update saved state:\n\n%v", iconWarn, err), "main")
+			var warnings []string
+			if cfg.ID != "" {
+				if err := a.store.MarkUsed(cfg.ID); err != nil {
+					if errors.Is(err, config.ErrStaleConnection) {
+						_ = db.Close()
+						if latest, loadErr := config.LoadStore(); loadErr == nil {
+							a.store = latest
+							a.reconcileSavedConnection()
+						}
+						a.pages.RemovePage("connectModal")
+						a.pages.RemovePage(serviceConnectionPage)
+						a.pages.RemovePage("services")
+						a.showDashboard()
+						a.ShowAlert("The saved connection changed while opening it. Press R and check the target before reconnecting.", "dashboard")
+						return
+					}
+					warnings = append(warnings, fmt.Sprintf("Could not update saved state:\n%s", tview.Escape(err.Error())))
 				}
 			}
+			a.activateConnection(db, cfg)
 
 			if tableLoadErr != nil {
 				a.applyTableListSnapshot(&tableListSnapshot{
 					items: []tableListSnapshotItem{{label: fmt.Sprintf("[gray]%s Tables could not be loaded[-]", iconWarn)}},
 				})
-				a.ShowAlert(fmt.Sprintf("%s Connected, but could not load tables:\n\n%v\n\nYou can still run queries manually.", iconWarn, tableLoadErr), "main")
+				warnings = append(warnings, fmt.Sprintf("Could not load tables:\n%s\n\nYou can still run queries manually.", tview.Escape(tableLoadErr.Error())))
 			} else {
 				a.applyTableListSnapshot(snapshot)
 				a.loadDatabaseObjects()
 			}
 
-			a.updateStatusBar("", 0)
-			a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
-
 			a.pages.RemovePage("connectModal")
+			a.pages.RemovePage(serviceConnectionPage)
+			a.pages.RemovePage("services")
 			a.pages.RemovePage("dashboard")
-			a.pages.ShowPage("main")
-			a.app.SetFocus(a.tables)
+			a.pages.SwitchToPage("main")
+			a.setFocusWithColor(a.tables)
+			if len(warnings) > 0 {
+				a.ShowAlert(fmt.Sprintf("%s Connected with warnings:\n\n%s", iconWarn, strings.Join(warnings, "\n\n")), "main")
+			}
 		})
 	}()
+}
+
+func (a *App) confirmCreateSQLite(cfg config.ConnectionConfig) {
+	page, _ := a.pages.GetFrontPage()
+	focus := a.app.GetFocus()
+	modal := tview.NewModal().
+		SetText("SQLite file not found:\n" + tview.Escape(cfg.FilePath) + "\n\nCreate an empty database here?").
+		AddButtons([]string{"Cancel", "Create"}).
+		SetDoneFunc(func(index int, _ string) {
+			a.pages.RemovePage("createSQLite")
+			a.app.SetFocus(focus)
+			if index != 1 {
+				return
+			}
+			file, err := os.OpenFile(cfg.FilePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err == nil {
+				err = file.Close()
+			}
+			if err != nil {
+				a.ShowAlert("Could not create database:\n"+tview.Escape(err.Error()), page)
+				return
+			}
+			a.connectWithConfig(&cfg)
+		})
+	modal.SetBackgroundColor(mantle).SetTextColor(text).SetButtonBackgroundColor(surface1)
+	a.pages.AddPage("createSQLite", modal, true, true)
+	a.app.SetFocus(modal)
 }
 
 // connectionHint provides a helpful suggestion based on the error

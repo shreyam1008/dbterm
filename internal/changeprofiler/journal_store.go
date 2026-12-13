@@ -38,11 +38,6 @@ func (s *Store) loadJournal(ctx context.Context, id string) (JournalSpec, bool, 
 }
 
 func (s *Store) startJournal(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc) (_ Anchor, resultErr error) {
-	release, err := s.lockJournalOperation()
-	if err != nil {
-		return Anchor{}, err
-	}
-	defer release()
 	if err := ctx.Err(); err != nil {
 		return Anchor{}, err
 	}
@@ -86,7 +81,7 @@ func (s *Store) startJournal(ctx context.Context, source *sql.DB, request StartR
 	if err != nil {
 		return Anchor{}, err
 	}
-	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ConnectionLabel: request.ConnectionLabel,
+	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ExactKey: request.ExactKey, ConnectionLabel: request.ConnectionLabel,
 		Engine: request.Engine, TargetLabel: request.TargetLabel, Status: StatusCapturing, Consistency: ConsistencyJournal,
 		CaptureMode: CaptureJournal, CleanupPending: true, StartedAt: time.Now().UTC()}
 	if err := s.insertAnchor(ctx, anchor, plans); err != nil {

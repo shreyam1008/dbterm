@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -86,7 +86,7 @@ func loadTableListSnapshotContext(ctx context.Context, db *sql.DB, dbType config
 		namespace := namespaceForTable(dbType, tableName)
 		if namespace != "" && namespace != lastNamespace {
 			snapshot.items = append(snapshot.items, tableListSnapshotItem{
-				label: fmt.Sprintf("[#6c7086]── %s %s (%s) ──[-]", iconTables, namespaceKindLabel(dbType), namespace),
+				label: fmt.Sprintf("[#a6adc8]── %s %s (%s) ──[-]", iconTables, namespaceKindLabel(dbType), tview.Escape(namespace)),
 			})
 			lastNamespace = namespace
 		}
@@ -133,6 +133,8 @@ func (a *App) applyTableListSnapshot(snapshot *tableListSnapshot) {
 	a.databaseObjects = map[int]databaseObjectListItem{}
 	a.sqlCompletionRoutines = nil
 	a.tableIdentifiers = map[int]string{}
+	a.tableIndexes = nil
+	a.tableMatches = tableMatchCache{}
 	a.tableColumnItems = map[int]sidebarColumnRef{}
 	a.tableSearch = ""
 	a.expandedSidebarTable = ""
@@ -165,8 +167,11 @@ func (a *App) applyTableListSnapshot(snapshot *tableListSnapshot) {
 	a.tableSidebarItems = len(items)
 
 	a.tableCount = snapshot.tableCount
-	a.tables.SetMainTextColor(peach)
-	a.tables.SetSelectedBackgroundColor(blue)
+	a.tables.SetMainTextColor(text)
+	a.tables.SetSelectedTextColor(tcell.ColorWhite)
+	a.tables.SetSelectedBackgroundColor(surface0)
+	a.tables.SetHighlightFullLine(true)
+	a.tables.SetSelectedFocusOnly(true)
 	a.updateTableListTitle()
 	if snapshot.tableCount == 0 {
 		a.selectedTable = ""
@@ -174,22 +179,22 @@ func (a *App) applyTableListSnapshot(snapshot *tableListSnapshot) {
 		a.selectedTable = snapshot.selectedTable
 		a.selectTableListIdentifier(snapshot.selectedTable)
 	}
-	a.refreshTableSidebarState()
-
 	a.tables.SetSelectedFunc(func(index int, _ string, _ string, _ rune) {
 		if column, ok := a.tableColumnItems[index]; ok {
 			a.openSidebarColumn(column)
 			return
 		}
 		if obj, ok := a.databaseObjects[index]; ok {
-			a.onDatabaseObjectSelected(obj.objType, obj.name, nil)
+			a.clearTableSearch()
+			a.onDatabaseObjectSelected(obj.objType, obj.name, func() { a.setFocusWithColor(a.results) })
 			return
 		}
 		selectedTable, ok := a.tableIdentifiers[index]
 		if !ok {
 			return
 		}
-		a.openSidebarTable(selectedTable, nil)
+		a.clearTableSearch()
+		a.openSidebarTable(selectedTable, func() { a.setFocusWithColor(a.results) })
 	})
 	a.reloadSQLCompletionCatalog()
 }
@@ -215,7 +220,7 @@ func (a *App) orderedTableSidebarItems() []tableListSnapshotItem {
 	items := make([]tableListSnapshotItem, 0, len(a.tableOrder)+len(pinned)+1)
 	if len(pinned) > 0 {
 		items = append(items, tableListSnapshotItem{
-			label: fmt.Sprintf("[#6c7086]── %s Pinned (%d) ──[-]", iconPin, len(pinned)),
+			label: fmt.Sprintf("[#a6adc8]── %s Pinned (%d) ──[-]", iconPin, len(pinned)),
 		})
 		for _, table := range pinned {
 			items = append(items, tableListSnapshotItem{label: table, identifier: table})
@@ -231,7 +236,7 @@ func (a *App) orderedTableSidebarItems() []tableListSnapshotItem {
 		namespace := namespaceForTable(a.dbType, table)
 		if namespace != "" && namespace != lastNamespace {
 			items = append(items, tableListSnapshotItem{
-				label: fmt.Sprintf("[#6c7086]── %s %s (%s) ──[-]", iconTables, namespaceKindLabel(a.dbType), namespace),
+				label: fmt.Sprintf("[#a6adc8]── %s %s (%s) ──[-]", iconTables, namespaceKindLabel(a.dbType), tview.Escape(namespace)),
 			})
 			lastNamespace = namespace
 		}
@@ -255,7 +260,7 @@ func (a *App) pinnedTablesForConnection() []string {
 	if a == nil || a.settings == nil || a.settings.PinnedTables == nil {
 		return nil
 	}
-	connection, ok := a.activeConnectionKey()
+	connection, ok := a.tablePreferenceKey()
 	if !ok {
 		return nil
 	}
@@ -289,7 +294,7 @@ func (a *App) toggleSelectedTablePin() {
 		a.flashStatus("[yellow]Select a table to pin or unpin[-]", a.currentResultRowCount(), 1600*time.Millisecond)
 		return
 	}
-	connection, ok := a.activeConnectionKey()
+	connection, ok := a.tablePreferenceKey()
 	if !ok || a.settings == nil {
 		a.flashStatus("[yellow]Table pins require an active database connection[-]", a.currentResultRowCount(), 1800*time.Millisecond)
 		return
@@ -315,7 +320,7 @@ func (a *App) toggleSelectedTablePin() {
 	} else {
 		a.settings.PinnedTables[connection] = pins
 	}
-	if err := config.SaveSettings(a.settings); err != nil {
+	if err := config.SaveTablePreferences(a.settings); err != nil {
 		if len(previous) == 0 {
 			delete(a.settings.PinnedTables, connection)
 		} else {
@@ -334,9 +339,10 @@ func (a *App) toggleSelectedTablePin() {
 }
 
 func namespaceForTable(dbType config.DBType, tableName string) string {
-	parts := strings.SplitN(tableName, ".", 2)
-	if len(parts) == 2 {
-		return parts[0]
+	if dbType == config.PostgreSQL || dbType == config.MySQL {
+		if namespace, _, qualified := strings.Cut(tableName, "."); qualified {
+			return namespace
+		}
 	}
 	if dbType == config.PostgreSQL {
 		return "public"
@@ -395,7 +401,9 @@ func isSelectableTableLabel(label string) bool {
 	trimmed := strings.TrimSpace(label)
 	if strings.HasPrefix(trimmed, "[#a6e3a1]▶[-]") ||
 		strings.HasPrefix(trimmed, "[#6c7086]•[-]") ||
+		strings.HasPrefix(trimmed, "[#a6adc8]•[-]") ||
 		strings.HasPrefix(trimmed, "[#6c7086]▸[-]") ||
+		strings.HasPrefix(trimmed, "[#a6adc8]▸[-]") ||
 		strings.HasPrefix(trimmed, "[#a6adc8]▾[-]") ||
 		strings.HasPrefix(trimmed, "[#6c7086]├─[-]") ||
 		strings.HasPrefix(trimmed, "[#6c7086]└─[-]") ||
@@ -508,6 +516,15 @@ type tableSearchMatch struct {
 	score int
 }
 
+// Fold names once per sidebar shape. Retain only the current match list:
+// arrow navigation need not repeat the search or sort thousands of names.
+type tableMatchCache struct {
+	names    []string
+	query    string
+	matches  []tableSearchMatch
+	position int
+}
+
 // tableSearchMatches returns only openable database objects. Columns remain
 // available through schema expansion and the command palette, but sidebar
 // type-ahead intentionally stays at the table/view/object level.
@@ -520,13 +537,23 @@ func (a *App) tableSearchMatches(query string) []tableSearchMatch {
 		return nil
 	}
 
-	matches := make([]tableSearchMatch, 0)
-	for index := 0; index < a.tables.GetItemCount(); index++ {
-		name, ok := a.sidebarSearchableName(index)
-		if !ok {
+	cache := &a.tableMatches
+	if count := a.tables.GetItemCount(); len(cache.names) != count {
+		*cache = tableMatchCache{names: make([]string, count)}
+		for index := range count {
+			if name, ok := a.sidebarSearchableName(index); ok {
+				cache.names[index] = strings.ToLower(name)
+			}
+		}
+	}
+	if query == cache.query {
+		return cache.matches
+	}
+	matches := cache.matches[:0]
+	for index, folded := range cache.names {
+		if folded == "" {
 			continue
 		}
-		folded := strings.ToLower(name)
 		score := 0
 		switch {
 		case strings.Contains(folded, query):
@@ -541,12 +568,13 @@ func (a *App) tableSearchMatches(query string) []tableSearchMatch {
 		matches = append(matches, tableSearchMatch{index: index, score: score})
 	}
 
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].score == matches[j].score {
-			return matches[i].index < matches[j].index
+	slices.SortFunc(matches, func(i, j tableSearchMatch) int {
+		if i.score == j.score {
+			return i.index - j.index
 		}
-		return matches[i].score < matches[j].score
+		return i.score - j.score
 	})
+	cache.query, cache.matches, cache.position = query, matches, 0
 	return matches
 }
 
@@ -578,18 +606,16 @@ func (a *App) moveTableSearchSelection(direction int) bool {
 		return false
 	}
 	current := a.tables.GetCurrentItem()
-	position := -1
-	for index, match := range matches {
-		if match.index == current {
-			position = index
-			break
-		}
+	position := a.tableMatches.position
+	if matches[position].index != current {
+		position = slices.IndexFunc(matches, func(match tableSearchMatch) bool { return match.index == current })
 	}
 	if position < 0 {
 		position = 0
 	} else {
 		position = (position + direction + len(matches)) % len(matches)
 	}
+	a.tableMatches.position = position
 	a.renderTableSidebarSearchIndex(matches[position].index, true)
 	return true
 }
@@ -613,7 +639,9 @@ func (a *App) handleTableListMouse(action tview.MouseAction, event *tcell.EventM
 	}
 	if action == tview.MouseLeftClick {
 		innerX, _, _, _ := a.tables.GetInnerRect()
-		if table, ok := a.tableIdentifiers[index]; ok && table != "" && x < innerX+8 {
+		_, horizontalOffset := a.tables.GetOffset()
+		table := a.tableIdentifiers[index]
+		if table != "" && x+horizontalOffset == innerX+tview.TaggedStringWidth(a.tableSidebarLabel(table, ""))-2 {
 			a.tables.SetCurrentItem(index)
 			if a.app != nil {
 				a.setFocusWithColor(a.tables)
@@ -803,15 +831,7 @@ func (a *App) clearTableSearch() {
 }
 
 func (a *App) applyTableSearch() {
-	if a == nil || a.tables == nil {
-		return
-	}
-	matches := a.tableSearchMatches(a.tableSearch)
-	if len(matches) == 0 {
-		a.renderTableSidebarSearchIndex(-1, false)
-		return
-	}
-	a.renderTableSidebarSearchIndex(matches[0].index, true)
+	a.renderTableSidebarSearch()
 }
 
 func (a *App) renderTableSidebarSearch() {
@@ -823,6 +843,7 @@ func (a *App) renderTableSidebarSearch() {
 		a.renderTableSidebarSearchIndex(-1, false)
 		return
 	}
+	a.tableMatches.position = 0
 	a.renderTableSidebarSearchIndex(matches[0].index, true)
 }
 
@@ -844,6 +865,9 @@ func (a *App) renderTableSidebarSearchIndex(index int, matched bool) {
 	}
 	a.sidebarRenderedSearch = next
 	a.updateTableListTitle()
+	if a.statusBar != nil && a.focusedPanel == a.tables {
+		a.updateStatusBar("", a.currentResultRowCount())
+	}
 }
 
 func (a *App) setSidebarSearchItemLabel(selection sidebarSelection, query string) {
@@ -896,10 +920,29 @@ func (a *App) setSidebarSearchItemLabel(selection sidebarSelection, query string
 	}
 }
 
+// Refresh just the affected table after a page, filter or selection change.
+// A schema rebuild (including a pin or disclosure change) replaces the index.
+func (a *App) refreshTableMarker(table string) {
+	if a.tables == nil || table == "" {
+		return
+	}
+	index, ok := a.tableIndexes[table]
+	if !ok {
+		a.setSidebarSearchItemLabel(sidebarSelection{table: table}, "")
+		return
+	}
+	selection := sidebarSelection{index: index, indexed: true}
+	query := ""
+	if a.sidebarRenderedSearch == selection {
+		query = strings.TrimSpace(a.tableSearch)
+	}
+	a.setSidebarSearchItemLabel(selection, query)
+}
+
 // refreshTableSidebarState redraws table-only rows without disturbing schema
 // headers or discovered database objects. The markers work without color:
 // ▶ is the table currently shown, • means opened this connection, / means that
-// table has a remembered filter, and 📌 means pinned to the top.
+// table has a remembered filter, and + means pinned to the top.
 func (a *App) refreshTableSidebarState() {
 	if a == nil || a.tables == nil {
 		return
@@ -919,7 +962,7 @@ func (a *App) tableSidebarLabel(identifier, identifierLabel string) string {
 	if identifier != "" && identifier == a.activeTable && a.tableResultsActive {
 		stateMarker = "[#a6e3a1]▶[-]"
 	} else if a.visitedTables != nil && a.visitedTables[identifier] {
-		stateMarker = "[#6c7086]•[-]"
+		stateMarker = "[#a6adc8]•[-]"
 	}
 
 	filterMarker := " "
@@ -928,9 +971,9 @@ func (a *App) tableSidebarLabel(identifier, identifierLabel string) string {
 	}
 	pinMarker := "  "
 	if a.tableIsPinned(identifier) {
-		pinMarker = "[#f9e2af]" + iconPin + "[-]"
+		pinMarker = "[#f9e2af]" + iconPin + "[-] "
 	}
-	disclosure := "[#6c7086]▸[-]"
+	disclosure := "[#a6adc8]▸[-]"
 	if a.expandedSidebarTable == identifier {
 		disclosure = "[#a6adc8]▾[-]"
 	}
@@ -961,34 +1004,60 @@ func (a *App) firstTableSearchMatch(query string) int {
 	return matches[0].index
 }
 
-// handleWorkspaceMouse turns the shared border between Tables and the
-// workspace into a drag handle on wide layouts.
+// Keep mouse focus and the keyboard's active panel in sync. tview detects
+// double-clicks by time alone, even across different buttons and positions.
 func (a *App) handleWorkspaceMouse(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
 	if a == nil || event == nil || a.tables == nil || a.mainFlex == nil || a.pages == nil {
 		return event, action
 	}
 	page, _ := a.pages.GetFrontPage()
-	if page != "main" || a.tableExpanded || a.lastScreenW < 110 {
+	x, y := event.Position()
+	switch action {
+	case tview.MouseLeftClick, tview.MouseRightClick, tview.MouseMiddleClick:
+		a.lastClick.x, a.lastClick.y, a.lastClick.page, a.lastClick.action = x, y, page, action
+	case tview.MouseLeftDoubleClick, tview.MouseRightDoubleClick:
+		single := tview.MouseLeftClick
+		if action == tview.MouseRightDoubleClick {
+			single = tview.MouseRightClick
+		}
+		if x != a.lastClick.x || y != a.lastClick.y || single != a.lastClick.action {
+			action = single
+		} else if page != a.lastClick.page {
+			return nil, action
+		}
+	}
+	if page != "main" {
 		if action == tview.MouseLeftUp {
 			a.sidebarDragging = false
 		}
 		return event, action
 	}
 
-	x, y := event.Position()
 	tableX, tableY, tableWidth, tableHeight := a.tables.GetRect()
 	switch action {
 	case tview.MouseLeftDown:
 		borderX := tableX + tableWidth - 1
-		if x == borderX && y >= tableY && y < tableY+tableHeight {
+		if !a.tableExpanded && !a.stackedWorkspace(a.lastScreenW) && x == borderX && y >= tableY && y < tableY+tableHeight {
 			a.sidebarDragging = true
 			return nil, action
+		}
+		switch {
+		case a.results.InRect(x, y):
+			if a.focusedPanel != a.results {
+				a.setFocusWithColor(a.results)
+			}
+		case !a.tableExpanded && a.tables.InRect(x, y):
+			a.setFocusWithColor(a.tables)
+		case !a.tableExpanded && a.queryInput.InRect(x, y) && a.focusedPanel != a.queryInput:
+			a.setFocusWithColor(a.queryInput)
 		}
 	case tview.MouseMove:
 		if a.sidebarDragging {
 			mainX, _, mainWidth, _ := a.mainFlex.GetRect()
 			a.sidebarWidth = clamp(x-mainX+1, 18, max(18, mainWidth-48))
 			a.mainFlex.ResizeItem(a.tables, a.sidebarWidth, 0)
+			a.updateTableListTitle()
+			a.updateResultTitle()
 		}
 	case tview.MouseLeftUp:
 		if a.sidebarDragging {
@@ -1042,10 +1111,20 @@ func (a *App) updateTableListTitle() {
 	if a.databaseObjectCount > 0 {
 		count += fmt.Sprintf(" + %d obj", a.databaseObjectCount)
 	}
-	search := ""
+	width, _ := a.getScreenSize()
+	room := max(1, a.workspaceTablesWidth(width)-2)
 	if a.tableSearch != "" {
-		search = fmt.Sprintf(" [#a6adc8]find:[-] [#f9e2af]%s[-]", tview.Escape(a.tableSearch))
+		matches := a.tableSearchMatches(a.tableSearch)
+		info := "[#f38ba8]No matches[-]"
+		if len(matches) > 0 {
+			info = fmt.Sprintf("[#a6adc8]%d/%d[-]", a.tableMatches.position+1, len(matches))
+		}
+		search := "[#f9e2af]" + tview.Escape(resultValuePreview(a.tableSearch, max(4, room-10))) + "[-]"
+		a.tables.SetTitle(footerTextThatFits(room,
+			" "+count+" · find: "+search+" · "+info+" ", " "+search+" "+info+" ", " "+search+" "))
+		return
 	}
-	legend := fmt.Sprintf(" [yellow]→/←[-] schema  [yellow]Space[-] pin %s  [#6c7086]▶ • /  PK FK NN[-]", iconPin)
-	a.tables.SetTitle(fmt.Sprintf(" %s %s%s%s [yellow](%s)[-] ", iconTables, count, search, legend, a.escapedActionShortcut(actionFocusTables)))
+	compact := a.workspacePanelTitle(iconTables, count, actionFocusTables, "")
+	a.tables.SetTitle(footerTextThatFits(room, compact+" [#a6adc8]· Type to find[-] ", compact,
+		" "+count+" ", fmt.Sprintf(" Tables (%d) ", a.tableCount)))
 }

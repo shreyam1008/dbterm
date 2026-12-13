@@ -296,7 +296,7 @@ func (a *App) renderSQLCompletions() {
 			SetTextColor(text).
 			SetExpansion(1)
 		detailCell := tview.NewTableCell(tview.Escape(item.detail)).
-			SetTextColor(overlay0).
+			SetTextColor(subtext0).
 			SetMaxWidth(32)
 		a.sqlCompletionView.SetCell(row, 0, kindCell)
 		a.sqlCompletionView.SetCell(row, 1, labelCell)
@@ -978,7 +978,7 @@ func buildSQLCompletionItems(input sqlCompletionInput, prefix string, expectatio
 	}
 
 	for _, routine := range input.routines {
-		insert := sqlCompletionIdentifier(input.dbType, routine.name)
+		insert := sqlCompletionRelationIdentifier(input.dbType, routine.name)
 		if routine.kind == sqlCompletionFunction {
 			insert += "("
 		}
@@ -1068,7 +1068,7 @@ func (c *sqlCompletionCollector) addRelation(relation sqlCompletionRelation, pri
 	if relation.kind == sqlCompletionView {
 		detail = "view"
 	}
-	c.addScored(relation.name, sqlCompletionIdentifier(c.dbType, relation.name), relation.kind, detail, priority, matchScore, true)
+	c.addScored(relation.name, sqlCompletionRelationIdentifier(c.dbType, relation.name), relation.kind, detail, priority, matchScore, true)
 	return true
 }
 
@@ -1114,6 +1114,9 @@ func (c *sqlCompletionCollector) addRelationColumns(relationName, qualifier, par
 }
 
 func (c *sqlCompletionCollector) addSchemaRelations(schema, partial string, catalog sqlCompletionCatalog, priority int) {
+	if c.dbType != config.PostgreSQL && c.dbType != config.MySQL {
+		return
+	}
 	originalPrefix, originalFolded := c.prefix, c.prefixFolded
 	c.prefix, c.prefixFolded = partial, strings.ToLower(partial)
 	c.typoPrefix = []rune(c.prefixFolded)
@@ -1123,7 +1126,7 @@ func (c *sqlCompletionCollector) addSchemaRelations(schema, partial string, cata
 			continue
 		}
 		label := schema + "." + name
-		c.add(label, sqlCompletionIdentifier(c.dbType, relation.name), relation.kind, "relation in "+schema, priority, true, name)
+		c.add(label, sqlCompletionRelationIdentifier(c.dbType, relation.name), relation.kind, "relation in "+schema, priority, true, name)
 	}
 	c.prefix, c.prefixFolded = originalPrefix, originalFolded
 	c.typoPrefix = []rune(originalFolded)
@@ -1295,29 +1298,19 @@ func sqlIdentifierBase(identifier string) string {
 }
 
 func sqlCompletionIdentifier(dbType config.DBType, identifier string) string {
-	needsQuotes := false
-	start := 0
-	for index := 0; index <= len(identifier); index++ {
-		if index < len(identifier) && identifier[index] != '.' {
-			continue
-		}
-		if sqlCompletionIdentifierNeedsQuotes(dbType, identifier[start:index]) {
-			needsQuotes = true
-			break
-		}
-		start = index + 1
+	if sqlCompletionIdentifierNeedsQuotes(dbType, identifier) {
+		return quoteIdentifier(dbType, identifier)
 	}
-	if !needsQuotes {
-		return identifier
-	}
+	return identifier
+}
 
-	parts := strings.Split(identifier, ".")
-	for index, part := range parts {
-		if sqlCompletionIdentifierNeedsQuotes(dbType, part) {
-			parts[index] = quoteIdentifier(dbType, part)
+func sqlCompletionRelationIdentifier(dbType config.DBType, identifier string) string {
+	if dbType == config.PostgreSQL || dbType == config.MySQL {
+		if namespace, name := splitQualifiedIdentifier(identifier); namespace != "" {
+			return sqlCompletionIdentifier(dbType, namespace) + "." + sqlCompletionIdentifier(dbType, name)
 		}
 	}
-	return strings.Join(parts, ".")
+	return sqlCompletionIdentifier(dbType, identifier)
 }
 
 func sqlCompletionIdentifierNeedsQuotes(dbType config.DBType, identifier string) bool {
@@ -1349,13 +1342,15 @@ func sqlCompletionIdentifierNeedsQuotes(dbType config.DBType, identifier string)
 }
 
 type sqlCompletionCatalogBuilder struct {
+	dbType    config.DBType
 	relations map[string]*sqlCompletionRelation
 	schemas   map[string]string
 	databases map[string]string
 }
 
-func newSQLCompletionCatalogBuilder(tables []string, databaseName string) *sqlCompletionCatalogBuilder {
+func newSQLCompletionCatalogBuilder(dbType config.DBType, tables []string, databaseName string) *sqlCompletionCatalogBuilder {
 	builder := &sqlCompletionCatalogBuilder{
+		dbType:    dbType,
 		relations: make(map[string]*sqlCompletionRelation, len(tables)),
 		schemas:   make(map[string]string),
 		databases: make(map[string]string),
@@ -1368,8 +1363,6 @@ func newSQLCompletionCatalogBuilder(tables []string, databaseName string) *sqlCo
 }
 
 func (b *sqlCompletionCatalogBuilder) addRelation(name string, kind sqlCompletionKind, column string) {
-	name = strings.TrimSpace(name)
-	column = strings.TrimSpace(column)
 	if name == "" {
 		return
 	}
@@ -1381,8 +1374,10 @@ func (b *sqlCompletionCatalogBuilder) addRelation(name string, kind sqlCompletio
 	} else if kind == sqlCompletionView {
 		relation.kind = kind
 	}
-	if namespace, _ := splitQualifiedIdentifier(name); namespace != "" {
-		b.schemas[strings.ToLower(namespace)] = namespace
+	if b.dbType == config.PostgreSQL || b.dbType == config.MySQL {
+		if namespace, _ := splitQualifiedIdentifier(name); namespace != "" {
+			b.schemas[strings.ToLower(namespace)] = namespace
+		}
 	}
 	if column == "" {
 		return
@@ -1446,7 +1441,7 @@ func (a *App) reloadSQLCompletionCatalog() {
 		databaseName = cfg.Database
 	}
 	tables := append([]string(nil), a.tableOrder...)
-	builder := newSQLCompletionCatalogBuilder(tables, databaseName)
+	builder := newSQLCompletionCatalogBuilder(a.dbType, tables, databaseName)
 	a.sqlCompletionCatalog = builder.catalog()
 	a.updateSidebarSearchIndex(a.sqlCompletionCatalog)
 
@@ -1502,7 +1497,7 @@ func (a *App) resetSQLCompletionCatalog() {
 }
 
 func loadSQLCompletionCatalog(ctx context.Context, db *sql.DB, dbType config.DBType, tables []string, databaseName string) sqlCompletionCatalog {
-	builder := newSQLCompletionCatalogBuilder(tables, databaseName)
+	builder := newSQLCompletionCatalogBuilder(dbType, tables, databaseName)
 	if db == nil {
 		return builder.catalog()
 	}

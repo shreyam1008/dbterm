@@ -123,7 +123,7 @@ func (a *App) exportCurrentResultsToCSV() {
 	pathInput := tview.NewInputField().
 		SetLabel("CSV Path").
 		SetText(a.defaultResultExportPath()).
-		SetFieldWidth(72).
+		SetFieldWidth(0).
 		SetPlaceholder("/path/to/results.csv")
 	form.AddFormItem(pathInput)
 
@@ -336,11 +336,11 @@ func resultExportReferenceText(reference resultCellReference) string {
 }
 
 func (a *App) allMatchingResultExportQuery() (string, []any, error) {
-	if a == nil || a.db == nil || !a.isTableResultActive() || strings.TrimSpace(a.selectedTable) == "" {
+	if a == nil || a.db == nil || !a.isTableResultActive() || a.selectedTable == "" {
 		return "", nil, fmt.Errorf("all-matching export requires an active table")
 	}
 
-	query := fmt.Sprintf("SELECT * FROM %s", quoteIdentifier(a.dbType, a.selectedTable))
+	query := fmt.Sprintf("SELECT * FROM %s", quoteRelationIdentifier(a.dbType, a.selectedTable))
 	var args []any
 	if filter := a.activeResultFilter(a.selectedTable); filter != nil {
 		clause, filterArgs := resultFilterSQL(a.dbType, filter)
@@ -800,7 +800,7 @@ func (a *App) defaultResultExportPath() string {
 		directory = os.TempDir()
 	}
 	name := "query_results"
-	if a != nil && a.isTableResultActive() && strings.TrimSpace(a.selectedTable) != "" {
+	if a != nil && a.isTableResultActive() && a.selectedTable != "" {
 		name = a.selectedTable
 	}
 	name = sanitizeResultExportName(name)

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -48,15 +49,11 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 	index := -1
 	var existing config.ConnectionConfig
 	if !created {
-		for i, connection := range store.Connections {
-			if connection.ID == input.ID {
-				index, existing = i, connection
-				break
-			}
-		}
+		index = store.ConnectionIndex(input.ID)
 		if index < 0 {
 			return saveProfileOutput{}, fmt.Errorf("connection profile %q not found [%s]", input.ID, auditID)
 		}
+		existing = store.Connections[index]
 		if _, err := s.resolveConnection(input.ID); err != nil {
 			return saveProfileOutput{}, fmt.Errorf("profile %q is outside the configured MCP scope [%s]", input.ID, auditID)
 		}
@@ -65,7 +62,7 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 	candidate := config.ConnectionConfig{
 		ID: input.ID, Name: strings.TrimSpace(input.Name), Type: input.Type,
 		Host: strings.TrimSpace(input.Host), Port: strings.TrimSpace(input.Port), User: input.User,
-		Password: input.Password, Database: strings.TrimSpace(input.Database),
+		Password: input.Password, Database: input.Database,
 		FilePath: strings.TrimSpace(input.FilePath), SSLMode: strings.TrimSpace(input.SSLMode),
 		AccountID: strings.TrimSpace(input.AccountID), DatabaseID: strings.TrimSpace(input.DatabaseID),
 		AuthToken: input.AuthToken,
@@ -92,7 +89,18 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 
 	// Refuse to persist credentials that do not connect. Connector errors are
 	// scrubbed before returning and the raw input is never logged.
-	db, err := s.options.Connector(&candidate)
+	if candidate.Type == config.SQLite && !strings.HasPrefix(candidate.FilePath, "file:") && candidate.FilePath != ":memory:" {
+		candidate.FilePath, err = filepath.Abs(candidate.FilePath)
+		if err != nil {
+			return saveProfileOutput{}, fmt.Errorf("resolve SQLite path [%s]: %w", auditID, err)
+		}
+	}
+	// Validating even a writable saved profile must never create its database.
+	check := candidate
+	if check.Type == config.SQLite {
+		check.ReadOnly = true
+	}
+	db, err := s.options.Connector(ctx, &check)
 	if err != nil {
 		s.logAudit(auditID, "save_connection_profile", input.ID, "error", "connection validation failed", started)
 		return saveProfileOutput{}, fmt.Errorf("connection validation failed [%s]: %s", auditID, redactError(err, candidate))
@@ -101,7 +109,7 @@ func (s *service) saveProfile(ctx context.Context, input saveProfileInput) (save
 	if created {
 		err = store.Add(candidate)
 	} else {
-		err = store.Update(index, candidate)
+		index, err = store.Update(existing, candidate)
 	}
 	if err != nil {
 		s.logAudit(auditID, "save_connection_profile", input.ID, "error", "persistence failed", started)

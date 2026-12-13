@@ -29,7 +29,7 @@ func TestReplacementLoadingModalRestoresUnderlyingFocus(t *testing.T) {
 		tables:     tview.NewList(),
 		queryInput: tview.NewTextArea(),
 		results:    tview.NewTable(),
-		statusBar:  tview.NewTextView(),
+		statusBar:  newActionBar(nil),
 	}
 	app.pages.AddPage("main", app.results, true, true)
 	app.focusedPanel = app.results
@@ -58,7 +58,7 @@ func TestLoadingCompletionDoesNotStealFocusFromNewerModal(t *testing.T) {
 		tables:     tview.NewList(),
 		queryInput: tview.NewTextArea(),
 		results:    tview.NewTable(),
-		statusBar:  tview.NewTextView(),
+		statusBar:  newActionBar(nil),
 	}
 	app.pages.AddPage("main", app.results, true, true)
 	app.focusedPanel = app.results
@@ -86,7 +86,7 @@ func TestLoadingCancelWaitsForWorkerOutcome(t *testing.T) {
 	origin := tview.NewTextView()
 	pages.AddPage("origin", origin, true, true)
 	application.SetRoot(pages, true).SetFocus(origin)
-	app := &App{app: application, pages: pages, statusBar: tview.NewTextView()}
+	app := &App{app: application, pages: pages, statusBar: newActionBar(nil)}
 
 	cancelCalls := 0
 	token := app.showLoadingModal("working", withLoadingCancelOutcome("Esc cancels", func() { cancelCalls++ }))
@@ -124,15 +124,15 @@ func TestGlobalCtrlCPassesToCancellableLoadingModal(t *testing.T) {
 	origin := tview.NewTextView()
 	pages.AddPage("origin", origin, true, true)
 	application.SetRoot(pages, true).SetFocus(origin)
-	app := &App{app: application, pages: pages, statusBar: tview.NewTextView()}
+	app := &App{app: application, pages: pages, statusBar: newActionBar(nil)}
 	app.setupKeyBindings()
 
 	cancelCalls := 0
 	token := app.showLoadingModal("working", withLoadingCancelOutcome("Esc or Ctrl+C cancels", func() { cancelCalls++ }))
 	event := tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl)
 	returned := application.GetInputCapture()(event)
-	if returned == nil {
-		t.Fatal("global Ctrl+C capture consumed the event before the loading modal")
+	if returned == nil || returned == event {
+		t.Fatal("must forward cancellation without returning the Ctrl+C event that makes tview quit")
 	}
 	modal := pages.GetPage("loading").(*tview.Modal)
 	modal.InputHandler()(returned, func(primitive tview.Primitive) { application.SetFocus(primitive) })
@@ -153,7 +153,7 @@ func TestDefaultLoadingCancelDismissesImmediately(t *testing.T) {
 	origin := tview.NewTextView()
 	pages.AddPage("origin", origin, true, true)
 	application.SetRoot(pages, true).SetFocus(origin)
-	app := &App{app: application, pages: pages, statusBar: tview.NewTextView()}
+	app := &App{app: application, pages: pages, statusBar: newActionBar(nil)}
 
 	cancelCalls := 0
 	app.showLoadingModal("working", withLoadingCancel("Esc cancels", func() { cancelCalls++ }))

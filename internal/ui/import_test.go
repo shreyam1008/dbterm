@@ -1,14 +1,11 @@
 package ui
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/shreyam1008/dbterm/internal/config"
 )
@@ -34,7 +31,14 @@ func TestValidateImportTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("valid mysql target clones and trims", func(t *testing.T) {
+	t.Run("read-only profile", func(t *testing.T) {
+		cfg := &config.ConnectionConfig{Type: config.PostgreSQL, Database: "app", ReadOnly: true}
+		if _, err := validateImportTarget(cfg); err == nil || !strings.Contains(err.Error(), "read-only") {
+			t.Fatalf("read-only target error = %v", err)
+		}
+	})
+
+	t.Run("valid mysql target preserves the exact selected database", func(t *testing.T) {
 		cfg := &config.ConnectionConfig{
 			Type:     config.MySQL,
 			Host:     "  localhost  ",
@@ -50,7 +54,7 @@ func TestValidateImportTarget(t *testing.T) {
 		if got == cfg {
 			t.Fatal("validateImportTarget should return cloned config, got original pointer")
 		}
-		if got.Host != "localhost" || got.Port != "3306" || got.User != "root" || got.Database != "appdb" {
+		if got.Host != "localhost" || got.Port != "3306" || got.User != "root" || got.Database != cfg.Database {
 			t.Fatalf("validateImportTarget trim mismatch: got host=%q port=%q user=%q db=%q", got.Host, got.Port, got.User, got.Database)
 		}
 	})
@@ -123,7 +127,7 @@ func TestIsPostgresArchiveDumpUsesContent(t *testing.T) {
 	if err := os.WriteFile(archiveWithSQLName, []byte("PGDMP\x01\x0f\x00"), 0o600); err != nil {
 		t.Fatalf("write PostgreSQL archive fixture: %v", err)
 	}
-	got, err := isPostgresArchiveDump(archiveWithSQLName)
+	got, err := inspectPostgresImportFile(t.Context(), archiveWithSQLName)
 	if err != nil {
 		t.Fatalf("isPostgresArchiveDump(archive) error = %v", err)
 	}
@@ -136,7 +140,7 @@ func TestIsPostgresArchiveDumpUsesContent(t *testing.T) {
 	if err := os.WriteFile(plainSQLWithDumpName, []byte(plainSQL), 0o600); err != nil {
 		t.Fatalf("write PostgreSQL SQL fixture: %v", err)
 	}
-	got, err = isPostgresArchiveDump(plainSQLWithDumpName)
+	got, err = inspectPostgresImportFile(t.Context(), plainSQLWithDumpName)
 	if err != nil {
 		t.Fatalf("isPostgresArchiveDump(SQL) error = %v", err)
 	}
@@ -144,60 +148,9 @@ func TestIsPostgresArchiveDumpUsesContent(t *testing.T) {
 		t.Fatal("plain SQL must not be treated as an archive merely because it uses .dump")
 	}
 
-	if _, err := isPostgresArchiveDump(filepath.Join(tmp, "missing.dump")); err == nil {
+	if _, err := inspectPostgresImportFile(t.Context(), filepath.Join(tmp, "missing.dump")); err == nil {
 		t.Fatal("missing import file should return an inspection error")
 	}
-}
-
-func TestPostgresArchiveImportArgsNeverCleanImplicitly(t *testing.T) {
-	cfg := &config.ConnectionConfig{
-		Type: config.PostgreSQL, Host: "localhost", Port: "5432", User: "postgres", Database: "appdb",
-	}
-	args := postgresArchiveImportArgs(cfg, "/tmp/app.dump", true)
-	joined := " " + strings.Join(args, " ") + " "
-	for _, forbidden := range []string{" --clean ", " --if-exists "} {
-		if strings.Contains(joined, forbidden) {
-			t.Fatalf("archive import arguments contain destructive flag %q: %v", strings.TrimSpace(forbidden), args)
-		}
-	}
-	if !strings.Contains(joined, " --exit-on-error ") {
-		t.Fatalf("archive import arguments should retain stop-on-error: %v", args)
-	}
-}
-
-func TestMapImportCommandError(t *testing.T) {
-	t.Run("nil run error", func(t *testing.T) {
-		if err := mapImportCommandError(context.Background(), "psql", "", nil); err != nil {
-			t.Fatalf("mapImportCommandError(nil) = %v, want nil", err)
-		}
-	})
-
-	t.Run("cancelled context", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		err := mapImportCommandError(ctx, "psql", "", errors.New("signal killed"))
-		if !errors.Is(err, errImportCancelled) {
-			t.Fatalf("mapImportCommandError(cancelled) = %v, want errImportCancelled", err)
-		}
-	})
-
-	t.Run("deadline exceeded", func(t *testing.T) {
-		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-		defer cancel()
-
-		err := mapImportCommandError(ctx, "mysql", "", errors.New("timeout"))
-		if err == nil || !strings.Contains(err.Error(), "timed out") {
-			t.Fatalf("mapImportCommandError(deadline) = %v, want timeout message", err)
-		}
-	})
-
-	t.Run("fallback to tail output", func(t *testing.T) {
-		err := mapImportCommandError(context.Background(), "mysql", "ERROR 1064 (42000)", errors.New("exit status 1"))
-		if err == nil || !strings.Contains(err.Error(), "ERROR 1064") {
-			t.Fatalf("mapImportCommandError(tail) = %v, want tail detail", err)
-		}
-	})
 }
 
 func TestSameImportConnection(t *testing.T) {

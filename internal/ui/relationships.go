@@ -137,11 +137,10 @@ func relationshipsForColumn(tableName, column string, outgoing, incoming []forei
 }
 
 func foreignKeysForTargetColumn(refs []foreignKeyReference, column string) []foreignKeyReference {
-	column = strings.TrimSpace(column)
 	exact := make([]foreignKeyReference, 0, 1)
 	for _, ref := range refs {
 		for _, component := range ref.columns {
-			if strings.TrimSpace(component.targetColumn) == column {
+			if component.targetColumn == column {
 				exact = append(exact, ref)
 				break
 			}
@@ -155,7 +154,7 @@ func foreignKeysForTargetColumn(refs []foreignKeyReference, column string) []for
 	spellings := make(map[string]struct{})
 	for _, ref := range refs {
 		for _, component := range ref.columns {
-			targetColumn := strings.TrimSpace(component.targetColumn)
+			targetColumn := component.targetColumn
 			if strings.EqualFold(targetColumn, column) {
 				spellings[targetColumn] = struct{}{}
 				folded = append(folded, ref)
@@ -187,7 +186,7 @@ func loadIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, dbType co
 	case config.MySQL:
 		return loadMySQLIncomingForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		return loadSQLiteIncomingForeignKeyReferences(ctx, db, dbType, tableOnly, tableNames)
+		return loadSQLiteIncomingForeignKeyReferences(ctx, db, dbType, tableName, tableNames)
 	default:
 		return nil, fmt.Errorf("relationship discovery is not supported for %s", dbType)
 	}
@@ -267,34 +266,20 @@ ORDER BY table_name, constraint_name, ordinal_position`, schemaName, schemaName,
 
 func loadSQLiteIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, targetTable string, tableNames []string) ([]foreignKeyReference, error) {
 	refs := make([]foreignKeyReference, 0)
+	primaryKeys := make(sqlitePrimaryKeys)
 	for _, sourceTable := range tableNames {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, sourceOnly := splitQualifiedIdentifier(sourceTable)
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA foreign_key_list(%s)", quoteIdentifier(dbType, sourceOnly)))
+		keys, err := loadSQLiteForeignKeyRows(ctx, db, dbType, sourceTable, targetTable, primaryKeys)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var id, seq int
-			var declaredTarget, localColumn, targetColumn, onUpdate, onDelete, match string
-			if err := rows.Scan(&id, &seq, &declaredTarget, &localColumn, &targetColumn, &onUpdate, &onDelete, &match); err != nil {
-				rows.Close()
-				return nil, err
+		for _, key := range keys {
+			if key.targetColumn.Valid {
+				refs = appendIncomingForeignKeyComponent(refs, fmt.Sprintf("%s.fk#%d", sourceTable, key.id), sourceTable, targetTable, key.component())
 			}
-			if !strings.EqualFold(strings.TrimSpace(declaredTarget), strings.TrimSpace(targetTable)) {
-				continue
-			}
-			refs = appendIncomingForeignKeyComponent(refs, fmt.Sprintf("%s.fk#%d", sourceTable, id), sourceTable, targetTable, foreignKeyColumnReference{
-				localColumn: localColumn, targetColumn: targetColumn, ordinal: seq,
-			})
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 	}
 	return sortedForeignKeyReferences(refs), nil
 }
@@ -414,7 +399,7 @@ func (a *App) followRowRelationship(relationship rowRelationship, rowValues map[
 }
 
 func incomingForeignKeyPredicates(ref foreignKeyReference, rowValues map[string]foreignKeyRowValue) ([]resultFilterPredicate, error) {
-	if strings.TrimSpace(ref.sourceTable) == "" || len(ref.columns) == 0 {
+	if ref.sourceTable == "" || len(ref.columns) == 0 {
 		return nil, fmt.Errorf("incoming foreign key source is incomplete")
 	}
 	predicates := make([]resultFilterPredicate, 0, len(ref.columns))
@@ -434,7 +419,7 @@ func incomingForeignKeyPredicates(ref foreignKeyReference, rowValues map[string]
 }
 
 func (a *App) navigateToRelatedRows(target string, predicates []resultFilterPredicate) {
-	if a == nil || strings.TrimSpace(target) == "" || len(predicates) == 0 {
+	if a == nil || target == "" || len(predicates) == 0 {
 		return
 	}
 	origin := a.captureResultNavigationState()
@@ -533,7 +518,6 @@ func loadSameNamedColumnLocations(ctx context.Context, db *sql.DB, dbType config
 	if db == nil {
 		return nil, fmt.Errorf("not connected")
 	}
-	column = strings.TrimSpace(column)
 	if column == "" {
 		return nil, fmt.Errorf("column name is required")
 	}
@@ -597,8 +581,7 @@ func loadSQLiteSameNamedColumnLocations(ctx context.Context, db *sql.DB, dbType 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, tableOnly := splitQualifiedIdentifier(tableName)
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, tableOnly)))
+		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, tableName)))
 		if err != nil {
 			return nil, err
 		}
@@ -637,7 +620,7 @@ func filterSameValueMatches(ctx context.Context, db *sql.DB, dbType config.DBTyp
 		}
 		filter := newResultValueFilter(location.table, []resultFilterPredicate{predicate})
 		clause, args := resultFilterSQL(dbType, filter)
-		query := fmt.Sprintf("SELECT 1 FROM %s%s LIMIT 1", quoteIdentifier(dbType, location.table), clause)
+		query := fmt.Sprintf("SELECT 1 FROM %s%s LIMIT 1", quoteRelationIdentifier(dbType, location.table), clause)
 		var one int
 		err := db.QueryRowContext(ctx, query, args...).Scan(&one)
 		switch {

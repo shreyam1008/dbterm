@@ -2,7 +2,7 @@ module github.com/shreyam1008/dbterm
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 // tcell/tview need Indic-aware grapheme segmentation for terminal cell layout.
 replace github.com/rivo/uniseg => ./internal/uniseg

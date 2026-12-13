@@ -56,6 +56,14 @@ Enabling profile writes in dbterm Settings lets an agent persist credentials int
 
 Database writes are not supported by this MCP server. The query surface rejects multiple statements, mutation and administration keywords, MySQL/MariaDB executable comments, unsafe SQLite pragmas, `SELECT INTO`, and `EXPLAIN ANALYZE`. It limits query size, duration, rows, columns, cell size, and total response bytes. Security-relevant audit records go to stderr and contain an audit ID, tool name, connection ID, status, and duration—not SQL text or credentials.
 
-dbterm requests a read-only database transaction. If a driver cannot enforce one, queries fail unless the saved profile is explicitly marked read-only. A database account with `SELECT`-only grants is still recommended: syntax checks cannot prove that every database-specific or user-defined function has no external side effects.
+PostgreSQL and MySQL require a read-only transaction; an error starting it
+stops the query. SQLite files open with `mode=ro`. The Turso and Cloudflare D1
+drivers do not enforce a read-only transaction, so dbterm requires an
+explicitly marked read-only profile and applies its SQL policy. Use
+database-enforced read-only credentials where available: the profile flag is
+an opt-in, and syntax checks cannot determine every function's side effects.
+
+Results preserve duplicate column values by assigning repeated labels unique
+keys such as `id_2`. The `columns` array lists the keys in result order.
 
 `follow_record` only uses validated identifiers, parameterized values, and declared foreign keys. It does not guess relationships from similar column names.

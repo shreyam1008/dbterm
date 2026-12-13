@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -100,6 +99,7 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 				a.resultFilter = nil
 				a.refreshTableSidebarState()
 				a.results.Clear()
+				a.resultCaption = resultCaption{}
 				a.results.SetTitle(a.workspacePanelTitle(iconResults, "Results", actionFocusResults, ""))
 				a.updateStatusBar(fmt.Sprintf("[green]%s Database refreshed[-]", iconRefresh), 0)
 				restoreFocus(returnFocus)
@@ -145,7 +145,8 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 					a.activeTable = ""
 					a.refreshTableSidebarState()
 					a.results.Clear()
-					a.results.SetTitle(fmt.Sprintf(" %s Results — [yellow]%s not loaded[-] ", iconResults, a.selectedTable))
+					a.resultCaption = resultCaption{}
+					a.results.SetTitle(fmt.Sprintf(" %s Results — [yellow]%s not loaded[-] ", iconResults, tview.Escape(a.selectedTable)))
 					a.updateStatusBar("[yellow]Previous table no longer exists[-]", 0)
 					a.selectTableListIdentifier(fallback.table)
 				},
@@ -155,7 +156,6 @@ func (a *App) refreshDataAsyncWithCallbacks(callbacks refreshDataCallbacks) {
 }
 
 func tableListSnapshotContains(snapshot *tableListSnapshot, identifier string) bool {
-	identifier = strings.TrimSpace(identifier)
 	if snapshot == nil || identifier == "" {
 		return false
 	}

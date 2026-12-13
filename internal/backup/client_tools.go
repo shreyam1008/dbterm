@@ -13,6 +13,13 @@ import (
 
 var findRestoreTool = exec.LookPath
 
+// ClientToolNotFound identifies an unavailable native database client.
+type ClientToolNotFound struct{ Name string }
+
+func (err *ClientToolNotFound) Error() string {
+	return fmt.Sprintf("%s was not found; install the matching database command-line client and ensure it is available in PATH", err.Name)
+}
+
 // requireClientTool resolves database client binaries in PATH first. launchd
 // commonly omits package-manager directories, so macOS also checks stable
 // Homebrew and MacPorts locations without invoking a shell.
@@ -31,7 +38,7 @@ func requireClientTool(name string) (string, error) {
 		}
 		return filepath.Clean(candidate), nil
 	}
-	return "", fmt.Errorf("%s was not found; install the matching database command-line client and ensure it is available in PATH", name)
+	return "", &ClientToolNotFound{Name: name}
 }
 
 func usableClientToolMode(goos string, mode os.FileMode) bool {

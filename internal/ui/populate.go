@@ -8,18 +8,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/SCKelemen/unicode/v6/uax29"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
-	"github.com/rivo/uniseg"
 )
 
 const (
 	maxCellPreviewRunes = 100
 	maxBinaryPreviewLen = 32
 )
+
+func resultRowBackground(row int) tcell.Color {
+	if row%2 == 0 {
+		return mantle
+	}
+	return bg
+}
 
 // populateTable fills the tview.Table with rows from a sql.Rows result set.
 // Returns the number of data rows (excluding header).
@@ -40,7 +48,7 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 		results.Clear()
 		results.SetCell(0, 0, &tview.TableCell{
 			Text:  iconInfo + " No columns returned",
-			Color: overlay0,
+			Color: subtext0,
 		})
 		return 0, false, nil
 	}
@@ -56,11 +64,11 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 			expansion = 1
 		}
 
-		cell := tview.NewTableCell(tview.Escape(strings.ToUpper(name))).
+		cell := tview.NewTableCell(tview.Escape(visibleResultText(strings.ToUpper(name), false))).
 			SetReference(name).
-			SetTextColor(peach).
+			SetTextColor(teal).
 			SetSelectable(true).
-			SetBackgroundColor(mantle).
+			SetBackgroundColor(surface0).
 			SetExpansion(expansion)
 
 		if compactFirstCol && i == 0 {
@@ -95,8 +103,14 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 				expansion = 1
 			}
 
-			cell := tview.NewTableCell(tview.Escape(cellValue)).
+			// tview.Escape runs a replacement regexp and copies even tag-free
+			// strings. Every color, region and escape tag starts with '['.
+			if strings.Contains(cellValue, "[") {
+				cellValue = tview.Escape(cellValue)
+			}
+			cell := tview.NewTableCell(cellValue).
 				SetTextColor(cellColor).
+				SetBackgroundColor(resultRowBackground(rowIndex + 1)).
 				SetReference(reference).
 				SetExpansion(expansion)
 			if compactFirstCol && c == 0 {
@@ -111,14 +125,6 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int) (
 		if err := rows.Err(); err != nil {
 			return 0, false, fmt.Errorf("result iteration error: %w", err)
 		}
-	}
-
-	// Empty result set
-	if rowIndex == 0 {
-		results.SetCell(1, 0, &tview.TableCell{
-			Text:  iconInfo + " No rows returned",
-			Color: overlay0,
-		})
 	}
 
 	return rowIndex, truncated, nil
@@ -142,8 +148,17 @@ func resultDatabaseTypes(rows *sql.Rows, columnCount int) []string {
 // already gives the caller its own copy of []byte, even for drivers that
 // reuse their network or row buffers.
 func newResultCellReference(rawValue any, databaseType string) resultCellReference {
+	var value string
+	if b, ok := rawValue.([]byte); ok {
+		// The grid owns these bytes and treats them as immutable. Share the
+		// payload with the lossless string; callers needing writable bytes
+		// must use cloneResultRawValue. Other formatting paths borrow inputs.
+		value = unsafe.String(unsafe.SliceData(b), len(b))
+	} else {
+		value = fullCellValueForDatabaseType(rawValue, databaseType)
+	}
 	return resultCellReference{
-		value:        fullCellValueForDatabaseType(rawValue, databaseType),
+		value:        value,
 		rawValue:     rawValue,
 		isNull:       rawValue == nil,
 		databaseType: databaseType,
@@ -294,22 +309,26 @@ func formatDatabaseTimezoneOffset(value time.Time) string {
 // preview formats only the visible text and leaves the owned result untouched.
 func (ref resultCellReference) preview() (string, tcell.Color) {
 	if ref.isNull {
-		return "NULL", overlay0
+		return "NULL (SQL)", subtext0
 	}
 
 	switch v := ref.rawValue.(type) {
 	case []byte:
 		if databaseByteValueIsText(ref.databaseType) {
-			return truncateForDisplay(ref.value, maxCellPreviewRunes), text
+			return resultValuePreview(ref.value, maxCellPreviewRunes), text
 		}
 		if len(v) == 0 {
 			return "BLOB 0 B (empty)", teal
 		}
-		preview := fmt.Sprintf("BLOB %d B: 0x%s", len(v), hex.EncodeToString(v[:min(len(v), maxBinaryPreviewLen)]))
+		var buf [maxCellPreviewRunes]byte
+		preview := append(buf[:0], "BLOB "...)
+		preview = strconv.AppendInt(preview, int64(len(v)), 10)
+		preview = append(preview, " B: 0x"...)
+		preview = hex.AppendEncode(preview, v[:min(len(v), maxBinaryPreviewLen)])
 		if len(v) > maxBinaryPreviewLen {
-			preview += "..."
+			preview = append(preview, "..."...)
 		}
-		return preview, teal
+		return string(preview), teal
 	case bool:
 		if v {
 			return "true", green
@@ -318,7 +337,7 @@ func (ref resultCellReference) preview() (string, tcell.Color) {
 	case int64, float64:
 		return ref.value, teal
 	default:
-		return truncateForDisplay(ref.value, maxCellPreviewRunes), text
+		return resultValuePreview(ref.value, maxCellPreviewRunes), text
 	}
 }
 
@@ -327,10 +346,8 @@ func truncateForDisplay(value string, maxRunes int) string {
 	return preview
 }
 
-// resultTextPreview segments only enough of a valid string to decide whether
-// its preview is truncated. The local uniseg compatibility iterator segments
-// the entire remaining string on every step, so counting and collecting every
-// cluster made a single large TEXT/JSON value stall the result grid.
+// resultTextPreview counts grapheme clusters, reserving three for the ellipsis
+// only when the value actually exceeds the limit.
 func resultTextPreview(value string, maxRunes int) (string, bool) {
 	if maxRunes <= 0 || value == "" {
 		return "", value != ""
@@ -340,55 +357,21 @@ func resultTextPreview(value string, maxRunes int) (string, bool) {
 		return value, false
 	}
 
-	// A prefix of maxRunes+1 ASCII bytes proves truncation without reading
-	// the rest of a large document. CRLF, combining marks and multibyte
-	// prefixes still go through the grapheme segmenter.
-	if asciiPreviewPrefix(value[:maxRunes+1]) {
-		if maxRunes <= 3 {
-			return value[:maxRunes], true
-		}
-		return value[:maxRunes-3] + "...", true
+	keep := maxRunes
+	if maxRunes > 3 {
+		keep -= 3
 	}
-
-	var boundaries []int
-	if !utf8.ValidString(value) {
-		// Preserve the compatibility iterator's malformed UTF-8 behavior, but
-		// stop after the first cluster beyond the preview instead of scanning
-		// and allocating a slice for every cluster in the value.
-		boundaries = []int{0}
-		remaining := value
-		for len(remaining) > 0 && len(boundaries)-1 <= maxRunes {
-			_, remaining, _, _ = uniseg.FirstGraphemeClusterInString(remaining, -1)
-			boundaries = append(boundaries, len(value)-len(remaining))
-		}
-		if len(boundaries)-1 <= maxRunes {
+	cut := keep
+	if !asciiPreviewPrefix(value[:maxRunes+1]) {
+		cut = unicodePreviewCut(value, maxRunes, keep)
+		if cut == len(value) {
 			return value, false
 		}
-	} else {
-		prefixBytes := min(len(value), max(256, min(maxRunes, 256)*utf8.UTFMax))
-		for {
-			end := prefixBytes
-			for end < len(value) && !utf8.RuneStart(value[end]) {
-				end--
-			}
-			boundaries = uax29.FindGraphemeBreaks(value[:end])
-			if len(boundaries)-1 > maxRunes {
-				break
-			}
-			if end == len(value) {
-				return value, false
-			}
-			// The final boundary of an artificial prefix may fall inside a
-			// combining or ZWJ sequence. Expand until the needed boundary is
-			// inside the prefix, never use that artificial end as a cut point.
-			prefixBytes = min(len(value), prefixBytes+min(prefixBytes, len(value)-prefixBytes))
-		}
 	}
-
 	if maxRunes <= 3 {
-		return value[:boundaries[maxRunes]], true
+		return value[:cut], true
 	}
-	return value[:boundaries[maxRunes-3]] + "...", true
+	return value[:cut] + "...", true
 }
 
 func asciiPreviewPrefix(prefix string) bool {
@@ -398,6 +381,85 @@ func asciiPreviewPrefix(prefix string) bool {
 		}
 	}
 	return true
+}
+
+func unicodePreviewCut(value string, limit, keep int) int {
+	// Check one rune beyond the limit: even an ASCII base can be followed
+	// by a combining mark. Latin through U+02FF and unified Han ideographs
+	// break individually among themselves, except for CRLF.
+	var end, cut, start, count int
+	simple := true
+	for n := 1; n <= limit+1; n++ {
+		if end == len(value) {
+			return end
+		}
+		r, size := utf8.DecodeRuneInString(value[end:])
+		end += size
+		if n == keep {
+			cut = end
+		}
+		switch {
+		case r == utf8.RuneError && size == 1:
+			// uniseg consumes one rune at a time through the last bad byte,
+			// then resumes grapheme segmentation on the valid suffix.
+			start, count, simple = end, n, true
+		case r == '\r' || (r >= 0x300 && (r < 0x4e00 || r > 0x9fff)):
+			simple = false
+		}
+	}
+	if simple || !utf8.ValidString(value[end:]) {
+		return cut
+	}
+
+	// Only consume interior breaks. The last cluster may continue into the
+	// next window, but its presence proves truncation at exactly limit breaks.
+	for {
+		breaks := previewGraphemeBreaks(value[start:])
+		complete := len(breaks) - 2
+		if count < keep && count+complete >= keep {
+			cut = start + breaks[keep-count]
+		}
+		if count+complete >= limit {
+			return cut
+		}
+		if start+breaks[len(breaks)-1] == len(value) {
+			return len(value)
+		}
+		start += breaks[complete]
+		count += complete
+	}
+}
+
+// Keep the segmenter's per-break byte offset scans short. Only grow the
+// window when the first cluster fills it, even if a later cluster is huge.
+func previewGraphemeBreaks(value string) []int {
+	end := min(len(value), 64)
+	for end < len(value) && !utf8.RuneStart(value[end]) {
+		end++
+	}
+	breaks := uax29.FindGraphemeBreaks(value[:end])
+	if len(breaks) == 2 && end < len(value) {
+		// Look through nonspacing marks and include one rune of lookahead.
+		// The segmenter still decides whether there is a break.
+		for end < len(value) {
+			r, size := utf8.DecodeRuneInString(value[end:])
+			end += size
+			if !unicode.Is(unicode.Mn, r) {
+				break
+			}
+		}
+		breaks = uax29.FindGraphemeBreaks(value[:end])
+	}
+	for len(breaks) == 2 && end < len(value) {
+		// For oversized sequences such as emoji joined by ZWJs, use the
+		// same UAX #29 rules with precomputed byte offsets.
+		end += min(end, len(value)-end)
+		for end < len(value) && !utf8.RuneStart(value[end]) {
+			end++
+		}
+		breaks = uax29.FindGraphemeBreaksWithRules(value[:end])
+	}
+	return breaks
 }
 
 func isLikelyCompactColumn(columnName string) bool {

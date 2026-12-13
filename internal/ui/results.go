@@ -14,9 +14,8 @@ import (
 )
 
 const (
-	defaultTablePreviewLimit   = 100
-	adaptiveTablePreviewLimit  = -1
-	resultSelectionTitlePrefix = " [#f9e2af](selected "
+	defaultTablePreviewLimit  = 100
+	adaptiveTablePreviewLimit = -1
 
 	maxResultRows           = 1000
 	maxResultCells          = 12000
@@ -55,6 +54,8 @@ type tableResultRequest struct {
 	db             *sql.DB
 	dbType         config.DBType
 	selectedTable  string
+	sortColumnName string
+	sortAsc        bool
 	baseQuery      string
 	countQuery     string
 	queryArgs      []any
@@ -101,6 +102,7 @@ func (a *App) LoadResults() error {
 	defer cancel()
 	snapshot, err := fetchTableResultSnapshot(ctx, request)
 	if err != nil {
+		a.resultCaption = resultCaption{}
 		a.results.SetTitle(fmt.Sprintf(" %s Results — [red]%s error[-] ", iconResults, iconFail))
 		return err
 	}
@@ -123,7 +125,7 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 
 	selectedTable := a.selectedTable
 	dbType := a.dbType
-	quotedTable := quoteIdentifier(dbType, selectedTable)
+	quotedTable := quoteRelationIdentifier(dbType, selectedTable)
 	requestedLimit := a.effectiveResultLimit()
 	columnCount := 0
 	if selectedTable == a.activeTable && a.tableResultsActive {
@@ -148,7 +150,8 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 		countQuery += clause
 		queryArgs = append(queryArgs, filterArgs...)
 	}
-	if sortColumn := a.serverSortColumnName(); sortColumn != "" {
+	sortColumn := a.serverSortColumnName()
+	if sortColumn != "" {
 		direction := "ASC"
 		if !a.sortAsc {
 			direction = "DESC"
@@ -169,6 +172,8 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 		db:             a.db,
 		dbType:         dbType,
 		selectedTable:  selectedTable,
+		sortColumnName: sortColumn,
+		sortAsc:        a.sortAsc,
 		baseQuery:      query,
 		countQuery:     countQuery,
 		queryArgs:      queryArgs,
@@ -215,9 +220,9 @@ func (a *App) resetCurrentResultPosition() {
 	if a == nil {
 		return
 	}
-	table := strings.TrimSpace(a.activeTable)
+	table := a.activeTable
 	if table == "" {
-		table = strings.TrimSpace(a.selectedTable)
+		table = a.selectedTable
 	}
 	if table != "" && a.resultPositions != nil {
 		delete(a.resultPositions, table)
@@ -331,12 +336,7 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 	if request.selectedTable != a.activeTable || !a.tableResultsActive {
 		a.resultColumnSearch = ""
 	}
-	a.results.Clear()
-	for row := 0; row < snapshot.results.GetRowCount(); row++ {
-		for col := 0; col < snapshot.results.GetColumnCount(); col++ {
-			a.results.SetCell(row, col, snapshot.results.GetCell(row, col))
-		}
-	}
+	a.publishGrid(snapshot.results)
 	a.pageSize = snapshot.pageLimit
 	a.pageOffset = snapshot.pageOffset
 	a.totalRowCount = -1
@@ -345,26 +345,36 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 	if !snapshot.hasMore && (snapshot.rowCount > 0 || snapshot.pageOffset == 0) {
 		a.totalRowCount = snapshot.pageOffset + snapshot.rowCount
 	}
+	previousTable := a.activeTable
 	a.tableResultsActive = true
 	a.activeTable = request.selectedTable
 	if a.visitedTables == nil {
 		a.visitedTables = make(map[string]bool)
 	}
 	a.visitedTables[request.selectedTable] = true
-	a.refreshTableSidebarState()
-	a.queryStart = request.startedAt
-	if a.sortColumn >= len(snapshot.columnNames) {
-		a.resetSort()
-	} else if a.sortColumn != -1 {
-		a.sortMode = "server"
-		a.setSortHeaderIndicator()
+	if previousTable != a.activeTable {
+		a.refreshTableMarker(previousTable)
+	}
+	a.refreshTableMarker(a.activeTable)
+	// Only show the ordering that this request sent. A manual query can
+	// have a local sort, and a schema refresh can move a column.
+	a.resetSort()
+	if name := request.sortColumnName; name != "" {
+		if col := slices.Index(snapshot.columnNames, name); col >= 0 {
+			a.sortColumn, a.sortMode, a.sortAsc = col, "server", request.sortAsc
+			a.setSortHeaderIndicator()
+		}
 	}
 	a.restoreColumnWidths(request.selectedTable)
 	a.applyColumnWidths()
 	a.applyProfilerHighlightsToResults(request.selectedTable)
 	a.restoreResultSelection(request.selection, snapshot.rowCount)
 
-	a.results.SetTitle(a.paginatedResultTitle(snapshot.rowCount, snapshot.elapsed))
+	a.resultCaption = resultCaption{
+		table: a.activeTable, filter: a.resultFilterBadge(), elapsed: formatDuration(snapshot.elapsed),
+		page: snapshot.pageOffset/max(1, snapshot.pageLimit) + 1, offset: snapshot.pageOffset, total: a.totalRowCount,
+	}
+	a.updateResultTitle()
 	a.updateStatusBar("", snapshot.rowCount)
 	return true
 }
@@ -402,7 +412,9 @@ func (a *App) runTableResultRequestAsync(request *tableResultRequest, loadingTex
 		return true
 	}
 
-	loadingToken := a.showLoadingModal(loadingText, withLoadingCancel(cancelText, func() {
+	loadingToken := a.showLoadingModal(loadingText, func(opts *loadingModalOptions) {
+		opts.delay = 100 * time.Millisecond
+	}, withLoadingCancel(cancelText, func() {
 		canceledByUser.Store(true)
 		cancel()
 		if rollbackIfOwned() && callbacks.onCancel != nil {
@@ -450,30 +462,6 @@ func (a *App) runTableResultRequestAsync(request *tableResultRequest, loadingTex
 	}()
 }
 
-// paginatedResultTitle builds the results panel title with page info.
-func (a *App) paginatedResultTitle(rowCount int, elapsed time.Duration) string {
-	limit := a.currentPageLimit()
-	base := fmt.Sprintf(" %s [yellow]%s[-]%s — [green]%d rows[-] in [teal]%s[-]",
-		iconResults, a.selectedTable, a.resultFilterBadge(), rowCount, formatDuration(elapsed))
-
-	if limit > 0 && a.totalRowCount >= 0 {
-		page := (a.pageOffset / limit) + 1
-		totalPages := (a.totalRowCount + limit - 1) / limit
-		if totalPages < 1 {
-			totalPages = 1
-		}
-		return fmt.Sprintf("%s [#a6adc8](page %d/%d, %d total)[-] ", base, page, totalPages, a.totalRowCount)
-	}
-	if limit > 0 {
-		page := (a.pageOffset / limit) + 1
-		if rowCount == limit {
-			return fmt.Sprintf("%s [#a6adc8](page %d · PgDn next · End last)[-] ", base, page)
-		}
-		return fmt.Sprintf("%s [#a6adc8](page %d · End last)[-] ", base, page)
-	}
-	return base + " "
-}
-
 // resetPagination resets page offset and cached total (call when switching tables).
 func (a *App) resetPagination() {
 	a.advanceResultGeneration()
@@ -483,17 +471,20 @@ func (a *App) resetPagination() {
 }
 
 func (a *App) serverSortColumnName() string {
-	if a.sortColumn < 0 || a.sortMode != "server" || a.results == nil || a.sortColumn >= a.results.GetColumnCount() {
+	if a.sortColumn < 0 || a.sortMode != "server" {
 		return ""
 	}
-	cell := a.results.GetCell(0, a.sortColumn)
-	if cell == nil {
-		return ""
+	if a.activeTable == "" || a.activeTable == a.selectedTable {
+		return a.resultColumnName(a.sortColumn)
 	}
-	if name, ok := cell.GetReference().(string); ok && strings.TrimSpace(name) != "" {
-		return name
+	// Backspace restores the sort before the related table leaves the grid.
+	if n := len(a.resultNavStack); n > 0 {
+		origin := a.resultNavStack[n-1]
+		if origin.table == a.selectedTable && origin.sortColumn == a.sortColumn {
+			return origin.sortColumnName
+		}
 	}
-	return stripSortIndicator(cell.Text)
+	return ""
 }
 
 // nextPage advances to the next page of results.
@@ -679,24 +670,20 @@ func resolvedResultLimit(requestedLimit, columnCount int) int {
 }
 
 func quoteIdentifier(dbType config.DBType, identifier string) string {
-	parts := strings.Split(identifier, ".")
-	quoted := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		switch dbType {
-		case config.MySQL:
-			quoted = append(quoted, "`"+strings.ReplaceAll(part, "`", "``")+"`")
-		default:
-			quoted = append(quoted, `"`+strings.ReplaceAll(part, `"`, `""`)+`"`)
+	if dbType == config.MySQL {
+		return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
+	}
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+}
+
+func quoteRelationIdentifier(dbType config.DBType, identifier string) string {
+	if dbType == config.PostgreSQL || dbType == config.MySQL {
+		namespace, name := splitQualifiedIdentifier(identifier)
+		if namespace != "" {
+			return quoteIdentifier(dbType, namespace) + "." + quoteIdentifier(dbType, name)
 		}
 	}
-	if len(quoted) == 0 {
-		return identifier
-	}
-	return strings.Join(quoted, ".")
+	return quoteIdentifier(dbType, identifier)
 }
 
 func (a *App) hasResultDataRows() bool {
@@ -745,7 +732,7 @@ func (a *App) setResultRowSelected(row int, selected bool) bool {
 		if selected {
 			cell.SetBackgroundColor(surface0)
 		} else {
-			a.restoreProfilerCellStyle(cell)
+			a.restoreProfilerCellStyle(cell, row)
 		}
 	}
 
@@ -828,21 +815,6 @@ func (a *App) refreshResultSelectionIndicators() {
 	if a.results == nil {
 		return
 	}
-
-	selectedCount := a.selectedResultRowCount()
-	baseTitle := stripResultSelectionSuffix(a.results.GetTitle())
-	if selectedCount > 0 {
-		a.results.SetTitle(fmt.Sprintf("%s%s%d)[-] ", strings.TrimRight(baseTitle, " "), resultSelectionTitlePrefix, selectedCount))
-	} else {
-		a.results.SetTitle(baseTitle)
-	}
-
+	a.updateResultTitle()
 	a.updateStatusBar("", a.currentResultRowCount())
-}
-
-func stripResultSelectionSuffix(title string) string {
-	if idx := strings.Index(title, resultSelectionTitlePrefix); idx >= 0 {
-		return title[:idx]
-	}
-	return title
 }

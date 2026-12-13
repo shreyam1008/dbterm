@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 	_ "modernc.org/sqlite"
 )
 
@@ -58,6 +61,22 @@ INSERT INTO visits(id,person_id,note) VALUES (10,1,'first'),(11,1,'second');`)
 	if query.RowCount != 1 || query.Rows[0]["name"] != "Shreyam" {
 		t.Fatalf("query = %#v", query)
 	}
+	duplicates, err := service.queryReadOnly(context.Background(), readQueryInput{SQL: `SELECT 11 AS id, 22 AS id, 33 AS id_2, 44 AS id`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"id", "id_3", "id_2", "id_4"}; !slices.Equal(duplicates.Columns, want) {
+		t.Fatalf("duplicate result keys = %q, want %q", duplicates.Columns, want)
+	}
+	for i, key := range duplicates.Columns {
+		if got := duplicates.Rows[0][key]; got != int64(11*(i+1)) {
+			t.Errorf("result key %q has value %v", key, got)
+		}
+	}
+	explanation, err := service.explainQuery(context.Background(), explainQueryInput{SQL: "SELECT name FROM people WHERE id = 1;\n"})
+	if err != nil || !explanation.Valid || !slices.Contains(explanation.Plan.Columns, "detail") {
+		t.Fatalf("expected SQLite query plan, got %#v, %v", explanation, err)
+	}
 
 	followed, err := service.followRecord(context.Background(), followRecordInput{Table: "people", Key: map[string]any{"id": 1}, RowsPerLink: 5})
 	if err != nil {
@@ -68,6 +87,46 @@ INSERT INTO visits(id,person_id,note) VALUES (10,1,'first'),(11,1,'second');`)
 	}
 	if !bytes.Contains(audit.Bytes(), []byte(`"tool":"query_read_only"`)) {
 		t.Fatalf("missing query audit: %s", audit.String())
+	}
+}
+
+func TestReadOnlyQueryerDoesNotFallBackAfterTransactionFailure(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, engine := range []config.DBType{config.PostgreSQL, config.MySQL, config.SQLite} {
+		cfg := config.ConnectionConfig{Type: engine, ID: "test", ReadOnly: true}
+		if q, _, err := readOnlyQueryer(context.Background(), db, cfg); q != nil || err == nil {
+			t.Errorf("%s went around transaction failure: %T, %v", engine, q, err)
+		}
+	}
+	for _, engine := range []config.DBType{config.Turso, config.CloudflareD1} {
+		cfg := config.ConnectionConfig{Type: engine, ID: "test"}
+		if q, _, err := readOnlyQueryer(context.Background(), db, cfg); q != nil || err == nil {
+			t.Errorf("%s ran without profile opt-in", engine)
+		}
+		cfg.ReadOnly = true
+		if q, done, err := readOnlyQueryer(context.Background(), db, cfg); q != db || err != nil {
+			t.Errorf("%s refused an opted-in remote profile: %T, %v", engine, q, err)
+		} else {
+			done()
+		}
+	}
+}
+
+func TestMCPConnectHonorsRequestContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	service := newService(Options{Connector: func(ctx context.Context, _ *config.ConnectionConfig) (*sql.DB, error) {
+		return nil, ctx.Err()
+	}})
+	db, _, _, err := service.connect(ctx, config.ConnectionConfig{ID: "test", Type: config.PostgreSQL})
+	if db != nil || err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
+		t.Fatalf("connection ignored cancellation: %v, %v", db, err)
 	}
 }
 
@@ -102,7 +161,7 @@ func TestSQLiteDriverReadOnlyTransactionBlocksWrites(t *testing.T) {
 
 func TestSQLiteReadOnlyDSNUsesPortableFileURL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "folder with spaces", "db.sqlite3")
-	dsn, err := sqliteReadOnlyDSN(path)
+	dsn, err := database.SQLiteReadOnlyDSN(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +363,9 @@ func TestSaveProfileDefaultsReadOnlyAndNeverEchoesSecrets(t *testing.T) {
 	service := newService(Options{
 		AllowProfileWrites: true, ConnectionScope: "all", AuditWriter: &bytes.Buffer{},
 		StoreLoader: func() (*config.Store, error) { return store, nil },
-		Connector:   func(*config.ConnectionConfig) (*sql.DB, error) { return sql.Open("sqlite", ":memory:") },
+		Connector: func(context.Context, *config.ConnectionConfig) (*sql.DB, error) {
+			return sql.Open("sqlite", ":memory:")
+		},
 	})
 	output, err := service.saveProfile(context.Background(), saveProfileInput{
 		Name: "agent-created", Type: config.SQLite, FilePath: filepath.Join(t.TempDir(), "db.sqlite"),
@@ -328,6 +389,23 @@ func TestSaveProfileDefaultsReadOnlyAndNeverEchoesSecrets(t *testing.T) {
 	}
 }
 
+func TestSaveSQLiteProfileDoesNotCreateMissingDatabase(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "missing.sqlite")
+		store := &config.Store{}
+		service := newService(Options{
+			AllowProfileWrites: true, ConnectionScope: "all", AuditWriter: io.Discard,
+			StoreLoader: func() (*config.Store, error) { return store, nil },
+		})
+		_, err := service.saveProfile(t.Context(), saveProfileInput{
+			Name: "missing", Type: config.SQLite, FilePath: path, ReadOnly: &readOnly,
+		})
+		if _, statErr := os.Stat(path); err == nil || !os.IsNotExist(statErr) || len(store.Connections) != 0 {
+			t.Fatalf("validating profile (guard=%t): err=%v stat=%v profiles=%d", readOnly, err, statErr, len(store.Connections))
+		}
+	}
+}
+
 func TestSaveD1ProfileDefaultsReadOnlyAndKeepsTokenWriteOnly(t *testing.T) {
 	t.Setenv("DBTERM_CONFIG_DIR", t.TempDir())
 	t.Setenv("DBTERM_STATE_DIR", t.TempDir())
@@ -335,7 +413,9 @@ func TestSaveD1ProfileDefaultsReadOnlyAndKeepsTokenWriteOnly(t *testing.T) {
 	service := newService(Options{
 		AllowProfileWrites: true, ConnectionScope: "all", AuditWriter: &bytes.Buffer{},
 		StoreLoader: func() (*config.Store, error) { return store, nil },
-		Connector:   func(*config.ConnectionConfig) (*sql.DB, error) { return sql.Open("sqlite", ":memory:") },
+		Connector: func(context.Context, *config.ConnectionConfig) (*sql.DB, error) {
+			return sql.Open("sqlite", ":memory:")
+		},
 	})
 	token := "d1-write-only-token"
 	output, err := service.saveProfile(context.Background(), saveProfileInput{

@@ -411,6 +411,10 @@ func TestValidateRestoreConsent(t *testing.T) {
 	if err := validateRestoreConsent(clean, true, "production"); err != nil {
 		t.Fatalf("clean with exact confirmation error = %v", err)
 	}
+	clean.Target.Database = "production "
+	if err := validateRestoreConsent(clean, true, "production"); err == nil {
+		t.Fatal("clean accepted the name of a different database")
+	}
 }
 
 func TestCleanRestoreConfirmationSQLiteUsesExactPath(t *testing.T) {

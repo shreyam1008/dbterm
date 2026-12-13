@@ -15,9 +15,13 @@ Install from GitHub, [signed APT](docs/apt-signing.md), Homebrew, Scoop, or WinG
 
 ## Browse a database
 
-1. In the Dashboard, press **`O`** to open a SQLite file, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login or file mode for inspection-only access.
+1. In the Dashboard, press **`O`** to open an existing SQLite file read-only by default, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login for inspection.
 2. Press **`Ctrl+P`** and type a table, view, or `table.column`. Open a match to browse its results; **`Alt+M`** shows the table schema, keys, and indexes when available.
-3. In Results, **`Enter`** on a data row opens Row Inspector, **`/`** filters by the selected column, and **`PgUp` / `PgDn`** change pages. Press **`Ctrl+P`** again for suggested actions in the current panel.
+3. In Results, **`Enter`** opens Row Inspector, **`/`** filters by the selected column, and **`PgUp` / `PgDn`** change table pages. Follow the clickable shortcuts at the bottom or press **`Ctrl+P`** for more actions.
+
+The grid is read-only. The separate SQL editor can run writes on writable connections. See [the workbench review](docs/reviews/read-only-workbench.md) for screenshots, measurements and tradeoffs.
+
+![dbterm source build at 120×34: SQLite open read-only, Tables and Query visible, and 24 rows on page 20 with the first ID selected](docs/reviews/assets/workbench-after-120x34.png)
 
 Save a PostgreSQL or MySQL server login once—without memorizing a database name—then browse every database that account can access. Open one temporarily with the same credentials, choose a default, or save a separate database connection only when you need one.
 
@@ -176,10 +180,12 @@ Updating replaces only the dbterm executable. Saved connections, settings, query
 
 These steps use a build from the source checkout above.
 
-1. Run `dbterm`, then press `O` on the Dashboard to connect a SQLite file. Name the connection, enter an existing file path (or a new path in an existing directory), then choose **Save & Connect**.
+1. Run `dbterm`, then press `O` on the Dashboard. Name the connection, enter an existing SQLite file path and choose **Save & Connect**. To create a practice file instead, enter a new path in an existing directory, uncheck **Open file read-only**, then confirm **Create** when prompted. **Test** never creates the database.
 2. Press `Alt+Q`, type `SELECT 'ready' AS status, NULL AS notes;`, and press `Enter`.
-3. Press `Alt+R` to focus the result grid, then `Enter` to open **Row Inspector**. Use `↑` / `↓` to select a column and `C` to copy its complete value. For long values, `[` / `]` changes the byte range.
-4. Press `Esc` to return to the grid. `Ctrl+P` opens the command palette and `Alt+H` opens the offline guide.
+3. Press `Alt+R` to focus the grid, then `Enter` to open **Row Inspector**. Use `↑` / `↓` to select a column and `C` to copy its complete value. On a multi-row result, `P` / `N` compares the same field across rows.
+4. Press `Esc` to return to the grid. `Ctrl+P` opens the command palette; page through matches with `PgUp` / `PgDn`. `Alt+H` opens the offline guide.
+
+For server connections, **Parse DSN**, **Test**, **Find DBs** and Save import a masked connection string once. Review the populated fields, including PostgreSQL SSL mode. Later edits take precedence. Switching databases parks the current SQL draft in memory until you reconnect in the same session.
 
 ## Core shortcuts
 
@@ -214,8 +220,8 @@ These steps use a build from the source checkout above.
 | `I` (Dashboard) | Import SQL dump into selected saved PostgreSQL/MySQL connection |
 | `Alt + E` | Export selected rows, current page, or all matching table rows to CSV |
 | `C` (Results) | Copy only the selected cell |
-| `Enter` (data row) | Open Row Inspector at the selected column; `Tab` focuses the scrolling value pane, `[` / `]` pages, and `C` copies the full value |
-| `A` (Results) | Fit column widths to the loaded page; use `0` to return to standard widths |
+| `Enter` or double-click (data row) | Open Row Inspector. `P` / `N` moves between loaded rows, `Tab` switches panes, `[` / `]` pages through long values, `F` formats eligible JSON, `C` copies the raw value |
+| `A` (Results) | Save this page's fitted widths; `0` clears overrides and restores automatic sizing |
 | `↑` from first result row | Enter the selectable header row; type to jump to and highlight a column, use Left/Right to move, and Down/Enter to return to its data |
 | `Shift + C` (result headers) | Copy the complete selected column name |
 | `Shift + C` / right-click (Tables) | Copy the selected table or expanded column name; expanded columns show `PK`, `FK`, `NN`, and a lazily loaded data type |
@@ -405,10 +411,10 @@ Turso logical exports keep schema and data reads on one source transaction. Virt
 `dbterm` is tuned for small binary/runtime overhead while staying feature-complete:
 
 - Build strips debug and VCS metadata (`-trimpath -buildvcs=false -ldflags="-s -w -buildid="`).
-- The current stripped Linux amd64 build is about 16.0 MiB; `age`, Zstandard, timezone data, and SQLite remain compiled in rather than becoming runtime services.
-- The backup catalog opens only when needed; a cold Dashboard is roughly 13 MiB idle RSS in the isolated Linux amd64 smoke test.
+- The stripped Linux amd64 build is about 23 MiB, including `age`, Zstandard, timezone data and SQLite.
+- The backup catalog opens only when needed. Quick Start at 120×34 used a median 19.8 MiB RSS across [five isolated Linux launches](docs/reviews/read-only-workbench.md).
 - DB pool is intentionally small (`max open=2`, `max idle=1`) for lower idle memory.
-- Read-query previews respect the active preview limit (default `100` rows).
+- Read-query previews respect the active preview limit (default `100` rows). **More available** means the grid contains only a prefix; change the limit and rerun the SQL to see more.
 - Result rendering is safety-capped by row count, cell count, and estimated display budget.
 - `Alt + 0` switches preview to the largest safe page for the current result shape.
 - Scheduled work is serialized per agent/job; Zstandard uses one encoder worker and the agent sleeps between catalog checks.
