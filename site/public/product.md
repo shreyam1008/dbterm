@@ -12,7 +12,7 @@ dbterm is a keyboard-first database workbench created by [Shreyam Adhikari](http
 - Work with PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL and Cloudflare D1.
 - Compare checkpoints with Change Profiler. Snapshot comparison uses full reads; journals require source objects and explicit consent on supported engines.
 
-The [screenshot tour](https://dbterm.shreyam1008.com.np/features/#quick-tour) uses a development build. Preview features after v0.13.0 include SQL tabs, selected read queries, query plans, favorites, loaded-cell search, two-row comparison, JSON and Markdown copy, and direct SQLite backup comparison. DuckDB requires an optional Linux build. Results are read-only; the separate editor can write on writable connections.
+The [screenshot tour](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows SQL tabs, selected read queries, query plans, favorites, loaded-cell search, two-row comparison, JSON and Markdown copy, and direct SQLite backup comparison. DuckDB requires an optional Linux build. Results are read-only; the separate editor can write on writable connections.
 
 ## Local access for AI agents
 
@@ -26,7 +26,7 @@ dbterm separates the database source from the artifact destination. A local or r
 
 The backup pipeline stages an engine-native dump or snapshot, verifies it, applies optional gzip/ZIP/zstd compression and age X25519 encryption, calculates SHA-256 and publishes without overwriting an existing artifact. Jobs can run through systemd, launchd or Windows Task Scheduler.
 
-Backup covers PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. Restore targets PostgreSQL, MySQL/MariaDB and local SQLite. Test recognized Turso or D1 SQL with `sqlite3` in an isolated SQLite file. There is no hosted write-back. v0.13.0 can reject ordinary D1 exports as ambiguous; the development preview recognizes the native D1 header with schema or data. Check large integers and mixed line breaks against the source, even when the artifact checksum matches. See the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery).
+Backup covers PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1. Restore targets PostgreSQL, MySQL/MariaDB and local SQLite. Test recognized Turso or D1 SQL with `sqlite3` in an isolated SQLite file. There is no hosted write-back. Check large integers and mixed line breaks against the source, even when the artifact checksum matches. See the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery).
 
 ## Read more
 

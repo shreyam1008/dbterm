@@ -1,13 +1,28 @@
 # dbterm distribution and promotion log
 
+## Arun release — 13 December 2026
+
+[Workbench #23](https://github.com/shreyam1008/dbterm/pull/23) and
+[explorer #24](https://github.com/shreyam1008/dbterm/pull/24) landed in order.
+The v0.14.0 release includes the compact read-only grid, SQL tabs, direct SQLite
+backup comparison and recovery checks. DuckDB remains an optional Linux build.
+Package channels are tracked independently in [product.json](../product.json).
+
+The [profile card](https://github.com/shreyam1008/shreyam1008/pull/2) and
+[portfolio update](https://github.com/shreyam1008/buggy/pull/47) merged.
+The public article and Projects page both returned HTTP 200 with self-canonicals
+and links to the feature tour, site and source. The portfolio's
+[IndexNow run](https://github.com/shreyam1008/buggy/actions/runs/49129879773)
+received HTTP 200 for 69 changed URLs. That is submission evidence, not indexing.
+
 ## Tamor distribution — 6 December 2026
 
 [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0)
-is the current GitHub release. The signed APT indexes and served packages for
-amd64 and arm64 match the release checksums. The Go proxy, product website,
+was the current GitHub release. The signed APT indexes and served packages for
+amd64 and arm64 matched the release checksums. The Go proxy, product website,
 [Homebrew tap](https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb)
 and [Scoop bucket](https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json)
-all resolve to v0.13.0.
+all resolved to v0.13.0.
 
 WinGet publishes v0.13.0 as `Shreyam1008.dbterm`. The v0.12.0
 ([#498284](https://github.com/microsoft/winget-pkgs/pull/498284)) and v0.13.0

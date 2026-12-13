@@ -36,38 +36,32 @@
     {
       "id": "inspect", "label": "Row Inspector", "keys": "Enter · F · P / N",
       "title": "Read the whole shipping label",
-      "body": "Open Row Inspector on a clipped value. Switch between raw and formatted JSON, move through loaded records on the same field and copy the original with C.",
-      "preview": true
+      "body": "Open Row Inspector on a clipped value. Switch between raw and formatted JSON, move through loaded records on the same field and copy the original with C."
     },
     {
       "id": "search", "label": "Find & compare", "keys": "Ctrl+F · n / N · Space · D",
       "title": "Find a value or compare two rows",
-      "body": "Search complete loaded values for literal text without querying the server. Mark a row with Space, move to another and press D. Changed fields stand out, including SQL NULL versus empty text.",
-      "preview": true
+      "body": "Search complete loaded values for literal text without querying the server. Mark a row with Space, move to another and press D. Changed fields stand out, including SQL NULL versus empty text."
     },
     {
       "id": "sql", "label": "SQL tabs", "keys": "Alt+Q · Ctrl+Space · F2 / F3 / F4",
       "title": "Keep a packing list beside a sales query",
-      "body": "Use local schema suggestions. Open, switch or close up to eight drafts per connection target. Each keeps its cursor, selection and undo history in memory. One shared Results grid names the tab that ran the query.",
-      "preview": true
+      "body": "Use local schema suggestions. Open, switch or close up to eight drafts per connection target. Each keeps its cursor, selection and undo history in memory. One shared Results grid names the tab that ran the query."
     },
     {
       "id": "selection", "label": "Run selection", "keys": "Shift+arrows · F6",
       "title": "Run just the highlighted query",
-      "body": "F6 accepts a single read query and sends only the selection. Enter runs the entire draft and can write on writable connections. Use database-enforced read-only access for inspection.",
-      "preview": true
+      "body": "F6 accepts a single read query and sends only the selection. Enter runs the entire draft and can write on writable connections. Use database-enforced read-only access for inspection."
     },
     {
       "id": "plan", "label": "Plans & favorites", "keys": "F7 · F8 · Alt+Y",
       "title": "Check the index behind a frequent lookup",
-      "body": "Explain a read query without ANALYZE. Save the full draft locally with F8. Load it again from favorites or the palette without running it or overwriting an unfinished draft.",
-      "preview": true
+      "body": "Explain a read query without ANALYZE. Save the full draft locally with F8. Load it again from favorites or the palette without running it or overwriting an unfinished draft."
     },
     {
       "id": "copy", "label": "Copy rows", "keys": "Space · Y · Enter",
       "title": "Share a few orders with a teammate",
-      "body": "Mark the rows you need or use the current row. Preview JSON, CSV or a Markdown table before copying. JSON keeps SQL NULL separate from empty text and uses strings for exact numbers.",
-      "preview": true
+      "body": "Mark the rows you need or use the current row. Preview JSON, CSV or a Markdown table before copying. JSON keeps SQL NULL separate from empty text and uses strings for exact numbers."
     },
     {
       "id": "export", "label": "History & CSV", "keys": "Alt+Y · Alt+E",
@@ -92,20 +86,17 @@
     {
       "id": "compare-backups", "label": "Backup comparison", "keys": "Alt+W · B",
       "title": "Compare two SQLite backups without restoring",
-      "body": "Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.",
-      "preview": true
+      "body": "Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed."
     },
     {
       "id": "reports", "label": "Saved reports", "keys": "Alt+W · Enter · Tab",
       "title": "Reopen the evidence behind a change",
-      "body": "Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.",
-      "preview": true
+      "body": "Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines."
     },
     {
       "id": "recovery", "label": "Recovery drill", "keys": "Alt+K · I · Tab",
       "title": "Check a Cloudflare D1 export in SQLite",
-      "body": "Inspect a compressed orders export, then review a restore to a separate local SQLite file. A matching hash checks the file. Compare large IDs and line breaks with the source to check the exported data.",
-      "preview": true
+      "body": "Inspect a compressed orders export, then review a restore to a separate local SQLite file. A matching hash checks the file. Compare large IDs and line breaks with the source to check the exported data."
     },
     {
       "id": "duckdb", "label": "DuckDB", "keys": "Linux · CGO · -tags duckdb",

@@ -49,7 +49,7 @@ The report is the authoritative journal diff. Ordinary Results-cell highlighting
 
 ## Snapshot comparison
 
-Choose **Snapshot comparison (full reads)** for read-only connections, unsupported schemas/engines, or schema-change comparisons. This mode installs no source objects and remains compatible with existing saved anchors. In the development build, guarded profiles only offer this mode for new captures.
+Choose **Snapshot comparison (full reads)** for read-only connections, unsupported schemas/engines, or schema-change comparisons. This mode installs no source objects and remains compatible with existing saved anchors. Guarded profiles only offer this mode for new captures.
 
 1. Preflight discovers tables, stable keys and inexpensive size/row estimates. Risky tables begin excluded; `A` explicitly includes the whole database.
 2. Capture streams the selected tables into the private local store. Stable key/row hashes and adaptively compressed exact before-values form the baseline.
@@ -57,7 +57,7 @@ Choose **Snapshot comparison (full reads)** for read-only connections, unsupport
 
 PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a transaction, and D1 is best-effort. Capture and every comparison still read all selected rows. Progress shows phase, table, rows, bytes, elapsed time and estimates when available. SQLite estimates use existing statistics or indexed rowid ranges rather than a preliminary full `COUNT(*)`.
 
-**SQLite, Turso and D1 value identity (Preview).** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds. Generated Turso and D1 reads protect large integers and text before JSON transport. The SQL editor uses native driver results, so a query there can still round a D1 integer or convert a timestamp.
+**SQLite, Turso and D1 value identity.** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds. Generated Turso and D1 reads protect large integers and text before JSON transport. The SQL editor uses native driver results, so a query there can still round a D1 integer or convert a timestamp.
 
 **Upgrades.** The local catalog records encoding 1 for new SQLite and DuckDB snapshots and 2 for Turso and D1. Existing unversioned SQLite-family checkpoints keep their original driver conversions. The new build cannot recover precision already lost in an older report. In particular, it skips legacy D1 integer highlights at or beyond ±2^53, where distinct IDs can share a JSON number. Start a fresh snapshot to get the new comparisons. Finish it with a build that understands its encoding.
 
@@ -69,7 +69,7 @@ Both remote clients can buffer a table response. D1 [limits query results to 50 
 
 An older SQLite anchor that used a nullable declared primary key is marked failed while preserving its baseline and last report. Start a new anchor with corrected row identity; deleting the old anchor later removes its local data.
 
-## Backup pairs (Preview)
+## Backup pairs
 
 `Alt+W` → `B` reads two independent SQLite images or, in a DuckDB build, two DuckDB images. Each pair has its own identity and file digests. It cannot be resumed against a live connection. An interrupted pair is marked failed on reopening the catalog; delete that local record and rerun the comparison. The same catalog lock protects snapshot capture, comparison and crash recovery across terminal processes. Wait for an active operation to finish before opening the catalog in a second terminal.
 

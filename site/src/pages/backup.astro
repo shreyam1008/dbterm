@@ -5,7 +5,7 @@ import { backupScreens, imageObjects } from "../lib/tour";
 
 const title = "Schedule, Verify and Compare Database Backups | dbterm";
 const description =
-  "Schedule PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1 backups. Inspect recovery copies, verify hashes and preview SQLite backup comparison without a restore.";
+  "Schedule PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1 backups. Inspect recovery copies, verify hashes and compare SQLite backups without restoring them.";
 const baseUrl = import.meta.env.BASE_URL;
 const withBase = (path: string) => {
   const trimmedBase = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
@@ -68,7 +68,7 @@ const faq = [
   },
   {
     q: "Can I restore a Turso or Cloudflare D1 backup locally?",
-    a: "Yes, when inspection identifies SQLite SQL. Use sqlite3 and a separate, writable SQLite target. dbterm does not restore into the hosted service. v0.13.0 Tamor may reject ordinary D1 exports as ambiguous. The development preview also recognizes the D1 header followed by schema or data and stops downloads containing literal NUL bytes that sqlite3 cannot replay."
+    a: "Yes, when inspection identifies SQLite SQL. Use sqlite3 and a separate, writable SQLite target. dbterm does not restore into the hosted service. It recognizes the D1 header followed by schema or data and stops downloads containing literal NUL bytes that sqlite3 cannot replay. Compare large integers and mixed line breaks against the source."
   },
   {
     q: "Does the TUI have to stay open?",
@@ -125,7 +125,7 @@ const jsonLd = [
           <a class="button outline" href={withBase('/guide/#back-up-and-restore-databases')}>Read setup guide</a>
         </div>
         <p class="mt-5 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">Alt+B instant · Alt+K plans · C copies · default daily 02:00 local</p>
-        <a href="#tour-compare-backups">Preview a SQLite backup comparison →</a>
+        <a href="#tour-compare-backups">Compare two SQLite backups →</a>
         <p class="mt-2 max-w-full break-words font-mono text-[.68rem] text-[var(--ink-faint)]">PostgreSQL · MySQL / MariaDB · SQLite · Turso · Cloudflare D1</p>
       </div>
 
@@ -156,7 +156,7 @@ const jsonLd = [
   <ScreenshotTour backupsOnly />
   <section class="site-container pb-14" aria-labelledby="compare-images">
     <h2 id="compare-images" class="text-3xl tracking-tight">Compare two snapshots from the CLI</h2>
-    <p class="max-w-3xl">Development build: use two standalone SQLite images or, with the optional Linux build, two DuckDB images. The CLI uses a temporary report. Add <code>--rows</code> instead of <code>--json</code> for a summary followed by each changed row.</p>
+    <p class="max-w-3xl">Use two standalone SQLite images or, with the optional Linux build, two DuckDB images. The CLI uses a temporary report. Use <code>--rows</code> instead of <code>--json</code> for a summary followed by each changed row.</p>
     <pre class="overflow-x-auto"><code>dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst</code></pre>
     <p class="max-w-3xl"><a href={withBase('/first-workflow/#walkthrough')}>Try the SQLite walkthrough</a> to create both backups and check the result against a live checkpoint.</p>
     <p class="max-w-3xl">For PostgreSQL, MySQL/MariaDB, Turso and D1, use a live checkpoint to compare data and a separate test restore to verify recoverability. <a href={withBase('/backup.md')}>Backup formats and limits →</a></p>

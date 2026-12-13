@@ -32,9 +32,9 @@ const terminalAlternatives = [
 const terminalRows = [
   ["Database focus", "PostgreSQL, MySQL/MariaDB, SQLite, Turso, D1", "DuckDB, SQLite and adapter plugins", "Includes MSSQL and ClickHouse", "Postgres first; explicit driver tiers", "SQL, documents, search, vector stores"],
   ["Finding data", "Server picker, column palette, composite key traversal", "Catalog and file picker", "Tree filter, forward and reverse key jumps", "Schema switcher and table filter", "Searchable schema tree, file previews"],
-  ["SQL", "Completion and history; tabs, plans and favorites in preview", "Buffers, selection, files and recovery", "Tabs, editor, query preview and history", "Modal editor, completion and favorites", "Selection, formatting, diagnostics and snippets"],
-  ["Sharing results", "Filtered CSV; JSON and Markdown copy in preview", "Adapter exports", "Range copy, multiple formats and full query CSV", "Clipboard and CSV export", "Multiple export and clipboard formats"],
-  ["Reviewing changes", "Snapshot or journal row diff; image pairs in preview", "Query results", "Record and JSON views", "Query results", "Cross-connection schema diff"],
+  ["SQL", "Completion, history, tabs, selected reads, plans and favorites", "Buffers, selection, files and recovery", "Tabs, editor, query preview and history", "Modal editor, completion and favorites", "Selection, formatting, diagnostics and snippets"],
+  ["Sharing results", "Filtered CSV export; JSON, CSV and Markdown copy", "Adapter exports", "Range copy, multiple formats and full query CSV", "Clipboard and CSV export", "Multiple export and clipboard formats"],
+  ["Reviewing changes", "Snapshot or journal row diff; SQLite backup comparison", "Query results", "Record and JSON views", "Query results", "Cross-connection schema diff"],
   ["Backup workflow", "Native agent, verified copies and guarded restore", "Query export", "Table and query export", "Result export", "Scheduled MySQL, PostgreSQL and openGauss dumps"]
 ];
 
@@ -141,7 +141,7 @@ const faqJsonLd = {
           <article>
             <h3>How much data fits on screen?</h3>
             <p>In our 120×34 VTE test on the same million-row SQLite fixture, the dbterm development build showed <strong>24 records</strong> at once, v0.13.0 showed 11 and LazySQL 0.7.0 showed 9. At 80×24 the counts were 12, 4 and 4. These are default layouts on one fixture.</p>
-            <a href={withBase("/features/#tour-browse")}>See the development grid →</a>
+            <a href={withBase("/features/#tour-browse")}>See the Results grid →</a>
           </article>
           <article>
             <h3>Which client starts faster?</h3>

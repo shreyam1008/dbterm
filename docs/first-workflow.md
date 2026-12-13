@@ -1,13 +1,12 @@
 ## What should change?
 
-Start with three tasks. Mark one done and add a fourth. The report should show **one insert, one update and no deletions**. Steps 1–5 work in v0.13.0 Tamor. Step 6 uses the development build to check the same result from two SQLite backups.
+Start with three tasks. Mark one done and add a fourth. The report should show **one insert, one update and no deletions**. Use v0.14.0 or newer to check the same result from two SQLite backups in step 6.
 
 ## 1. Open a practice database
 
 [Install dbterm](https://dbterm.shreyam1008.com.np/#install), then run `dbterm`. On the Dashboard, press `O` for SQLite. Name the connection **Practice** and enter a new path ending in `dbterm-demo.sqlite` in a writable folder. Use a disposable file: this exercise writes data.
 
-- **v0.13.0 Tamor:** leave **Read-Only Guard** unchecked for this exercise. Check the path, then choose **Save & Connect**. SQLite creates the file when it opens it.
-- **Development preview:** uncheck **Open file read-only** for this file. Choose **Save & Connect**, check the resolved path, then select **Create**. Testing the connection alone won't create a file.
+Uncheck **Open file read-only** for this practice file. Choose **Save & Connect**, check the resolved path, then select **Create**. Testing the connection alone won't create a file.
 
 Press `Alt+Q` to focus the query editor. Run one statement at a time with `Enter`. Dismiss each success message with `Enter`. Before the next statement, press `Alt+Q` and `Ctrl+L` to select the previous SQL, then replace it. **`Enter` runs the whole editor.**
 
@@ -29,7 +28,7 @@ You should see three tasks. `Shift+Enter` adds a new line without running your q
 
 Press `Ctrl+F5` to refresh the schema after creating the table. If your terminal intercepts that shortcut, use `Ctrl+P` and choose **Refresh Database Objects and Data**. Use `Alt+T` to focus Tables. Type `tasks`, then press `Enter` to open it. Use `Alt+R` if Results isn't focused.
 
-Open a row with `Enter` and choose a field with `↑` or `↓`. Press `Esc` to return to the grid. In the development preview, `N` inside Row Inspector moves to the same field on the next row. Return to Tables with `Alt+T` and press `Space` on `tasks` to pin it for next time.
+Open a row with `Enter` and choose a field with `↑` or `↓`. Press `N` to inspect the same field on the next row. Press `Esc` to return to the grid. Return to Tables with `Alt+T` and press `Space` on `tasks` to pin it for next time.
 
 `Alt+R` focuses Results; `Alt+Q` takes you back to SQL. If you forget where something lives, `Ctrl+P` searches commands, objects and recent queries. These are the default shortcuts; your saved settings may differ.
 
@@ -65,11 +64,11 @@ Look for `+1 ~1 -0`. Use `Tab` to focus the row list, select the updated row wit
 
 Stop removes the source journal after saving the report. The report shows what changed, not who made the changes. Keep the backup for recovery.
 
-## 6. Compare two SQLite backups (development preview)
+## 6. Compare two SQLite backups
 
-Press `Esc` until you're back in the workspace. After the journal has stopped, repeat step 3 in the same folder with the new name `after.sqlite3`. Both Tamor and the development build can create these files.
+Press `Esc` until you're back in the workspace. After the journal has stopped, repeat step 3 in the same folder with the new name `after.sqlite3`.
 
-With the **development build**, press `Alt+W` → `B`, enter the full paths in **Before** and **After**, leave **Age key file** empty for these unencrypted backups, then choose **Compare**. The saved report should match the checkpoint. You can also run this from the backup folder:
+Press `Alt+W` → `B`, enter the full paths in **Before** and **After**, leave **Age key file** empty for these unencrypted backups, then choose **Compare**. The saved report should match the checkpoint. You can also run this from the backup folder:
 
 ```sh
 dbterm backup compare --rows before.sqlite3 after.sqlite3
