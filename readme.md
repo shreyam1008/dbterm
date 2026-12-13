@@ -17,6 +17,8 @@ Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/mai
 
 Start with [v0.14.0 Arun](https://github.com/shreyam1008/dbterm/releases/tag/v0.14.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
 
+**[Try a foreign-key chain in your browser](https://dbterm.shreyam1008.com.np/#playground).** Start on order 1041’s `customer_id`. Press `F` then `Enter` to meet Asha Rana. Repeat on her ID to see her 23 orders. On an order ID, press `F` and choose `shipments`. `Backspace` retraces each hop. [Follow all six hops to the supplier](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/sqlite-playground.md), or try comparing rows, inspecting JSON and explaining a query.
+
 1. In the Dashboard, press **`O`** to open an existing SQLite file read-only by default, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login for inspection.
 2. Press **`Ctrl+P`** and type a table, view, or `table.column`. Open a match to browse its results; **`Alt+M`** shows the table schema, keys, and indexes when available.
 3. In Results, **`Enter`** opens Row Inspector, **`/`** filters by the selected column, and **`PgUp` / `PgDn`** change table pages. Follow the clickable shortcuts at the bottom or press **`Ctrl+P`** for more actions.
