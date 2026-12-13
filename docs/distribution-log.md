@@ -4,9 +4,52 @@
 
 [Workbench #23](https://github.com/shreyam1008/dbterm/pull/23) and
 [explorer #24](https://github.com/shreyam1008/dbterm/pull/24) landed in order.
-The v0.14.0 release includes the compact read-only grid, SQL tabs, direct SQLite
+[v0.14.0 Arun](https://github.com/shreyam1008/dbterm/releases/tag/v0.14.0)
+includes the compact read-only grid, SQL tabs, direct SQLite
 backup comparison and recovery checks. DuckDB remains an optional Linux build.
 Package channels are tracked independently in [product.json](../product.json).
+
+[Release PR #25](https://github.com/shreyam1008/dbterm/pull/25) shipped from
+`f4219e7`. [Main CI](https://github.com/shreyam1008/dbterm/actions/runs/49131258687)
+and [publication](https://github.com/shreyam1008/dbterm/actions/runs/49131258655)
+passed. The tag and Go proxy `@latest` both resolved to the merge commit.
+The [Go package page](https://pkg.go.dev/github.com/shreyam1008/dbterm@v0.14.0)
+also served the Arun README.
+The six executables, two Debian packages and classic Snap matched `checksums.txt`
+and the GitHub asset digests. Both Debian payloads matched the Linux binaries.
+An isolated Linux amd64 install from `latest` reported `dbterm v0.14.0 "Arun"`.
+On two SQLite images the released CLI found all four planted changes, including
+removal of one duplicate keyless row. The report preserved `9007199254740993`
+and `नेपाल`. Both file hashes stayed intact and the staging directory emptied.
+
+The public APT `InRelease` and detached `Release.gpg` verified against the
+[pinned fingerprint](apt-signing.md). Both plain and compressed indexes for
+amd64 and arm64 matched the signed metadata. The package digests in the indexes
+and the files published on `gh-pages` matched the release. The
+[website deployment](cloudflare-hosting.md#hosting-check--13-december-2026)
+preserved the entire `apt/` tree.
+
+[Homebrew #7](https://github.com/shreyam1008/homebrew-tap/pull/7) and
+[Scoop #15](https://github.com/shreyam1008/scoop-bucket/pull/15) merged after
+installation checks on macOS, Linux and Windows. The formula records the SHA-256
+of the tagged source archive. Both Scoop hashes match the Windows executables.
+The merged [tap](https://github.com/shreyam1008/homebrew-tap/actions/runs/49132140631)
+and [bucket](https://github.com/shreyam1008/scoop-bucket/actions/runs/49132071385)
+passed their install tests. The local Arch recipe staged matching executables
+and license files for both architectures; no AUR publication was attempted.
+
+[WinGet #505442](https://github.com/microsoft/winget-pkgs/pull/505442)
+updates the existing `Shreyam1008.dbterm` package. The three YAML files
+passed the 1.28.0 schemas and the two hashes matched the downloads.
+At submission the latest public manifest was v0.13.0. Track the Microsoft
+review and public index independently of the direct downloads.
+
+The [x64 MSIX candidate](https://github.com/shreyam1008/dbterm/actions/runs/49131709548)
+has version `0.14.0.0`, SHA-256
+`7f023ab2b24f1db722ed243d7ea941b91d0a9a8241acd90019c6c5ebe14b301e`.
+The receipt, package identity, `dbterm.exe` alias and embedded executable matched.
+The US catalog still listed `0.11.1.0`. Installed-package acceptance and
+Partner Center listing access are pending. Snap remains a download on GitHub.
 
 The [profile card](https://github.com/shreyam1008/shreyam1008/pull/2) and
 [portfolio update](https://github.com/shreyam1008/buggy/pull/47) merged.
@@ -14,6 +57,10 @@ The public article and Projects page both returned HTTP 200 with self-canonicals
 and links to the feature tour, site and source. The portfolio's
 [IndexNow run](https://github.com/shreyam1008/buggy/actions/runs/49129879773)
 received HTTP 200 for 69 changed URLs. That is submission evidence, not indexing.
+[Portfolio #71](https://github.com/shreyam1008/buggy/pull/71) then published
+the Arun version and SQLite comparison description to Projects, `ai.txt` and
+`llms.txt`. Its [notification](https://github.com/shreyam1008/buggy/actions/runs/49132396851)
+also returned HTTP 200.
 
 ## Tamor distribution — 6 December 2026
 
@@ -24,14 +71,14 @@ amd64 and arm64 matched the release checksums. The Go proxy, product website,
 and [Scoop bucket](https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json)
 all resolved to v0.13.0.
 
-WinGet publishes v0.13.0 as `Shreyam1008.dbterm`. The v0.12.0
+WinGet published v0.13.0 as `Shreyam1008.dbterm`. The v0.12.0
 ([#498284](https://github.com/microsoft/winget-pkgs/pull/498284)) and v0.13.0
 ([#498309](https://github.com/microsoft/winget-pkgs/pull/498309)) manifests
 both passed Microsoft's installation validation and merged separately. Both
 versions are in the [public WinGet index](https://cdn.winget.microsoft.com/cache/source2.msix).
 Tamor's hashed catalog manifest matches the released x64 and arm64 binaries.
 The live site's `product.json` still reported WinGet v0.11.2 at this check.
-The repository's metadata now records v0.13.0 for WinGet, Homebrew, and Scoop.
+The repository's metadata was updated to v0.13.0 for WinGet, Homebrew and Scoop.
 
 The [v0.13.0.0 x64 MSIX candidate](https://github.com/shreyam1008/dbterm/actions/runs/47616843896)
 matches the released Windows binary and package identity. Upload was skipped:
@@ -115,7 +162,7 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 | Product website | **Live** | <https://dbterm.shreyam1008.com.np/> | Public HTTP redirects to HTTPS. Cloudflare serves the custom domain; see the [deployment and certificate check](cloudflare-hosting.md#hosting-check--13-december-2026). |
 | Legacy GitHub Pages URL | **Redirect observed** | <https://shreyam1008.github.io/dbterm/> | The `/features/` redirect reached the right path via an HTTP hop. Use direct canonical HTTPS links everywhere. |
 | GitHub repository | **Live** | <https://github.com/shreyam1008/dbterm> | Updated repository homepage, description, topics, README identity, install paths, and release metadata. |
-| GitHub profile | **Pinned; card refresh submitted** | [Author profile](https://github.com/shreyam1008) | The profile README still says v0.10.0. [Profile PR #2](https://github.com/shreyam1008/shreyam1008/pull/2) describes released workflows and links the feature tour, source and latest release. Verified the rendered branch card and live link destinations; check the public profile after merge. |
+| GitHub profile | **Pinned; card live** | [Author profile](https://github.com/shreyam1008) | [Profile PR #2](https://github.com/shreyam1008/shreyam1008/pull/2) merged. Verified the signed-out profile links to the product site, screenshot tour, source and latest release. |
 | Current release | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | Release notes, cross-platform binaries, Debian packages, and checksums. |
 | Personal case study | **Live** | <https://shreyam1008.com.np/log/building-dbterm/> | Published a personal, screenshot-led case study connecting dbterm to Shreyam Adhikari. The old `/projects/dbterm` route redirects here. |
 | Hashnode article | **Live** | <https://shreyam1008.hashnode.dev/why-i-built-dbterm-a-small-database-workbench> | The article declares the personal case study as its canonical URL. Both product and repository links use `nofollow ugc`. |
@@ -196,10 +243,10 @@ These were made before the 16 August launch campaign. They remain useful history
 ## Search baseline and next check — 13 December 2026
 
 - In a browser sample, “best terminal database explorer” surfaced Harlequin and missed dbterm. The branded query was sometimes corrected to XTerm. Google Images surfaced the portfolio case study and product page but also suggested “db term”. Search results vary by location, time and account. These observations are a baseline, not rank tracking.
-- All eight production HTML pages returned 200 with self-canonicals and matching Open Graph URLs. The homepage had zero `img` elements and Features had two. All eight shared `command-palette.png`. The development site adds 36 terminal captures, a [social preview](../site/public/media/dbterm-terminal-database-explorer.png), captions, structured image data and an image sitemap. After deployment [verify the public build](cloudflare-hosting.md#verify-a-deployment), then check Search Console's Web and Image reports separately over comparable 28-day windows. Do not count a sitemap URL as an indexed image.
+- Before the tour, the homepage had zero `img` elements and Features had two. All eight pages shared `command-palette.png`. The [public build check](cloudflare-hosting.md#verify-a-deployment) now passes for eight pages, 36 terminal captures, the [social preview](../site/public/media/dbterm-terminal-database-explorer.png), structured images, sitemap, crawler policy, product data and Markdown. Compare Search Console's Web and Image reports separately over equivalent 28-day windows. A sitemap entry does not establish indexing.
 - GitHub shows the updated description on the Go [database explorer](https://github.com/topics/database-explorer?l=go), [database browser](https://github.com/topics/database-browser?l=go) and [database backup](https://github.com/topics/database-backup?l=go) topic pages. The repository is pinned on the author's profile.
-- Uploaded the [repository social preview](https://repository-images.githubusercontent.com/1155124822/1eb4c79c-aa10-4cfe-bb7a-71a9ae9e64df) on December 13. GitHub reported `usesCustomOpenGraphImage: true`. The signed-out repository HTML's `og:image` and `twitter:image` referenced the same 1280×640 PNG, byte-for-byte identical to the local card. This is separate from the pending website deployment.
-- [winstall](https://winstall.app/apps/Shreyam1008.dbterm) showed 0.11.2 while [official WinGet manifests](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) included 0.13.0. Track this as mirror lag, not a reason to resubmit the package. For future [SaaSHub edits](https://www.saashub.com/product-changes/dbterm/new) and AlternativeTo, verify the linked release, supported engines and screenshots before updating existing records. Keep DuckDB and backup-pair comparison out of released-feature claims until shipped.
+- Updated the [repository social preview](https://repository-images.githubusercontent.com/1155124822/fdc674f2-35b4-47f2-9f0a-f599396782d9) for Arun. The signed-out repository HTML's `og:image` and `twitter:image` referenced the same 1280×640 PNG. Its bytes match the published card (SHA-256 `1b938a2f43bc2c40ccf4418c68c54d5e4dfccf723e6ed523eb7ac93ae5169014`).
+- [winstall](https://winstall.app/apps/Shreyam1008.dbterm) showed 0.11.2 while [official WinGet manifests](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) included 0.13.0. Track this as mirror lag, not a reason to resubmit the package. For future [SaaSHub edits](https://www.saashub.com/product-changes/dbterm/new) and AlternativeTo, verify the linked release, supported engines and screenshots before updating existing records. SQLite image comparison ships in Arun; DuckDB requires an optional build.
 - Keep the product description and release/preview distinction aligned with the [portfolio listing update](https://github.com/shreyam1008/buggy/pull/47). For the original Terminal Trove email thread: “Following up on my earlier dbterm submission. The terminal explorer supports PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1, with relationship navigation, change checkpoints and scheduled backups. The feature tour is at https://dbterm.shreyam1008.com.np/features/ and the MIT source is at https://github.com/shreyam1008/dbterm. Is anything else needed for review?” Send once on the existing thread after checking the live tour.
 
 ## Not completed yet
@@ -210,7 +257,7 @@ These were made before the 16 August launch campaign. They remain useful history
 - A carefully tailored `r/selfhosted` post; do not publish it merely to satisfy a count.
 - Show HN, Product Hunt, DEV or newsletter outreach. Keep the existing Hashnode mention current.
 - Bing Webmaster Tools verification/recrawl evidence in this repository.
-- A current short GIF and live verification of the new social-preview images.
+- A current short GIF.
 
 ## Update procedure
 
