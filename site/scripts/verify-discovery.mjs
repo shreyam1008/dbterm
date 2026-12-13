@@ -71,8 +71,6 @@ assert(
   `sitemap routes differ from the public route set:\n${sitemapUrls.join("\n")}`
 );
 
-const titles = new Set();
-const descriptions = new Set();
 const manifest = JSON.parse(await read(repoDir, "docs/screenshots.json"));
 const readme = (await read(repoDir, "README.md")).replace(/\r\n/g, "\n");
 assert(readme.includes(`<!-- tour:start -->\n${renderTour(manifest)}\n<!-- tour:end -->`),
@@ -82,22 +80,32 @@ const altTexts = new Set();
 const sectionIds = new Set(manifest.sections.map((s) => s.id));
 assert(sectionIds.size === manifest.sections.length && sectionIds.size > 0, "invalid tour chapters");
 assert(sitemap.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'), "missing image sitemap namespace");
-for (const screen of manifest.screenshots) {
-  assert(sectionIds.has(screen.section) && /^site\/public\/screenshots\/[a-z0-9-]+\.png$/.test(screen.path), `invalid screenshot: ${screen.path}`);
-  const asset = screen.path.slice("site/public/".length);
-  const url = expectedUrl(asset);
-  assert(!screens.has(url) && !altTexts.has(screen.alt) && screen.alt.trim() && screen.workflow.trim(), `missing or duplicate image metadata: ${asset}`);
+const imageBytes = new Map();
+async function checkPNG(source, { width, height }) {
+  const asset = source.slice("site/public/".length);
   const data = await readFile(path.join(distDir, asset));
   assert(data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" &&
-    data.readUInt32BE(16) === manifest.width && data.readUInt32BE(20) === manifest.height, `wrong PNG dimensions: ${asset}`);
+    data.readUInt32BE(16) === width && data.readUInt32BE(20) === height, `wrong PNG dimensions: ${asset}`);
+  const url = expectedUrl(asset);
+  imageBytes.set(url, data);
+  return url;
+}
+const card = manifest.socialPreview;
+const cardUrl = await checkPNG(card.path, card);
+assert(card.width === 1280 && card.height === 640 && card.alt.trim() && imageBytes.get(cardUrl).length < 1_000_000,
+  "social preview must be a 1280×640 PNG under 1 MB with descriptive alt text");
+for (const screen of manifest.screenshots) {
+  assert(sectionIds.has(screen.section) && /^site\/public\/screenshots\/[a-z0-9-]+\.png$/.test(screen.path), `invalid screenshot: ${screen.path}`);
+  const url = await checkPNG(screen.path, manifest);
+  assert(!screens.has(url) && !altTexts.has(screen.alt) && screen.alt.trim() && screen.workflow.trim(), `missing or duplicate image metadata: ${screen.path}`);
   screens.set(url, screen);
   altTexts.add(screen.alt);
 }
 const imageSitemap = new Map([...sitemap.matchAll(/<url>\s*<loc>([^<]+)<\/loc>([\s\S]*?)<\/url>/g)].map(([, url, body]) =>
   [url, [...body.matchAll(/<image:loc>([^<]+)<\/image:loc>/g)].map((m) => m[1])]));
 const plain = (text) => text?.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
-for (const route of routes) {
-  const html = await readDist(htmlPath(route));
+const blocksIndexing = (value) => /\b(?:noindex|noimageindex|none)\b/i.test(value);
+function checkPage(route, html) {
   const label = route || "/";
   const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1].trim();
   const descriptionValues = metaContent(html, "description");
@@ -108,15 +116,14 @@ for (const route of routes) {
   assert(descriptionValues.length === 1 && descriptionValues[0].trim(), `${label} needs one description`);
   assert((html.match(/<h1(?:\s|>)/gi) ?? []).length === 1, `${label} needs exactly one h1`);
   assert(canonicals.length === 1 && canonicals[0].href === expectedUrl(route), `${label} canonical is not self-referencing`);
-  assert(!robots.includes("noindex"), `${label} is unexpectedly noindex`);
-  assert(!titles.has(title), `${label} duplicates another page title`);
-  assert(!descriptions.has(descriptionValues[0]), `${label} duplicates another page description`);
-  titles.add(title);
-  descriptions.add(descriptionValues[0]);
+  assert(!blocksIndexing(robots) && robots.includes("max-image-preview:large"), `${label} restricts page or image indexing`);
   const og = (property) => attribute(tags(html, "meta").find((tag) => attribute(tag, "property") === `og:${property}`) ?? "", "content");
-  const social = screens.get(og("image"));
-  assert(social && og("image:type") === "image/png" && +og("image:width") === manifest.width &&
-    +og("image:height") === manifest.height && plain(og("image:alt")) === social.alt &&
+  assert(og("url") === expectedUrl(route), `${label} Open Graph URL differs from the canonical`);
+  if (route === "") assert(og("image") === cardUrl, "home must share the dbterm preview card");
+  const social = route === "" ? card : screens.get(og("image"));
+  const dimensions = route === "" ? card : manifest;
+  assert(social && og("image:type") === "image/png" &&
+    +og("image:width") === dimensions.width && +og("image:height") === dimensions.height && plain(og("image:alt")) === social.alt &&
     metaContent(html, "twitter:image")[0] === og("image") &&
     plain(metaContent(html, "twitter:image:alt")[0]) === social.alt, `${label} has incorrect social image metadata`);
   const visible = new Set();
@@ -147,6 +154,19 @@ for (const route of routes) {
     });
   }
   for (const url of visible) assert(schemaImages.has(url), `${label} missing structured screenshot: ${url}`);
+  return { title, description: descriptionValues[0], image: og("image") };
+}
+
+const localPages = new Map();
+const titles = new Set();
+const descriptions = new Set();
+for (const route of routes) {
+  const page = checkPage(route, await readDist(htmlPath(route)));
+  assert(!titles.has(page.title), `${route} duplicates another page title`);
+  assert(!descriptions.has(page.description), `${route} duplicates another page description`);
+  titles.add(page.title);
+  descriptions.add(page.description);
+  localPages.set(route, page);
 }
 
 const notFound = await readDist("404.html");
@@ -315,3 +335,10 @@ for (const signal of ["search=yes", "ai-input=yes", "ai-train=yes", "use=full"])
 }
 
 console.log(`Discovery verification passed: ${routes.length} indexable pages, ${screens.size} screenshots, ${documentMarkers.size} generated documents, Agent Skill ${skillDigest}.`);
+
+// Opt in after the production deployment has finished. Compare the public
+// page contract, not whole HTML files: the edge can legitimately inject scripts.
+if (process.argv.includes("--live")) {
+  const { verifyLive } = await import("./verify-live.mjs");
+  await verifyLive({ siteRoot, readDist, localPages, checkPage, imageBytes, blocksIndexing });
+}

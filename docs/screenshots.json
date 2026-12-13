@@ -5,6 +5,12 @@
   "capturedAt": "2026-12-13",
   "width": 1082,
   "height": 614,
+  "socialPreview": {
+    "path": "site/public/media/dbterm-terminal-database-explorer.png",
+    "width": 1280,
+    "height": 640,
+    "alt": "dbterm: Explore databases in your terminal. An SQLite orders table and a Change Profiler report showing an insert, an update and a deletion."
+  },
   "fixture": "Trailhead Supply, a fictional retailer. Real terminal captures using disposable PostgreSQL, SQLite and DuckDB databases.",
   "sections": [
     {

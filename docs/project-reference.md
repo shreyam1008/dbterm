@@ -155,7 +155,7 @@ Use Bun for the website commands shown in `site/package.json`.
 | `Makefile` | Canonical local commands: build, test, release, Debian, APT |
 | `.github/workflows/ci.yml` | Tests, vet, race tests, and cross-compilation |
 | `.github/workflows/release.yml` | Release metadata, binaries, checksums, GitHub release, APT publishing |
-| `.github/workflows/pages.yml` | Astro verification and GitHub Pages publishing |
+| `.github/workflows/pages.yml` | Astro verification and publication to `gh-pages` for [Cloudflare Pages](cloudflare-hosting.md), preserving APT |
 | `cmd/dbterm/releases.txt` | Newest-first version, release name, and release description |
 | `packaging/` | Package-manager manifests and maintainer notes |
 | `scripts/` | Packaging scripts called by Make and workflows |

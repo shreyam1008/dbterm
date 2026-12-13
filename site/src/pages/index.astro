@@ -3,7 +3,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import InteractiveDemo from "../components/InteractiveDemo.astro";
 import ShaderField from "../components/ShaderField.astro";
 import ScreenshotTour from "../components/ScreenshotTour.astro";
-import { explorer, height, imageObjects, width } from "../lib/tour";
+import { explorer, height, imageObjects, socialPreview, width } from "../lib/tour";
 import { currentRelease } from "../lib/release";
 
 const title = "dbterm — Terminal Database Explorer & SQL Client";
@@ -217,6 +217,7 @@ const faqJsonLd = {
   title={title}
   description={description}
   keywords={keywords}
+  socialScreen={socialPreview}
   jsonLd={[websiteJsonLd, softwareJsonLd, sourceJsonLd, faqJsonLd]}
   markdownUrl={withBase("/product.md")}
 >

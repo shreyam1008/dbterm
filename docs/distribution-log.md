@@ -59,7 +59,7 @@ The owner approved the Canonical requests, but separate forum authentication has
 Owner: Shreyam Adhikari (`@shreyam1008`)
 Canonical product URL: <https://dbterm.shreyam1008.com.np/>
 Repository: <https://github.com/shreyam1008/dbterm>
-Last package and site check: 6 December 2026
+Last package check: 6 December 2026. Website and directory check: 13 December 2026.
 
 This is the execution record for dbterm's public distribution, directory submissions, community posts, authorship links, package listings, and agent-discovery surfaces. Update this file after every submission or status change. Do not mark a platform **live** until a public URL can be opened without the submitting account.
 
@@ -97,11 +97,12 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 
 | Surface | Status | Public link | What was done |
 | --- | --- | --- | --- |
-| Product website | **Live** | <https://dbterm.shreyam1008.com.np/> | Made the custom domain canonical, deployed the site, enabled HTTPS, and updated product/creator branding. |
-| Legacy GitHub Pages URL | **Live redirect** | <https://shreyam1008.github.io/dbterm/> | Redirects to the canonical custom domain. Keep this redirect indefinitely. |
+| Product website | **Live** | <https://dbterm.shreyam1008.com.np/> | Public HTTP redirects to HTTPS. Cloudflare serves the custom domain; see the [deployment and certificate check](cloudflare-hosting.md#hosting-check--13-december-2026). |
+| Legacy GitHub Pages URL | **Redirect observed** | <https://shreyam1008.github.io/dbterm/> | The `/features/` redirect reached the right path via an HTTP hop. Use direct canonical HTTPS links everywhere. |
 | GitHub repository | **Live** | <https://github.com/shreyam1008/dbterm> | Updated repository homepage, description, topics, README identity, install paths, and release metadata. |
 | Current release | **Live** | <https://github.com/shreyam1008/dbterm/releases/latest> | Release notes, cross-platform binaries, Debian packages, and checksums. |
 | Personal case study | **Live** | <https://shreyam1008.com.np/log/building-dbterm/> | Published a personal, screenshot-led case study connecting dbterm to Shreyam Adhikari. The old `/projects/dbterm` route redirects here. |
+| Hashnode article | **Live** | <https://shreyam1008.hashnode.dev/why-i-built-dbterm-a-small-database-workbench> | Existing author article linked from the case study. |
 | Personal identity | **Live** | <https://shreyam1008.com.np/> | Consistent identity used across the product: Shreyam Adhikari, `@shreyam1008`, `shreyam1008.com.np`, and `dbterm.shreyam1008.com.np`. |
 
 ## Package and durable discovery surfaces
@@ -122,10 +123,11 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 
 | Platform | Status | Link | Record |
 | --- | --- | --- | --- |
-| Awesome TUI | **Live; refresh requested** | <https://awesometui.com/dbterm> | The public page and [December 7 snapshot](https://github.com/alvinunreal/awesometui/blob/a3eebb8518672b1ec05b39979da533a0c48db9f9/data/projects.json) still showed v0.11.2. Filed [catalog correction #2](https://github.com/alvinunreal/awesometui/issues/2) on December 13 for v0.13.0. Verify the live page, then its weekly mirror. Use the [maintainer workspace](https://awesometui.com/my-projects) for screenshots. |
+| Awesome TUI | **Live; v0.13.0 verified** | <https://awesometui.com/dbterm> | Rechecked December 13 after [catalog correction #2](https://github.com/alvinunreal/awesometui/issues/2). Both release labels show v0.13.0 Tamor and the product and repository links are present. The [December 7 mirror](https://github.com/alvinunreal/awesometui/blob/a3eebb8518672b1ec05b39979da533a0c48db9f9/data/projects.json) still has v0.11.2; check the next scheduled sync. Use the [maintainer workspace](https://awesometui.com/my-projects) for screenshots. |
 | Awesome TUIs | **Listed; refresh submitted** | <https://github.com/rothgar/awesome-tuis/pull/875> | Original entry merged 13 September 2026. [#1096](https://github.com/rothgar/awesome-tuis/pull/1096) updates its description with MariaDB, change tracking and scheduled backups. Check the upstream README after merge. |
-| Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | Previously emailed. No entry in the database category on 13 December 2026; `/dbterm/` returned 404. Follow up in the original thread with the feature tour once it is public. |
-| AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Public project listing points to the canonical website and repository. |
+| Awesome Stars | **Live mirror** | <https://subev.github.io/awesome-stars/awesome/rothgar/awesome-tuis/> | The rendered Awesome TUIs list links to the repository. Recheck after #1096 merges; this is a mirror, not an independent submission. |
+| Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | Previously emailed. On December 13 `/dbterm/` returned 404 and neither the category nor the [3,774-URL sitemap](https://terminaltrove.com/sitemap-0.xml) listed dbterm. Follow up in the original thread once the tour is public. |
+| AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Three screenshots, website and repository links verified. [DBeaver is listed](https://alternativeto.net/software/dbterm/). Further edits and suggestions require an authenticated account. |
 | SaaSHub | **Live; edit pending** | <https://www.saashub.com/dbterm> | December 13: submitted a description update to the existing record. The site confirmed moderation is pending. Recheck the public tagline and description after approval. |
 
 See the [listing copy](marketing-plan.md#ready-to-use-launch-copy) for the released-feature wording.
@@ -158,7 +160,7 @@ These were made before the 16 August launch campaign. They remain useful history
 | --- | --- | --- | --- |
 | `robots.txt` | **Live** | <https://dbterm.shreyam1008.com.np/robots.txt> | Search crawler rules and sitemap location. |
 | Sitemap | **Live** | <https://dbterm.shreyam1008.com.np/sitemap.xml> | Canonical product pages for search discovery. |
-| Product Markdown | **Live** | <https://dbterm.shreyam1008.com.np/product.md> | Compact machine-readable product description at a direct static endpoint. The GitHub Pages origin does not negotiate Markdown from the homepage. |
+| Product Markdown | **Live** | <https://dbterm.shreyam1008.com.np/product.md> | The canonical homepage with `Accept: text/markdown` returned identical bytes. The other seven HTML routes still returned HTML; use direct `.md` links. |
 | `llms.txt` | **Live** | <https://dbterm.shreyam1008.com.np/llms.txt> | Short agent-readable product, docs, package, and scope index. |
 | `llms-full.txt` | **Live** | <https://dbterm.shreyam1008.com.np/llms-full.txt> | Generated full repository-backed manual corpus. |
 | Product JSON | **Live** | <https://dbterm.shreyam1008.com.np/product.json> | Structured product, documentation, and distribution metadata. |
@@ -171,7 +173,8 @@ These were made before the 16 August launch campaign. They remain useful history
 ## Search baseline and next check — 13 December 2026
 
 - In a browser sample, “best terminal database explorer” surfaced Harlequin and missed dbterm. The branded query was sometimes corrected to XTerm. Google Images surfaced the portfolio case study and product page but also suggested “db term”. Search results vary by location, time and account. These observations are a baseline, not rank tracking.
-- The public homepage had no crawlable `img` elements. The development site adds real HTML images, descriptive filenames and captions, structured image data, an image sitemap, comparison sources and full-size keyboard navigation. After deployment, verify public HTTP status, rendering and image fetches, then check Search Console's Web and Image reports separately over comparable 28-day windows. Do not count a sitemap URL as an indexed image.
+- All eight production HTML pages returned 200 with self-canonicals and matching Open Graph URLs. The homepage had zero `img` elements and Features had two. All eight shared `command-palette.png`. The development site adds 34 terminal captures, a [social preview](../site/public/media/dbterm-terminal-database-explorer.png), captions, structured image data and an image sitemap. After deployment [verify the public build](cloudflare-hosting.md#verify-a-deployment), then check Search Console's Web and Image reports separately over comparable 28-day windows. Do not count a sitemap URL as an indexed image.
+- GitHub shows the updated description on the Go [database explorer](https://github.com/topics/database-explorer?l=go), [database browser](https://github.com/topics/database-browser?l=go) and [database backup](https://github.com/topics/database-backup?l=go) topic pages. The repository is pinned on the author's profile. GitHub still uses its generated social image until a custom preview is uploaded in repository settings.
 - [winstall](https://winstall.app/apps/Shreyam1008.dbterm) showed 0.11.2 while [official WinGet manifests](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) included 0.13.0. Track this as mirror lag, not a reason to resubmit the package. For future [SaaSHub edits](https://www.saashub.com/product-changes/dbterm/new) and AlternativeTo, verify the linked release, supported engines and screenshots before updating existing records. Keep DuckDB and backup-pair comparison out of released-feature claims until shipped.
 - Keep the product description and release/preview distinction aligned with the [portfolio listing update](https://github.com/shreyam1008/buggy/pull/47). For the original Terminal Trove email thread: “Following up on my earlier dbterm submission. The terminal explorer supports PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1, with relationship navigation, change checkpoints and scheduled backups. The feature tour is at https://dbterm.shreyam1008.com.np/features/ and the MIT source is at https://github.com/shreyam1008/dbterm. Is anything else needed for review?” Send once on the existing thread after checking the live tour.
 

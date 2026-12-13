@@ -1,12 +1,14 @@
 import captures from "../../../docs/screenshots.json";
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const publicPath = (path: string) => base + path.replace(/^site\/public/, "");
 export const { width, height } = captures;
+export const socialPreview = { ...captures.socialPreview, src: publicPath(captures.socialPreview.path) };
 export const tour = captures.sections.map((section) => ({
   ...section,
   screens: captures.screenshots
     .filter((screen) => screen.section === section.id)
-    .map((screen) => ({ ...screen, src: base + screen.path.replace(/^site\/public/, "") }))
+    .map((screen) => ({ ...screen, src: publicPath(screen.path), width, height }))
 }));
 
 export const explorer = tour.find((s) => s.id === "browse")!.screens[0];

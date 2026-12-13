@@ -1,10 +1,10 @@
 # Product domain and release contract
 
-`dbterm` is the live reference implementation. The other rows are preparation targets; repository changes alone do not make a domain live.
+`dbterm` uses [Cloudflare Pages and the discovery Worker](cloudflare-hosting.md). The GitHub Pages provisioning, direct CNAME checks and rollback below describe the original migration plan for other sites. They are not the current dbterm deployment procedure.
 
 | Product | Canonical URL | Pages source | Status |
 | --- | --- | --- | --- |
-| dbterm | `https://dbterm.shreyam1008.com.np/` | `gh-pages` (site plus APT metadata) | **Live** |
+| dbterm | `https://dbterm.shreyam1008.com.np/` | Cloudflare Pages from `gh-pages` (site plus APT metadata) | **Live** |
 | GoBarryGo | `https://gobarrygo.shreyam1008.com.np/` | GitHub Actions | **Prepared; deployment and public checks pending** |
 | Visualise OKLCH | `https://visualise-oklch.shreyam1008.com.np/` | GitHub Actions | **Prepared; deployment and public checks pending** |
 | shre-skills | `https://skills.shreyam1008.com.np/` | GitHub Actions | **Prepared; deployment and public checks pending** |

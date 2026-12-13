@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>dbterm social preview · 1280 × 640</title>
+<style>
+  @font-face {
+    font-family: Manrope;
+    src: url("../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2");
+    font-weight: 200 800;
+  }
+  @font-face {
+    font-family: Plex;
+    src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2");
+  }
+  body {
+    margin: 0;
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    position: relative;
+    font: 600 25px/1.45 Manrope, sans-serif;
+    color: #14231e;
+    background: #f6f4ea;
+  }
+  main { position: absolute; top: 65px; left: 68px; }
+  header { display: flex; gap: 16px; align-items: center; font: 800 48px/1 Manrope; letter-spacing: -2px; }
+  h1 { font-size: 58px; font-weight: 800; line-height: 1.1; letter-spacing: -2.6px; margin: 59px 0 24px; }
+  span { color: #0b5d52; }
+  p { color: #435750; margin: 0; }
+  footer { border-top: 2px solid #cbd6cf; padding-top: 20px; margin-top: 60px; font: 21px/1.55 Plex; color: #064a41; }
+  aside {
+    position: absolute;
+    inset: 0 0 0 62%;
+    background: radial-gradient(#ffffff26 1.2px, transparent 1.4px) 0 0 / 20px 20px, #0b5d52;
+  }
+  figure {
+    margin: 0;
+    position: absolute;
+    padding: 0 16px 16px;
+    color: #d4d9eb;
+    background: #181825;
+    border-radius: 16px;
+    box-shadow: 0 24px 60px #031f1b40, 0 4px 10px #031f1b22;
+    right: -28px;
+    top: 62px;
+    width: 650px;
+    overflow: hidden;
+  }
+  figcaption { font: 17px/48px Plex; padding-left: 6px; }
+  figcaption::before { content: "▸"; color: #f0b16d; margin-right: 10px; }
+  figure img { display: block; object-fit: none; object-position: left top; }
+  figure + figure { right: 54px; top: 417px; width: 618px; outline: 1px solid #67697c; }
+  figure + figure img { object-position: -311px -18px; }
+</style>
+<aside></aside>
+<main>
+  <header><img src="../public/favicon.svg" width="60" height="60" alt="">dbterm</header>
+  <h1>Explore databases<br><span>in your terminal.</span></h1>
+  <p>Follow foreign keys, compare changes<br>and schedule verified backups.</p>
+  <footer>PostgreSQL · MySQL · MariaDB<br>SQLite · Turso · Cloudflare D1</footer>
+</main>
+<figure>
+  <figcaption>Tables / orders · development preview</figcaption>
+  <img src="../public/screenshots/sqlite-table-explorer.png" width="650" height="398" alt="Orders in SQLite">
+</figure>
+<figure>
+  <figcaption>Change Profiler / morning dispatch</figcaption>
+  <img src="../public/screenshots/sqlite-checkpoint-diff.png" width="618" height="96" alt="Three changes to orders">
+</figure>
+</html>
