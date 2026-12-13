@@ -1184,6 +1184,11 @@ class DbtermDemo {
     this.sortStatus.textContent = sortName ? `sort: ${sortName} ${this.sortAscending ? "▲" : "▼"}` : "sort: none";
     this.renderFilterChip();
     this.updateTableSelection();
+    // Alt+R can focus the empty panel before SQLite finishes loading.
+    // Move into the grid only if focus is still waiting on that panel.
+    if (this.focusedPanel === "results" && document.activeElement === this.resultTable.closest("[data-demo-panel]")) {
+      this.resultBody.querySelector<HTMLButtonElement>('[data-selected="true"]')?.focus({ preventScroll: true });
+    }
   }
 
   private renderEmpty(message = "Run the query to wake the in-browser SQLite engine."): void {

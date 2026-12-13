@@ -15,7 +15,7 @@ The live site's original shader script matched the local baseline (`bbf262a`, SH
 
 ## Measurements
 
-Chrome 159.0.8154.58, Linux, 1440×900 at DPR 1, Intel integrated graphics (ARL), ANGLE OpenGL ES 3.2 / Mesa 26.2.4. Medians of three 3.5-second samples per build in alternating order after activation and 850 ms warmup. CPU is the sum of Chrome process CPU seconds from `SystemInfo.getProcessInfo` divided by wall time; it can exceed one core. GPU is the Chrome GPU process's Linux `drm-engine-render` counter delta, counting each `drm-client-id` once. Both include compositing and other browser work. These are local resource measurements, not battery life, field Web Vitals or hardware-independent predictions.
+Chrome 159.0.8154.58, Linux, 1440×900 at DPR 1, Intel integrated graphics (ARL), ANGLE OpenGL ES 3.2 / Mesa 26.2.4. Medians of three 3.5-second samples per script in alternating order after activation and 850 ms warmup. CPU is the sum of Chrome process CPU seconds from `SystemInfo.getProcessInfo` divided by wall time; it can exceed one core. GPU is the Chrome GPU process's Linux `drm-engine-render` counter delta, counting each `drm-client-id` once. Both include compositing and other browser work. These are local resource measurements, not battery life, field Web Vitals or hardware-independent predictions.
 
 | Visible and stationary | Before | Preview |
 | --- | ---: | ---: |
@@ -36,9 +36,11 @@ For visual comparison, hide the foreground and fix both renderers at `setFrame(1
 
 The demo heading was close enough to trigger an early download even when the terminal was below the fold. Scrolling to the screenshot tour also crossed the trigger. The preview waits for at least 5% of the **workspace** to be visible and 120 ms of scroll inactivity. A direct `#playground` visit skips the delay once the workspace is in view. Explicit table or SQL requests take precedence over the default sample.
 
-At 1440×900, 1920×1080 and 1920×1200, initial subresources fell from **1,450,677 to 355,364 bytes** before interaction or the five-second timer. Of those savings, 1,075,956 bytes are deferred SQLite JavaScript and WASM (462,407 bytes compressed separately with gzip level 9). These are sums of `PerformanceResourceTiming.decodedBodySize` at network idle, excluding the HTML, not CDN transfer sizes. At 2560×1440 the workspace was already visible and both builds opened it.
+At 1440×900, 1920×1080 and 1920×1200, initial subresources fell from **1,450,677 to 355,550 bytes** before interaction or the five-second timer. Of those savings, 1,075,956 bytes are deferred SQLite JavaScript and WASM (462,407 bytes compressed separately with gzip level 9). These are sums of `PerformanceResourceTiming.decodedBodySize` at network idle, excluding the HTML, not CDN transfer sizes. At 2560×1440 the workspace was already visible and both builds opened it.
 
 At five viewport sizes from 390×844 through 1920×1200, selecting **Screenshot tour** fetched no SQLite module. Scrolling back to the demo fetched it once and showed eight users. Also checked direct links, keyboard focus, a table selection made during startup, a Unicode query, refused writes and ten unchanged orders. Without `IntersectionObserver`, the demo loads immediately and the lightbox and chapter links still work.
+
+Deferral exposed two keyboard races. Pressing `Alt+T` and moving down before startup could reset the table cursor to `users`. Pressing `Alt+R` could leave focus on the empty Results panel, so arrows did nothing when the cells appeared. Load the sample without resetting the cursor, and focus a cell only if focus is still on that panel. With the WASM response deliberately held, tested `Alt+R`, `Alt+F`, Tab, the command palette, moving away and cancellation at 1440×900 and 390×844.
 
 ## Recheck
 
