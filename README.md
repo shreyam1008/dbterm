@@ -574,7 +574,7 @@ Remote database sources work through saved connections, including reachable clou
 
 Turso logical exports read schema and data in one transaction and reject virtual/FTS tables. Cloudflare D1 uses the native export API, which may briefly make the database unavailable. dbterm downloads the SQL into private staging.
 
-**Testing recovery:** For trusted Turso or D1 dumps identified as `sqlite_sql`, use `sqlite3` and a separate, writable SQLite target. There is no hosted write-back. v0.13.0 Tamor can replay recognized SQLite SQL but may reject ordinary D1 exports as ambiguous. The preview recognizes D1's export header with a schema or data body. **Check large integers and mixed line breaks against the source:** a native D1 export can change them before hashing. See the [recovery drill](docs/backup.md) and [local test results](docs/reviews/terminal-explorer.md).
+**Testing recovery:** For trusted Turso or D1 dumps identified as `sqlite_sql`, use `sqlite3` and a separate, writable SQLite target. There is no hosted write-back. v0.13.0 Tamor can replay recognized SQLite SQL but may reject ordinary D1 exports as ambiguous. The preview recognizes D1's export header with a schema or data body and blocks publication if the downloaded SQL contains a literal NUL byte. **Check large integers and mixed line breaks against the source:** a native D1 export can change them before hashing. See the [recovery drill](docs/backup.md#turso-and-cloudflare-d1-recovery-drill) and [local test results](docs/reviews/terminal-explorer.md).
 
 ## Settings + keymap config
 

@@ -20,6 +20,7 @@ const readmeLinkTargets = new Map([
   ["docs/user-guide.md", "https://dbterm.shreyam1008.com.np/guide.md"],
   ["docs/first-workflow.md", "https://dbterm.shreyam1008.com.np/first-workflow/"],
   ["docs/backup.md", "https://dbterm.shreyam1008.com.np/backup.md"],
+  ["docs/backup.md#turso-and-cloudflare-d1-recovery-drill", "https://dbterm.shreyam1008.com.np/backup/#tour-recovery"],
   ["docs/change-profiler.md", "https://dbterm.shreyam1008.com.np/change-profiler.md"],
   ["docs/marketing-plan.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/marketing-plan.md"],
   ["docs/distribution-log.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/distribution-log.md"],

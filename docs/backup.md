@@ -138,7 +138,8 @@ recording objects so a restore cannot create an orphan recorder.
   applies to checkpoint reads and all-matching CSV, but exempts native exports.
   **Preview:** dbterm warns about native export fidelity during generation,
   in the completion manifest and during inspection and restore review. An
-  empty or ambiguous export fails verification before publication.
+  empty or ambiguous export fails verification before publication. The
+  download also stops if a literal NUL byte makes the SQL unreplayable.
 
 ## Compare two backups without restoring (Preview)
 
@@ -941,14 +942,16 @@ publication of selected files was interrupted.
 
 ### Turso and Cloudflare D1 recovery drill
 
-Use a **separate, empty, writable SQLite connection** named `orders-check`
-with a disposable file, for example `orders-check.sqlite3`. Close other
-connections to that file. Install `sqlite3` on the machine doing the restore.
+Use a **separate, writable SQLite connection** named `orders-check` pointing
+at a disposable path that does not exist yet, for example `orders-check.sqlite3`.
+Use **Save Only** in the preview connection form. Do not create a zero-byte
+placeholder. Install `sqlite3` on the machine doing the restore.
 Neither hosted service is a restore target.
 
 1. Inspect a trusted dump. Look for `sqlite_sql`, engine `sqlite` and tool
-   `sqlite3`. For a bundle, check its database payload. A sidecar identifying
-   the original service does not establish a SQL dialect.
+   `sqlite3`. For a bundle, check its database payload. The preview lists
+   the source service separately when a manifest names it. A sidecar
+   identifying the original service does not establish a SQL dialect.
 2. Preview the plan without `--yes`. The command intentionally exits with a
    consent error before writing. Check the **absolute target path**, then
    approve only the isolated drill.
@@ -988,6 +991,26 @@ or `INSERT INTO`. Inspection checks the first 256 KiB of decoded SQL for
 signatures, not the entire script for validity. A header alone, conflicting
 markers or generic SQL do not qualify. Keep the original and its sidecar
 together; never edit either to force detection.
+
+**Literal NUL in D1 text.** A local D1 export included the zero byte from
+`'left'||char(0)||'right'` literally inside the SQL string. `sqlite3` stopped
+before replaying it. The preview checks the **whole download** for this
+problem, including bytes beyond the signature prefix. It also checks existing
+SQLite SQL during inspection, after decoding wrappers. Copy verification
+checks raw SQL directly; for wrapped copies, inspect the decoded artifact.
+Hex BLOB literals such as `X'00FF'`, SQL expressions using `char(0)` and
+Turso's `CAST(X'…' AS TEXT)` do not contain literal zero bytes.
+
+If you see this error, check relevant text columns on the source. For example:
+
+```sql
+SELECT CAST(id AS TEXT), instr(note, char(0)) AS first_nul
+FROM orders
+WHERE typeof(note) = 'text' AND instr(note, char(0)) > 0;
+```
+
+Use `hex(note)` on a small affected value to see the bytes on both sides of
+the zero. Ordinary text display can truncate the value. See [SQLite's NUL guidance](https://sqlite.org/nulinstr.html).
 
 ### Inspecting or restoring a recorded copy
 

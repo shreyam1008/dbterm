@@ -68,7 +68,7 @@ const faq = [
   },
   {
     q: "Can I restore a Turso or Cloudflare D1 backup locally?",
-    a: "Yes, when inspection identifies SQLite SQL. Use sqlite3 and a separate, writable SQLite target. dbterm does not restore into the hosted service. v0.13.0 Tamor may reject ordinary D1 exports as ambiguous. The development preview also recognizes the D1 header followed by schema or data."
+    a: "Yes, when inspection identifies SQLite SQL. Use sqlite3 and a separate, writable SQLite target. dbterm does not restore into the hosted service. v0.13.0 Tamor may reject ordinary D1 exports as ambiguous. The development preview also recognizes the D1 header followed by schema or data and stops downloads containing literal NUL bytes that sqlite3 cannot replay."
   },
   {
     q: "Does the TUI have to stay open?",
