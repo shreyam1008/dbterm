@@ -15,7 +15,7 @@ Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/mai
 
 ## Browse a database
 
-These steps and images show the source build. [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0) is the current release.
+Start with [v0.14.0 Arun](https://github.com/shreyam1008/dbterm/releases/tag/v0.14.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
 
 1. In the Dashboard, press **`O`** to open an existing SQLite file read-only by default, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login for inspection.
 2. Press **`Ctrl+P`** and type a table, view, or `table.column`. Open a match to browse its results; **`Alt+M`** shows the table schema, keys, and indexes when available.
@@ -46,9 +46,9 @@ The current backup-generation routes are:
 
 New `rclone://...` generation jobs fail closed because generic rclone finalization cannot guarantee dbterm's atomic create-only publication rule across backends. Use independent copy jobs for verified off-machine copies: push local artifacts to local or pinned-SFTP destinations, or pull from local, pinned-SFTP, or rclone sources into a local vault. Generic rclone push remains disabled for the same immutability reason.
 
-PostgreSQL uses custom `pg_dump` archives; MySQL/MariaDB uses single-database `mysqldump` SQL; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
+PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**In development:** independent SQL tabs, selected read queries, plans and favorites, full-value search, side-by-side row comparison, JSON and Markdown copy, comparing two SQLite backups, native MariaDB tool selection and optional Linux DuckDB support. See the [feature-by-feature research and benchmarks](https://dbterm.shreyam1008.com.np/comparison.md).
+**New in Arun:** keep eight SQL drafts per target, run a selected read, check a query plan or recall a favorite. Search loaded cells, compare two rows, copy JSON, CSV or Markdown, and compare two SQLite backups without restoring them. The experimental DuckDB reader requires a separate Linux build. See the [feature-by-feature research and benchmarks](https://dbterm.shreyam1008.com.np/comparison.md).
 
 In a 120×34 VTE terminal, the development grid showed **24 records** on the same million-row SQLite fixture where Tamor showed 11 and LazySQL 0.7.0 showed 9. [Explore the screenshots](https://dbterm.shreyam1008.com.np/features/) or jump to the [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md).
 
@@ -117,7 +117,7 @@ check is recorded.
 
 ## Screenshot tour
 
-Follow Trailhead Supply, a fictional retailer, through real terminal sessions. Each pair opens at full size. **Preview** marks workflows that require a development build. [See all screenshots with keyboard navigation](https://dbterm.shreyam1008.com.np/features/#quick-tour).
+Follow Trailhead Supply, a fictional retailer, through real terminal sessions. Each pair opens at full size. The DuckDB preview requires the optional Linux build. [See all screenshots with keyboard navigation](https://dbterm.shreyam1008.com.np/features/#quick-tour).
 
 <!-- tour:start -->
 ### Browse a server without a database name
@@ -152,7 +152,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Filter dialog for orders.status with the equals operator and Packing entered](https://dbterm.shreyam1008.com.np/screenshots/sqlite-column-filter.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-column-filter.png) | [![Filtered grid of 91 packing orders sorted by total in ascending order](https://dbterm.shreyam1008.com.np/screenshots/sorted-filtered-results.png)](https://dbterm.shreyam1008.com.np/screenshots/sorted-filtered-results.png) |
 
-### Read the whole shipping label (Preview)
+### Read the whole shipping label
 
 `Enter · F · P / N` — Open Row Inspector on a clipped value. Switch between raw and formatted JSON, move through loaded records on the same field and copy the original with C.
 
@@ -160,7 +160,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Shipments grid with tracking codes and inline JSON previews in the metadata column](https://dbterm.shreyam1008.com.np/screenshots/shipment-json-column.png)](https://dbterm.shreyam1008.com.np/screenshots/shipment-json-column.png) | [![Row Inspector formatting a nested JSON route, parcel list and delivery instructions](https://dbterm.shreyam1008.com.np/screenshots/row-inspector-pretty-json.png)](https://dbterm.shreyam1008.com.np/screenshots/row-inspector-pretty-json.png) |
 
-### Find a value or compare two rows (Preview)
+### Find a value or compare two rows
 
 `Ctrl+F · n / N · Space · D` — Search complete loaded values for literal text without querying the server. Mark a row with Space, move to another and press D. Changed fields stand out, including SQL NULL versus empty text.
 
@@ -168,7 +168,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Case-insensitive search locating Kyoto in row 3, column 7 of the orders grid](https://dbterm.shreyam1008.com.np/screenshots/find-loaded-cell.png)](https://dbterm.shreyam1008.com.np/screenshots/find-loaded-cell.png) | [![Side-by-side comparison of orders 1041 and 1042 highlighting five different fields out of eight](https://dbterm.shreyam1008.com.np/screenshots/compare-result-rows.png)](https://dbterm.shreyam1008.com.np/screenshots/compare-result-rows.png) |
 
-### Keep a packing list beside a sales query (Preview)
+### Keep a packing list beside a sales query
 
 `Alt+Q · Ctrl+Space · F2 / F3 / F4` — Use local schema suggestions. Open, switch or close up to eight drafts per connection target. Each keeps its cursor, selection and undo history in memory. One shared Results grid names the tab that ran the query.
 
@@ -176,7 +176,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Schema-aware SQL completion suggesting orders and order_notes after SELECT FROM ord](https://dbterm.shreyam1008.com.np/screenshots/sql-autocomplete.png)](https://dbterm.shreyam1008.com.np/screenshots/sql-autocomplete.png) | [![Two SQL editor tabs with a packing query and 91 result rows labeled SQL 2](https://dbterm.shreyam1008.com.np/screenshots/terminal-sql-tabs.png)](https://dbterm.shreyam1008.com.np/screenshots/terminal-sql-tabs.png) |
 
-### Run just the highlighted query (Preview)
+### Run just the highlighted query
 
 `Shift+arrows · F6` — F6 accepts a single read query and sends only the selection. Enter runs the entire draft and can write on writable connections. Use database-enforced read-only access for inspection.
 
@@ -184,7 +184,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Only SELECT 42 AS answer highlighted in a two-statement SQL draft](https://dbterm.shreyam1008.com.np/screenshots/highlight-sql-statement.png)](https://dbterm.shreyam1008.com.np/screenshots/highlight-sql-statement.png) | [![Selected SQL returning one answer column containing 42 while both statements remain in the editor](https://dbterm.shreyam1008.com.np/screenshots/run-selected-query.png)](https://dbterm.shreyam1008.com.np/screenshots/run-selected-query.png) |
 
-### Check the index behind a frequent lookup (Preview)
+### Check the index behind a frequent lookup
 
 `F7 · F8 · Alt+Y` — Explain a read query without ANALYZE. Save the full draft locally with F8. Load it again from favorites or the palette without running it or overwriting an unfinished draft.
 
@@ -192,7 +192,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![SQLite EXPLAIN QUERY PLAN showing an index search on orders_by_customer for customer 201](https://dbterm.shreyam1008.com.np/screenshots/sqlite-query-plan.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-query-plan.png) | [![Saved customer lookup above a recent EXPLAIN statement in SQL Favorites and Query History](https://dbterm.shreyam1008.com.np/screenshots/sql-favorites.png)](https://dbterm.shreyam1008.com.np/screenshots/sql-favorites.png) |
 
-### Share a few orders with a teammate (Preview)
+### Share a few orders with a teammate
 
 `Space · Y · Enter` — Mark the rows you need or use the current row. Preview JSON, CSV or a Markdown table before copying. JSON keeps SQL NULL separate from empty text and uses strings for exact numbers.
 
@@ -232,7 +232,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Instant SQLite backup showing the VACUUM INTO format and available staging and destination space](https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png)](https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png) | [![Daily database backup plan with a mounted vault destination and 02:00 schedule](https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png)](https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png) |
 
-### Compare two SQLite backups without restoring (Preview)
+### Compare two SQLite backups without restoring
 
 `Alt+W · B` — Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.
 
@@ -240,7 +240,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Compare SQLite backups dialog with before.db and after.db and an optional age identity field](https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png)](https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png) | [![Backup comparison showing four stock updates and totals of two inserts, seventeen updates and two deletions](https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png) |
 
-### Reopen the evidence behind a change (Preview)
+### Reopen the evidence behind a change
 
 `Alt+W · Enter · Tab` — Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.
 
@@ -248,7 +248,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Completed backup comparison showing both source file SHA-256 digests and net change counts](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png) | [![Orders report listing inserted, updated and deleted IDs and the changed column names](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png) |
 
-### Check a Cloudflare D1 export in SQLite (Preview)
+### Check a Cloudflare D1 export in SQLite
 
 `Alt+K · I · Tab` — Inspect a compressed orders export, then review a restore to a separate local SQLite file. A matching hash checks the file. Compare large IDs and line breaks with the source to check the exported data.
 
@@ -322,7 +322,7 @@ dbterm keeps one connection profile for the signed-in OS user. Run the TUI norma
 | `dbterm backup prune --yes <job>` | Enforce count/age/size retention immediately |
 | `dbterm backup notify-test <job>` | Send a test message with a job's SMTP settings |
 | `dbterm backup inspect <file>` | Detect wrappers and database format from file contents |
-| `dbterm backup compare [--json or --rows] <before> <after>` | Preview: compare two SQLite images, or two DuckDB images with the optional build |
+| `dbterm backup compare [--json or --rows] <before> <after>` | Compare two SQLite images, or two DuckDB images with the optional build |
 | `dbterm backup restore --connection <target> --yes <file>` | Inspect, review, and restore into a saved target |
 | `dbterm backup keycheck --identity <file> --recipient <age1…>` | Prove that a separately stored age identity matches a job recipient |
 | `dbterm backup service install` | Install and start the desktop/user backup agent |
@@ -356,12 +356,12 @@ For server connections, **Parse DSN**, **Test**, **Find DBs** and Save import a 
 | Type while Tables is focused | Search tables, views, and other database objects; use Up/Down to move through matches and Enter to open the highlighted item |
 | Drag the Tables right border | Resize the sidebar on wide terminal layouts |
 | `Enter` | Execute the whole draft (in Query panel) |
-| `F2` / `F3` / `Shift+F3` / `F4` | Preview: new SQL tab / next / previous / close |
-| `F6` (Query) | Preview: run only the selected read query |
-| `F7` / `F8` (Query) | Preview: explain the selection or one read draft / save or remove the whole draft in local favorites |
-| `Ctrl+F`, `n` / `N` (Results) | Preview: find text in loaded values and repeat forward / backward |
-| `Space`, move, `D` (Results) | Preview: compare a marked row with the current row |
-| `Y` (Results) | Preview: copy marked rows or the current row as JSON, CSV or Markdown |
+| `F2` / `F3` / `Shift+F3` / `F4` | New SQL tab / next / previous / close |
+| `F6` (Query) | Run only the selected read query |
+| `F7` / `F8` (Query) | Explain the selection or one read draft / save or remove the whole draft in local favorites |
+| `Ctrl+F`, `n` / `N` (Results) | Find text in loaded values and repeat forward / backward |
+| `Space`, move, `D` (Results) | Compare a marked row with the current row |
+| `Y` (Results) | Copy marked rows or the current row as JSON, CSV or Markdown |
 | `Shift + Enter` | New line in Query panel |
 | `Ctrl + Space` | Open smart SQL suggestions and selected-table templates; use Up/Down and `Tab` or `Enter` to insert |
 | `Alt + Y` | Open query history (newest first) |
@@ -411,9 +411,9 @@ Press `Alt+W`, then `N`, to start a named checkpoint. **Incremental journal** re
 
 Choose **Snapshot comparison (full reads)** for read-only connections, unsupported tables, schema comparisons, or Cloudflare D1. It installs no source objects and supports repeated `S` scans, but capture/comparison read every selected row. Neither mode enables database-native WAL/binlog streaming. See the [checkpoint guide](https://dbterm.shreyam1008.com.np/change-profiler.md) for engine restrictions, source-journal disk use and recovery.
 
-**Preview:** New SQLite, Turso and D1 snapshots distinguish integer `1`, text `'1'` and BLOB `X'31'`. Table browsing and relationship jumps keep 64-bit IDs intact, including D1 values above `2^53`. D1 scans are best-effort, table by table. SQL you type goes directly to the driver; for exact large D1 integers in the editor, select `CAST(id AS TEXT)`.
+New SQLite, Turso and D1 snapshots distinguish integer `1`, text `'1'` and BLOB `X'31'`. Table browsing and relationship jumps keep 64-bit IDs intact, including D1 values above `2^53`. D1 scans are best-effort, table by table. SQL you type goes directly to the driver; for exact large D1 integers in the editor, select `CAST(id AS TEXT)`.
 
-**Preview:** `Alt+W` → `B` compares two independent SQLite backups without a restore. It keeps the report locally. The CLI uses a temporary report instead:
+`Alt+W` → `B` compares two independent SQLite backups without a restore. It keeps the report locally. The CLI uses a temporary report instead:
 
 ```bash
 dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst
@@ -574,7 +574,7 @@ Remote database sources work through saved connections, including reachable clou
 
 Turso logical exports read schema and data in one transaction and reject virtual/FTS tables. Cloudflare D1 uses the native export API, which may briefly make the database unavailable. dbterm downloads the SQL into private staging.
 
-**Testing recovery:** For trusted Turso or D1 dumps identified as `sqlite_sql`, use `sqlite3` and a separate, writable SQLite target. There is no hosted write-back. v0.13.0 Tamor can replay recognized SQLite SQL but may reject ordinary D1 exports as ambiguous. The preview recognizes D1's export header with a schema or data body and blocks publication if the downloaded SQL contains a literal NUL byte. **Check large integers and mixed line breaks against the source:** a native D1 export can change them before hashing. See the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery) and [local test results](https://dbterm.shreyam1008.com.np/comparison.md).
+**Testing recovery:** For trusted Turso or D1 dumps identified as `sqlite_sql`, use `sqlite3` and a separate, writable SQLite target. There is no hosted write-back. dbterm recognizes D1's export header with a schema or data body and blocks publication if the downloaded SQL contains a literal NUL byte. **Check large integers and mixed line breaks against the source:** a native D1 export can change them before hashing. See the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery) and [local test results](https://dbterm.shreyam1008.com.np/comparison.md).
 
 ## Settings + keymap config
 
