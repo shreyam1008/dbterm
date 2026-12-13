@@ -5,6 +5,8 @@ import {
   neuroNoiseFragmentShader,
 } from "@paper-design/shaders";
 
+const frameMs = 1000 / 20;
+
 const themeUniforms = (dark: boolean) =>
   dark
     ? {
@@ -59,30 +61,40 @@ export function createHeroShader(element: HTMLElement, onContextLost: () => void
   // caveat flag. Keep the initial pattern and theme updates, without a loop.
   const gl = mount.canvasElement.getContext("webgl2");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
-  const software = gl && info && /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i.test(
-    gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
-  );
-  let timer: number | undefined;
+  const renderer = gl?.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? "";
+  const software = /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i.test(renderer);
+  let request: number | undefined;
   const updateTheme = () => {
     if (dark === isDark()) return;
     dark = isDark();
     mount.setUniforms(themeUniforms(dark));
   };
   const pause = () => {
-    window.clearInterval(timer);
-    timer = undefined;
+    if (request !== undefined) window.cancelAnimationFrame(request);
+    request = undefined;
     document.removeEventListener("dbterm:theme", updateTheme);
   };
   return {
     play() {
-      if (timer !== undefined) return;
+      if (request !== undefined) return;
       updateTheme();
       document.addEventListener("dbterm:theme", updateTheme);
       if (software) return;
-      const start = performance.now();
-      const frame = mount.getCurrentFrame();
-      // Preserve the original speed across timer jitter; exclude paused time.
-      timer = window.setInterval(() => mount.setFrame(frame + (performance.now() - start) * 0.12), 50);
+      // A browser can suspend painting while document.hidden is still false.
+      // Follow its paint clock, skipping frames without letting the cadence drift.
+      let previous = performance.now();
+      let next = previous + frameMs;
+      const paint = (now: number) => {
+        request = window.requestAnimationFrame(paint);
+        if (now < next) return;
+        // Don't jump ahead or replay missed frames after a suspended window.
+        const elapsed = Math.min(now - previous, 2 * frameMs);
+        mount.setFrame(mount.getCurrentFrame() + elapsed * 0.12);
+        previous = now;
+        next += frameMs;
+        if (next <= now) next = now + frameMs;
+      };
+      request = window.requestAnimationFrame(paint);
     },
     pause,
     dispose() {

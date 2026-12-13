@@ -99,6 +99,7 @@ const pad = (i: number) => String(i + 1).padStart(2, "0");
         if (event.target === viewer) viewer.close();
       });
     }
+    if (!window.IntersectionObserver) continue;
     const chapters = [...parent.querySelectorAll<HTMLElement>("article")];
     const navigation = parent.querySelector("nav")!;
     const jumps = [...navigation.querySelectorAll("a")];

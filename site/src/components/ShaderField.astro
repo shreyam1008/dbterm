@@ -70,8 +70,10 @@ const { class: className = "" } = Astro.props;
         }
       };
 
-      const observer = new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting;
+      const observer = new IntersectionObserver((entries) => {
+        // Fast scrolling can queue more than one crossing before delivery.
+        if (signal.aborted) return;
+        visible = entries[entries.length - 1].isIntersecting;
         update();
       });
       observer.observe(this);
