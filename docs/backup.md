@@ -602,7 +602,8 @@ defaults are three attempts, a two-second initial delay, and a one-minute cap.
 There is no byte-range or chunk-resume protocol in the current implementation;
 a retry repeats or safely reconciles its own artifact.
 
-When no new artifacts are missing, the scan is a successful no-op. If
+When all matching artifacts are already present and pass re-verification,
+the scan is a successful no-op. If
 `--expected-freshness` is configured, the run records a warning when no producer
 artifact exists or the newest one is too old.
 
@@ -1000,6 +1001,15 @@ SQLite SQL during inspection, after decoding wrappers. Copy verification
 checks raw SQL directly; for wrapped copies, inspect the decoded artifact.
 Hex BLOB literals such as `X'00FF'`, SQL expressions using `char(0)` and
 Turso's `CAST(X'…' AS TEXT)` do not contain literal zero bytes.
+
+An older raw D1 or Turso dump can match its SHA-256 and still fail format
+verification. Copy runs stop at that point, even if the destination already
+has it, so newer files may be waiting. SFTP retention also stops if it
+encounters an unreplayable dump with its manifest; local retention checks
+identity and hashes, not SQL. Pause the affected jobs and preserve the
+flagged artifact and sidecar together outside the scanned directories for
+manual review. Rerun the copy and verify the newest recovery point before
+resuming the schedule. Do not strip bytes or rewrite the sidecar.
 
 If you see this error, check relevant text columns on the source. For example:
 

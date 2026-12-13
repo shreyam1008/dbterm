@@ -57,6 +57,8 @@ func TestVerifyNativeBackupRequiresRecognizableLogicalStructure(t *testing.T) {
 		{name: "d1 empty export", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\n", wantErr: true},
 		{name: "d1 missing dialect", dbType: config.CloudflareD1, payload: "CREATE TABLE users(id INTEGER);\nINSERT INTO users VALUES(1);\n", wantErr: true},
 		{name: "d1 conflicting dialect", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE users(id INT) ENGINE=InnoDB;\n", wantErr: true},
+		{name: "d1 conflicting options before engine", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE users(id INT) DEFAULT CHARSET=utf8mb4 ENGINE=InnoDB;\n", wantErr: true},
+		{name: "d1 sqlite collation", dbType: config.CloudflareD1, payload: "PRAGMA defer_foreign_keys=TRUE;\nCREATE VIEW names AS SELECT lower(name) COLLATE nocase FROM users;"},
 		{name: "html is not mysql", dbType: config.MySQL, payload: "<html><body>upstream error</body></html>", wantErr: true},
 		{name: "sqlite header is not mysql", dbType: config.MySQL, payload: "PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\nCOMMIT;\n", wantErr: true},
 		{name: "comments are not d1 sql", dbType: config.CloudflareD1, payload: "-- export completed without a payload\n", wantErr: true},

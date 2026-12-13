@@ -203,6 +203,16 @@ func TestInspectDetectsSupportedPayloads(t *testing.T) {
 	}
 }
 
+func TestInspectExplainsLiteralNULInSQLiteDump(t *testing.T) {
+	for _, padding := range []int{0, payloadPeekBytes} {
+		sql := "\ufeffPRAGMA foreign_keys=OFF;\r\nBEGIN TRANSACTION;\r\nINSERT INTO items VALUES('" + strings.Repeat("a", padding) + "\x00b');\r\nCOMMIT;\r\n"
+		path := writeInspectionFixture(t, "items.sql", []byte(sql))
+		if _, err := Inspect(t.Context(), path, InspectOptions{}); !errors.Is(err, errSQLNUL) {
+			t.Errorf("SQLite dump with %d bytes of padding: %v", padding, err)
+		}
+	}
+}
+
 func TestInspectValidatesSQLiteHeader(t *testing.T) {
 	t.Parallel()
 

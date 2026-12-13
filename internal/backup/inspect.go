@@ -679,8 +679,8 @@ func detectPayload(ctx context.Context, source *payloadSource) (Format, config.D
 
 	format, engine, confidence, evidence, warnings := detectSQL(prefix)
 	// A zero in the prefix itself prevents looksTextual from recognizing
-	// even a native header. Still explain the error for these D1 exports.
-	if source.hasNUL && (format == FormatSQLiteSQL || hasD1Header(prefix)) {
+	// even a native header. Give the same diagnostic on either side of it.
+	if source.hasNUL && (format == FormatSQLiteSQL || hasSQLiteDumpHeader(prefix)) {
 		return FormatUnknown, "", ConfidenceUnknown, nil, nil, errSQLNUL
 	}
 	if tarWarning != "" {
@@ -756,13 +756,20 @@ var d1QuotedOrComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?(?:\*/|$)|` +
 // boundary for client commands, not a newline inside a table, trigger or view.
 var d1DialectConflict = regexp.MustCompile(`(?:^|;)\s*(?:delimiter\s+|(?:un)?lock\s+tables\b|` +
 	`set\s+(?:client_encoding|standard_conforming_strings)\b|select\s+pg_catalog\.set_config\b|copy\s+[^;]*\bfrom\s+stdin\b)|` +
-	`\)\s*engine\s*=|/\*m?!|-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump`)
+	`\)\s*(?:engine|auto_increment|(?:default\s+)?(?:charset|character\s+set|collate))\s*=|` +
+	`/\*m?!|-- (?:mysql|mariadb|postgresql database(?: cluster)?) dump`)
 
 const d1Header = "pragma defer_foreign_keys=true;"
+const sqliteDumpHeader = "pragma foreign_keys=off;"
 
-func hasD1Header(prefix []byte) bool {
+func hasSQLiteDumpHeader(prefix []byte) bool {
 	prefix = bytes.TrimLeft(bytes.TrimPrefix(prefix, []byte("\ufeff")), " \t\r\n")
-	return len(prefix) >= len(d1Header) && bytes.EqualFold(prefix[:len(d1Header)], []byte(d1Header))
+	for _, header := range []string{d1Header, sqliteDumpHeader} {
+		if len(prefix) >= len(header) && bytes.EqualFold(prefix[:len(header)], []byte(header)) {
+			return true
+		}
+	}
+	return false
 }
 
 // D1ExportWarning applies to the provider's SQL, before dbterm hashes it.
@@ -795,7 +802,7 @@ func detectSQL(prefix []byte) (Format, config.DBType, string, []string, []string
 		return FormatMySQLSQL, config.MySQL, ConfidenceStrong,
 			[]string{"MySQL/MariaDB dump header"}, nil
 	}
-	if strings.HasPrefix(lower, "pragma foreign_keys=off;") && strings.Contains(lower, "begin transaction;") {
+	if strings.HasPrefix(lower, sqliteDumpHeader) && strings.Contains(lower, "begin transaction;") {
 		return FormatSQLiteSQL, config.SQLite, ConfidenceStrong,
 			[]string{"SQLite dump PRAGMA and transaction header"}, nil
 	}

@@ -191,6 +191,9 @@ func TestD1RejectsNULInExistingRecoveryPoints(t *testing.T) {
 		if err := verifySFTPArtifact(t.Context(), client.client, remote, manifest, CopyVerificationSHA256Format); err == nil || !strings.Contains(err.Error(), "NUL") {
 			t.Errorf("SFTP format verification missed NUL (padding %d): %v", padding, err)
 		}
+		if _, err := verifyRecordedSFTPCopyArtifact(t.Context(), client.client, remote, CopyArtifactResult{}, &manifest); err == nil || !strings.Contains(err.Error(), "unreplayable") || strings.Contains(err.Error(), "changed") {
+			t.Errorf("SFTP retention should distinguish matching but unreplayable SQL from a changed file: %v", err)
+		}
 	}
 }
 
