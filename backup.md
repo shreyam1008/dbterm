@@ -95,10 +95,11 @@ The practical protection states are:
 | Database | Generation format | Restore boundary |
 | --- | --- | --- |
 | PostgreSQL | One-database `pg_dump` custom archive | Guarded restore through PostgreSQL client tools |
-| MySQL / MariaDB | One-database SQL from `mysqldump` | Guarded SQL restore through MySQL client tools |
+| MySQL / MariaDB | One-database SQL from `mysqldump` or `mariadb-dump` (Preview) | Guarded SQL restore through native client tools |
 | SQLite | Consistent database snapshot | Guarded staged snapshot or SQL restore |
-| Turso / LibSQL | Single-transaction SQLite-compatible SQL | Inspectable and restorable into an isolated SQLite target; dbterm does not orchestrate a write back to the hosted service |
-| Cloudflare D1 | Cloudflare native SQL export API | Inspectable and restorable into an isolated SQLite target; dbterm does not orchestrate a write back to D1 |
+| Turso / LibSQL | Single-transaction SQLite-compatible SQL | Recognized SQL → isolated SQLite target with `sqlite3` |
+| Cloudflare D1 | Cloudflare native SQL export API | Recognized SQL → isolated SQLite target with `sqlite3`; [check source values](#turso-and-cloudflare-d1-recovery-drill) |
+| DuckDB (Preview, optional Linux build) | Native copy under a reader lock, verified by reopening it | No automated restore; open a separate copy with a compatible DuckDB reader |
 
 The saved database connection may point to another machine or cloud service.
 The machine running dbterm owns generation and initially publishes to an
@@ -122,12 +123,40 @@ recording objects so a restore cannot create an orphan recorder.
   InnoDB snapshot while normal writes continue, but schema-changing statements
   such as `ALTER`, `DROP`, or `TRUNCATE` should not run during the dump.
 - SQLite uses `VACUUM INTO` for a consistent snapshot.
+- **Preview after v0.13.0:** MariaDB detection uses the source server version for backup and the staged dump header for restore. Prefer `mariadb-dump` / `mariadb` for MariaDB, `mysqldump` / `mysql` for MySQL. Compatibility fallback happens only during tool discovery. A failed restore is never automatically retried with another client. Use compatible client versions, especially for the MariaDB sandbox header. Dumps use TCP, `utf8mb4` and hex BLOBs.
+- **Preview:** DuckDB copies the same locked file descriptor it validated. Close writers and let the originating engine checkpoint any `.wal` first. Verification checks that the native engine can reopen the staged image, not that every block has been read.
 - Turso/LibSQL reads schema and rows in one transaction. Virtual/FTS tables are
   refused because exporting their shadow tables independently can produce an
-  unrestorable artifact.
+  unrestorable artifact. **Preview:** the exporter distinguishes BLOBs from
+  text and keeps integer and REAL literals distinct. Text with embedded NULs
+  or malformed UTF-8 is written as `CAST(X'…' AS TEXT)` so a replay into a
+  fresh UTF-8 SQLite database can recover its bytes. The HTTP driver can
+  buffer a whole table response; service size limits still apply.
 - D1 uses Cloudflare's export API and streams the returned download into private
   staging. Cloudflare may temporarily make the database unavailable while its
-  native export runs.
+  native export runs. The [50 MB query-result limit](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/)
+  applies to checkpoint reads and all-matching CSV, but exempts native exports.
+  **Preview:** dbterm warns about native export fidelity during generation,
+  in the completion manifest and during inspection and restore review. An
+  empty or ambiguous export fails verification before publication. The
+  download also stops if a literal NUL byte makes the SQL unreplayable.
+
+## Compare two backups without restoring (Preview)
+
+`Alt+W` → `B` compares two SQLite database images, or two DuckDB images in the optional Linux build. Enter the older image first and the newer one second. The optional age identity file must unlock both encrypted inputs. The terminal saves a report in Change Profiler. Reopen it to inspect changed values or press `D` to remove it.
+
+```bash
+dbterm backup compare before.sqlite3 after.sqlite3
+dbterm backup compare --json before.sqlite3.gz after.sqlite3.zst
+dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.sqlite3.zst.age
+```
+
+The CLI uses a temporary catalog. `--json` returns totals, source evidence and table summaries (`"tables":[]` when unchanged). `--rows` writes that summary first, then one JSON object per changed row, with typed before/after values. Read `kind`, `type` and `null` alongside `text`: the text `0x61` could represent a string or a binary byte. Check the exit status before accepting the stream as complete. A consumer closing the pipe early causes a nonzero exit and the CLI cleans up its private report. Files are identified by SHA-256 of the input artifacts. Hashes establish which files were read, not who created them.
+
+- Use sealed, **standalone** images. SQLite sidecars or a DuckDB `.wal` can indicate missing data. Close the source cleanly or create a proper backup instead of removing sidecars. Mixed engines and SQL dumps are rejected.
+- Compression, age and database images inside dbterm bundles use the existing inspection and private staging paths. Application files are not part of the diff. Each decoded layer defaults to a 1 GiB limit; set `--max-decoded-gib N` for larger inputs. Allow local space for both staged images, a full baseline, report and temporary indexes. Saved reports hold changed values in plaintext even if inputs were encrypted.
+- Every table is read. Stable keys pair rows; keyless rows match by complete value and duplicate count because `VACUUM INTO` can renumber implicit rowids. A keyless edit appears as a deletion and an insertion. Table and column changes are separate from changes to rows. This is not a complete catalog diff of permissions, indexes, functions or triggers.
+- For PostgreSQL, MySQL/MariaDB, Turso and D1, start a **live snapshot checkpoint** before the operation. A backup comparison never executes a dump. Verify recoverability separately by restoring a trusted backup into an isolated compatible target.
 
 ## Normal setup
 
@@ -573,7 +602,8 @@ defaults are three attempts, a two-second initial delay, and a one-minute cap.
 There is no byte-range or chunk-resume protocol in the current implementation;
 a retry repeats or safely reconciles its own artifact.
 
-When no new artifacts are missing, the scan is a successful no-op. If
+When all matching artifacts are already present and pass re-verification,
+the scan is a successful no-op. If
 `--expected-freshness` is configured, the run records a warning when no producer
 artifact exists or the newest one is too old.
 
@@ -885,8 +915,8 @@ dbterm backup logs --lines 200
 ## Inspect and restore
 
 Inspection detects age, gzip, Zstandard, and single-entry ZIP wrappers, then
-identifies PostgreSQL custom/tar/plain SQL, MySQL SQL, SQLite database/SQL, or a
-dbterm bundle from bytes rather than the filename. An adjacent sidecar, when
+identifies PostgreSQL custom/tar/plain SQL, MySQL SQL, SQLite database/SQL,
+DuckDB images or a dbterm bundle from bytes rather than the filename. An adjacent sidecar, when
 present, must match size, SHA-256, engine/format, encryption, and wrappers that
 can be observed from the bytes.
 
@@ -899,6 +929,98 @@ dbterm backup inspect --max-decoded-gib 8 ./large-backup.zst
 Inspection unwraps at most three compression/encryption layers. Each decoded
 layer defaults to a 1 GiB limit and uses private temporary files instead of
 loading the artifact into memory.
+
+**Preview:** In Backup Center (`Alt+K`), press `I` to inspect a file. Use
+`↑`/`↓` or `PgUp`/`PgDn` to read the details and `Tab` to reach the actions.
+**Restore…** appears only for a supported, unlocked format. The tool name
+describes the client required, not whether it is installed. In the destination
+form, tab to the target text and scroll to read a long path. Choose **Review
+Restore**, check the target, mode, file mappings and warnings, then tab to
+**Restore now** to approve. `Enter` on the review text does not give consent.
+`Esc` backs out before execution; during execution it requests cancellation.
+Read the final outcome: the database may already have finished, even if
+publication of selected files was interrupted.
+
+### Turso and Cloudflare D1 recovery drill
+
+Use a **separate, writable SQLite connection** named `orders-check` pointing
+at a disposable path that does not exist yet, for example `orders-check.sqlite3`.
+Use **Save Only** in the preview connection form. Do not create a zero-byte
+placeholder. Install `sqlite3` on the machine doing the restore.
+Neither hosted service is a restore target.
+
+1. Inspect a trusted dump. Look for `sqlite_sql`, engine `sqlite` and tool
+   `sqlite3`. For a bundle, check its database payload. The preview lists
+   the source service separately when a manifest names it. A sidecar
+   identifying the original service does not establish a SQL dialect.
+2. Preview the plan without `--yes`. The command intentionally exits with a
+   consent error before writing. Check the **absolute target path**, then
+   approve only the isolated drill.
+
+```bash
+dbterm backup inspect ./orders-d1.sql.gz
+dbterm backup restore --connection orders-check ./orders-d1.sql.gz
+dbterm backup restore --connection orders-check --yes ./orders-d1.sql.gz
+```
+
+3. Run the first two checks on the restored file. Expect `ok` and **no rows**
+   respectively. Adapt the last query to your schema and run it on both the
+   source and the restored file. Use a stable sample recorded at backup time:
+   a live source may have changed since the export.
+
+```sql
+PRAGMA integrity_check;
+PRAGMA foreign_key_check;
+SELECT CAST(id AS TEXT), CAST(total AS TEXT), typeof(total), typeof(note), hex(note)
+FROM orders ORDER BY id LIMIT 20;
+```
+
+**Why compare values?** SHA-256 verifies the bytes received. SQLite checks
+database structure and relationships. Both checks can pass when a native D1
+export has already rounded a large integer or changed text containing literal
+`\n` or `\r` alongside real line breaks. Casting integers to text on the server
+avoids a second round of rounding during verification. Check critical IDs,
+amounts, row counts and representative text before relying on the export.
+See the upstream [integer report](https://github.com/cloudflare/workers-sdk/issues/15378)
+and [line-break report](https://github.com/cloudflare/workers-sdk/issues/9042).
+
+**Version differences:** v0.13.0 Tamor can replay SQLite SQL it recognizes,
+including Turso dumps, but can classify an ordinary D1 dump as `generic_sql`
+or report that its manifest disagrees. The preview also recognizes a leading
+`PRAGMA defer_foreign_keys=TRUE;` followed by `CREATE TABLE`, `CREATE VIEW`
+or `INSERT INTO`. Inspection checks the first 256 KiB of decoded SQL for
+signatures, not the entire script for validity. A header alone, conflicting
+markers or generic SQL do not qualify. Keep the original and its sidecar
+together; never edit either to force detection.
+
+**Literal NUL in D1 text.** A local D1 export included the zero byte from
+`'left'||char(0)||'right'` literally inside the SQL string. `sqlite3` stopped
+before replaying it. The preview checks the **whole download** for this
+problem, including bytes beyond the signature prefix. It also checks existing
+SQLite SQL during inspection, after decoding wrappers. Copy verification
+checks raw SQL directly; for wrapped copies, inspect the decoded artifact.
+Hex BLOB literals such as `X'00FF'`, SQL expressions using `char(0)` and
+Turso's `CAST(X'…' AS TEXT)` do not contain literal zero bytes.
+
+An older raw D1 or Turso dump can match its SHA-256 and still fail format
+verification. Copy runs stop at that point, even if the destination already
+has it, so newer files may be waiting. SFTP retention also stops if it
+encounters an unreplayable dump with its manifest; local retention checks
+identity and hashes, not SQL. Pause the affected jobs and preserve the
+flagged artifact and sidecar together outside the scanned directories for
+manual review. Rerun the copy and verify the newest recovery point before
+resuming the schedule. Do not strip bytes or rewrite the sidecar.
+
+If you see this error, check relevant text columns on the source. For example:
+
+```sql
+SELECT CAST(id AS TEXT), instr(note, char(0)) AS first_nul
+FROM orders
+WHERE typeof(note) = 'text' AND instr(note, char(0)) > 0;
+```
+
+Use `hex(note)` on a small affected value to see the bytes on both sides of
+the zero. Ordinary text display can truncate the value. See [SQLite's NUL guidance](https://sqlite.org/nulinstr.html).
 
 ### Inspecting or restoring a recorded copy
 
@@ -951,10 +1073,11 @@ dbterm backup restore \
   ./backup-file
 ```
 
-PostgreSQL clean restore is opt-in. MySQL warns that non-transactional or
-already-applied statements may remain if its client fails. SQLite database-file
-restore requires clean mode, uses a verified staging database, and preserves a
-pre-restore copy.
+PostgreSQL clean restore is opt-in. MySQL/MariaDB transaction boundaries come
+from the dump, so earlier statements may remain if the client fails. SQLite
+database images require clean mode. SQLite SQL always stops at the first
+client error. Both SQLite paths check a private staged database before
+atomic replacement and preserve a pre-restore snapshot of an existing target.
 
 A dbterm bundle restores its database only by default. Select each desired file
 set explicitly and map it to a new isolated root:

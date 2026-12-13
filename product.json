@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "slug": "dbterm",
   "name": "dbterm",
-  "summary": "A keyboard-first database workbench and verified backup tool for PostgreSQL, MySQL, SQLite, Turso, and Cloudflare D1.",
+  "summary": "A terminal database explorer, SQL client and verified backup tool for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1.",
   "visibility": "public",
   "portfolioApproved": true,
   "lifecycle": "released",
@@ -18,6 +18,8 @@
   "screenshotManifest": "docs/screenshots.json",
   "documentation": {
     "html": "https://dbterm.shreyam1008.com.np/guide/",
+    "visualTour": "https://dbterm.shreyam1008.com.np/features/#quick-tour",
+    "comparison": "https://dbterm.shreyam1008.com.np/comparison.md",
     "markdown": "https://dbterm.shreyam1008.com.np/guide.md",
     "backup": "https://dbterm.shreyam1008.com.np/backup.md",
     "agents": "https://dbterm.shreyam1008.com.np/agents.md",

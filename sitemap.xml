@@ -1,13 +1,93 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://dbterm.shreyam1008.com.np/</loc>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/postgresql-server-database-picker.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/postgresql-schema-browser.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-table-explorer.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/database-command-palette.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/foreign-key-navigation.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/related-customer-record.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-column-filter.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sorted-filtered-results.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/shipment-json-column.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/row-inspector-pretty-json.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/find-loaded-cell.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/compare-result-rows.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sql-autocomplete.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/terminal-sql-tabs.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/highlight-sql-statement.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/run-selected-query.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-query-plan.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sql-favorites.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/copy-orders-json.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/copy-rows-markdown.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sql-query-history.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/export-query-results-csv.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/name-snapshot-checkpoint.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/checkpoint-table-review.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-checkpoint-diff.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/before-after-cell-values.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/d1-backup-inspection.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-restore-review.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/duckdb-terminal-browser.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/duckdb-aggregate-query.png</image:loc></image:image>
   </url>
   <url>
     <loc>https://dbterm.shreyam1008.com.np/features/</loc>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/postgresql-server-database-picker.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/postgresql-schema-browser.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-table-explorer.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/database-command-palette.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/foreign-key-navigation.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/related-customer-record.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-column-filter.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sorted-filtered-results.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/shipment-json-column.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/row-inspector-pretty-json.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/find-loaded-cell.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/compare-result-rows.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sql-autocomplete.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/terminal-sql-tabs.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/highlight-sql-statement.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/run-selected-query.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-query-plan.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sql-favorites.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/copy-orders-json.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/copy-rows-markdown.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sql-query-history.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/export-query-results-csv.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/name-snapshot-checkpoint.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/checkpoint-table-review.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-checkpoint-diff.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/before-after-cell-values.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/d1-backup-inspection.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-restore-review.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/duckdb-terminal-browser.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/duckdb-aggregate-query.png</image:loc></image:image>
   </url>
   <url>
     <loc>https://dbterm.shreyam1008.com.np/backup/</loc>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/d1-backup-inspection.png</image:loc></image:image>
+    <image:image><image:loc>https://dbterm.shreyam1008.com.np/screenshots/sqlite-restore-review.png</image:loc></image:image>
   </url>
   <url>
     <loc>https://dbterm.shreyam1008.com.np/guide/</loc>

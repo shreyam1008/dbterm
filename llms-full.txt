@@ -10,11 +10,11 @@ License: MIT
 
 # dbterm
 
-**A keyboard-first terminal SQL client and database backup workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso, and Cloudflare D1.**
+**A keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1.**
 
-[Website](https://dbterm.shreyam1008.com.np/) · [Download](https://github.com/shreyam1008/dbterm/releases/latest) · [Browse a database](https://dbterm.shreyam1008.com.np/guide/#browse-a-database) · [Backup guide](https://dbterm.shreyam1008.com.np/backup/)
+[Try SQLite in your browser](https://dbterm.shreyam1008.com.np/#playground) · [Quick install](#quick-install) · [Screenshot tour](#screenshot-tour) · [Compare clients](https://dbterm.shreyam1008.com.np/compare/) · [Backup guide](https://dbterm.shreyam1008.com.np/backup/)
 
-Free and open source, built in Go for Windows, macOS, and Linux. Browse databases, run SQL, compare data checkpoints, and manage backups from one terminal.
+Follow an order to its customer. Check what changed after a deploy. Schedule verified backups and keep independent recovery copies. dbterm is a free, open-source Go binary for Windows, macOS and Linux.
 
 Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md), Homebrew, Scoop, or WinGet. See the [Microsoft Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) and the [package guide](https://github.com/shreyam1008/dbterm/blob/main/packaging/PACKAGING.md) for channel availability.
 
@@ -25,13 +25,15 @@ Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/mai
 
 ## Browse a database
 
+These steps and images show the source build. [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0) is the current release.
+
 1. In the Dashboard, press **`O`** to open an existing SQLite file read-only by default, or **`N`** to connect to a server or cloud database. Use a database-enforced read-only login for inspection.
 2. Press **`Ctrl+P`** and type a table, view, or `table.column`. Open a match to browse its results; **`Alt+M`** shows the table schema, keys, and indexes when available.
 3. In Results, **`Enter`** opens Row Inspector, **`/`** filters by the selected column, and **`PgUp` / `PgDn`** change table pages. Follow the clickable shortcuts at the bottom or press **`Ctrl+P`** for more actions.
 
 The grid is read-only. The separate SQL editor can run writes on writable connections. See [the workbench review](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md) for screenshots, measurements and tradeoffs.
 
-![dbterm source build at 120×34: SQLite open read-only, Tables and Query visible, and 24 rows on page 20 with the first ID selected](https://raw.githubusercontent.com/shreyam1008/dbterm/main/docs/reviews/assets/workbench-after-120x34.png)
+![dbterm terminal database explorer with a read-only SQLite orders table, visible primary and foreign keys, SQL editor and compact results](https://dbterm.shreyam1008.com.np/screenshots/sqlite-table-explorer.png)
 
 Save a PostgreSQL or MySQL server login once—without memorizing a database name—then browse every database that account can access. Open one temporarily with the same credentials, choose a default, or save a separate database connection only when you need one.
 
@@ -56,7 +58,9 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL/MariaDB uses single-database `mysqldump` SQL; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-See the [complete feature map](https://dbterm.shreyam1008.com.np/features/) or jump to the [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md).
+**In development:** independent SQL tabs, selected read queries, plans and favorites, full-value search, side-by-side row comparison, JSON and Markdown copy, comparing two SQLite backups, native MariaDB tool selection and optional Linux DuckDB support. See the [feature-by-feature research and benchmarks](https://dbterm.shreyam1008.com.np/comparison.md).
+
+In a 120×34 VTE terminal, the development grid showed **24 records** on the same million-row SQLite fixture where Tamor showed 11 and LazySQL 0.7.0 showed 9. [Explore the screenshots](https://dbterm.shreyam1008.com.np/features/) or jump to the [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md).
 
 Created and maintained by [Shreyam Adhikari (@shreyam1008)](https://shreyam1008.com.np/).
 
@@ -84,6 +88,8 @@ go install ./cmd/dbterm
 
 Build from a checkout so Go can use the local Unicode layout module. The Go
 toolchain for builds is pinned in `go.mod`.
+
+For the experimental DuckDB reader, use `CGO_ENABLED=1 go build -tags duckdb -o dbterm-duck ./cmd/dbterm` on Linux amd64 or arm64 with a C/C++ toolchain. Open a standalone local file after the writer has closed. This variant disables external reads and extension autoloading. Automated DuckDB restore and DuckDB MCP access are outside its scope.
 
 ### Homebrew
 
@@ -118,6 +124,156 @@ confinement so the terminal client can reach local database files, backup paths,
 and the user's local MCP STDIO process. Snap Store publication is a separate
 candidate/review step and is not presented as live until an anonymous listing
 check is recorded.
+
+## Screenshot tour
+
+Follow Trailhead Supply, a fictional retailer, through real terminal sessions. Each pair opens at full size. **Preview** marks workflows that require a development build. [See all screenshots with keyboard navigation](https://dbterm.shreyam1008.com.np/features/#quick-tour).
+
+<!-- tour:start -->
+### Browse a server without a database name
+
+`A · Enter` — Save one PostgreSQL or MySQL/MariaDB login. Press A on the Dashboard to list databases the account can reach. Open one temporarily, set a default with D or save a separate profile with N.
+
+| Choose warehouse with the saved server login. | Browse sales.orders as a read-only analyst. |
+| --- | --- |
+| [![PostgreSQL database picker with warehouse selected among nine accessible databases](https://dbterm.shreyam1008.com.np/screenshots/postgresql-server-database-picker.png)](https://dbterm.shreyam1008.com.np/screenshots/postgresql-server-database-picker.png) | [![dbterm connected to warehouse with sales and logistics schemas, a view and the sales.orders grid](https://dbterm.shreyam1008.com.np/screenshots/postgresql-schema-browser.png)](https://dbterm.shreyam1008.com.np/screenshots/postgresql-schema-browser.png) |
+
+### Find a column before writing SQL
+
+`Alt+T · → · Ctrl+P` — Expand a table to see its keys and types. The command palette searches objects, columns, actions and recent SQL. Choose a column to land on it in Results.
+
+| Expand orders beside the read-only grid. | Search for shipments and its metadata column. |
+| --- | --- |
+| [![SQLite table explorer with the orders primary key, customer foreign key and a page of shipping destinations](https://dbterm.shreyam1008.com.np/screenshots/sqlite-table-explorer.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-table-explorer.png) | [![Command palette matching the shipments table and its six columns](https://dbterm.shreyam1008.com.np/screenshots/database-command-palette.png)](https://dbterm.shreyam1008.com.np/screenshots/database-command-palette.png) |
+
+### Follow an order to its customer
+
+`F · Backspace` — Press F on a key to open the parent or list children, including composite relationships. Backspace retraces the path to the page, filters and selected cell you left.
+
+| Follow the declared customer relationship. | Read customer 201 and return to the order. |
+| --- | --- |
+| [![Related Data picker mapping orders.customer_id 201 to customers.id](https://dbterm.shreyam1008.com.np/screenshots/foreign-key-navigation.png)](https://dbterm.shreyam1008.com.np/screenshots/foreign-key-navigation.png) | [![Customers table filtered to one parent record for Asha Rana in Kathmandu](https://dbterm.shreyam1008.com.np/screenshots/related-customer-record.png)](https://dbterm.shreyam1008.com.np/screenshots/related-customer-record.png) |
+
+### Which orders still need packing?
+
+`/ · S · Esc` — Filter the database by a typed value, combine conditions with Add AND, then sort the table by total. Esc clears the filters. For manual SQL results, sorting stays on the loaded rows.
+
+| Apply status = Packing to the table. | Sort the 91 loaded orders by total. |
+| --- | --- |
+| [![Filter dialog for orders.status with the equals operator and Packing entered](https://dbterm.shreyam1008.com.np/screenshots/sqlite-column-filter.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-column-filter.png) | [![Filtered grid of 91 packing orders sorted by total in ascending order](https://dbterm.shreyam1008.com.np/screenshots/sorted-filtered-results.png)](https://dbterm.shreyam1008.com.np/screenshots/sorted-filtered-results.png) |
+
+### Read the whole shipping label (Preview)
+
+`Enter · F · P / N` — Open Row Inspector on a clipped value. Switch between raw and formatted JSON, move through loaded records on the same field and copy the original with C.
+
+| Start at a shipment’s metadata cell. | Read the nested route and parcel details. |
+| --- | --- |
+| [![Shipments grid with tracking codes and inline JSON previews in the metadata column](https://dbterm.shreyam1008.com.np/screenshots/shipment-json-column.png)](https://dbterm.shreyam1008.com.np/screenshots/shipment-json-column.png) | [![Row Inspector formatting a nested JSON route, parcel list and delivery instructions](https://dbterm.shreyam1008.com.np/screenshots/row-inspector-pretty-json.png)](https://dbterm.shreyam1008.com.np/screenshots/row-inspector-pretty-json.png) |
+
+### Find a value or compare two rows (Preview)
+
+`Ctrl+F · n / N · Space · D` — Search complete loaded values for literal text without querying the server. Mark a row with Space, move to another and press D. Changed fields stand out, including SQL NULL versus empty text.
+
+| Find Kyoto in a loaded destination cell. | Compare two orders field by field. |
+| --- | --- |
+| [![Case-insensitive search locating Kyoto in row 3, column 7 of the orders grid](https://dbterm.shreyam1008.com.np/screenshots/find-loaded-cell.png)](https://dbterm.shreyam1008.com.np/screenshots/find-loaded-cell.png) | [![Side-by-side comparison of orders 1041 and 1042 highlighting five different fields out of eight](https://dbterm.shreyam1008.com.np/screenshots/compare-result-rows.png)](https://dbterm.shreyam1008.com.np/screenshots/compare-result-rows.png) |
+
+### Keep a packing list beside a sales query (Preview)
+
+`Alt+Q · Ctrl+Space · F2 / F3 / F4` — Use local schema suggestions. Open, switch or close up to eight drafts per connection target. Each keeps its cursor, selection and undo history in memory. One shared Results grid names the tab that ran the query.
+
+| Complete a table name in a fresh draft. | See which draft produced the results. |
+| --- | --- |
+| [![Schema-aware SQL completion suggesting orders and order_notes after SELECT FROM ord](https://dbterm.shreyam1008.com.np/screenshots/sql-autocomplete.png)](https://dbterm.shreyam1008.com.np/screenshots/sql-autocomplete.png) | [![Two SQL editor tabs with a packing query and 91 result rows labeled SQL 2](https://dbterm.shreyam1008.com.np/screenshots/terminal-sql-tabs.png)](https://dbterm.shreyam1008.com.np/screenshots/terminal-sql-tabs.png) |
+
+### Run just the highlighted query (Preview)
+
+`Shift+arrows · F6` — F6 accepts a single read query and sends only the selection. Enter runs the entire draft and can write on writable connections. Use database-enforced read-only access for inspection.
+
+| Select the second statement. | Run the selection without replacing the draft. |
+| --- | --- |
+| [![Only SELECT 42 AS answer highlighted in a two-statement SQL draft](https://dbterm.shreyam1008.com.np/screenshots/highlight-sql-statement.png)](https://dbterm.shreyam1008.com.np/screenshots/highlight-sql-statement.png) | [![Selected SQL returning one answer column containing 42 while both statements remain in the editor](https://dbterm.shreyam1008.com.np/screenshots/run-selected-query.png)](https://dbterm.shreyam1008.com.np/screenshots/run-selected-query.png) |
+
+### Check the index behind a frequent lookup (Preview)
+
+`F7 · F8 · Alt+Y` — Explain a read query without ANALYZE. Save the full draft locally with F8. Load it again from favorites or the palette without running it or overwriting an unfinished draft.
+
+| Check whether SQLite will use the customer index. | Return to a favorite while drafting another query. |
+| --- | --- |
+| [![SQLite EXPLAIN QUERY PLAN showing an index search on orders_by_customer for customer 201](https://dbterm.shreyam1008.com.np/screenshots/sqlite-query-plan.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-query-plan.png) | [![Saved customer lookup above a recent EXPLAIN statement in SQL Favorites and Query History](https://dbterm.shreyam1008.com.np/screenshots/sql-favorites.png)](https://dbterm.shreyam1008.com.np/screenshots/sql-favorites.png) |
+
+### Share a few orders with a teammate (Preview)
+
+`Space · Y · Enter` — Mark the rows you need or use the current row. Preview JSON, CSV or a Markdown table before copying. JSON keeps SQL NULL separate from empty text and uses strings for exact numbers.
+
+| Preview the two marked records as JSON. | Copy a Markdown table for an issue or pull request. |
+| --- | --- |
+| [![JSON clipboard preview of two selected packing orders with IDs, items, totals and destinations](https://dbterm.shreyam1008.com.np/screenshots/copy-orders-json.png)](https://dbterm.shreyam1008.com.np/screenshots/copy-orders-json.png) | [![Markdown table preview with headers and the same two packing orders in the terminal](https://dbterm.shreyam1008.com.np/screenshots/copy-rows-markdown.png)](https://dbterm.shreyam1008.com.np/screenshots/copy-rows-markdown.png) |
+
+### Revisit a query and export its results
+
+`Alt+Y · Alt+E` — Recall recent SQL for the current connection. Export marked rows or the displayed page to CSV. From a table, stream every filtered match without loading the whole table into the grid.
+
+| Recall the packing query from history. | Choose the export scope and CSV file. |
+| --- | --- |
+| [![Query history listing the packing and sales queries with their execution times](https://dbterm.shreyam1008.com.np/screenshots/sql-query-history.png)](https://dbterm.shreyam1008.com.np/screenshots/sql-query-history.png) | [![Export dialog set to save 91 displayed results as packing-list.csv](https://dbterm.shreyam1008.com.np/screenshots/export-query-results-csv.png)](https://dbterm.shreyam1008.com.np/screenshots/export-query-results-csv.png) |
+
+### Capture a baseline before dispatch
+
+`Alt+W · N · Enter` — Name a checkpoint and review the tables and key risks. Snapshot comparison reads the source without installing triggers. The separate incremental mode needs permission to create journal objects on supported writable databases.
+
+| Name the snapshot Morning dispatch. | Review keys and choose tables before capture. |
+| --- | --- |
+| [![Change Profiler naming a snapshot comparison Morning dispatch](https://dbterm.shreyam1008.com.np/screenshots/name-snapshot-checkpoint.png)](https://dbterm.shreyam1008.com.np/screenshots/name-snapshot-checkpoint.png) | [![Checkpoint review listing ten selected tables, their key types and risk status](https://dbterm.shreyam1008.com.np/screenshots/checkpoint-table-review.png)](https://dbterm.shreyam1008.com.np/screenshots/checkpoint-table-review.png) |
+
+### See what changed between checkpoints
+
+`Alt+W · F · Enter` — After the dispatch process finishes, stop capture. Read totals by table, then open the before and after values. The report shows net changes between observations, not who made them.
+
+| See the four changes across two tables. | Inspect the three fields changed on order 1041. |
+| --- | --- |
+| [![Morning dispatch checkpoint showing one insert, two updates and one deletion across orders and shipments](https://dbterm.shreyam1008.com.np/screenshots/sqlite-checkpoint-diff.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-checkpoint-diff.png) | [![Before and after values for order 1041 with status, total and units highlighted](https://dbterm.shreyam1008.com.np/screenshots/before-after-cell-values.png)](https://dbterm.shreyam1008.com.np/screenshots/before-after-cell-values.png) |
+
+### Back up now or schedule a daily run
+
+`Alt+B · Alt+K` — Check the engine, file name and space before an instant backup. Or save a plan with compression, optional age encryption and retention. Install the native agent to run it after the terminal closes.
+
+| Check the snapshot format and free space. | Set a daily backup for 02:00. |
+| --- | --- |
+| [![Instant SQLite backup showing the VACUUM INTO format and available staging and destination space](https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png)](https://dbterm.shreyam1008.com.np/screenshots/instant-sqlite-backup.png) | [![Daily database backup plan with a mounted vault destination and 02:00 schedule](https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png)](https://dbterm.shreyam1008.com.np/screenshots/scheduled-database-backup.png) |
+
+### Compare two SQLite backups without restoring (Preview)
+
+`Alt+W · B` — Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.
+
+| Select the earlier and later images. | See stock changes within a 21-row report. |
+| --- | --- |
+| [![Compare SQLite backups dialog with before.db and after.db and an optional age identity field](https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png)](https://dbterm.shreyam1008.com.np/screenshots/compare-sqlite-backups.png) | [![Backup comparison showing four stock updates and totals of two inserts, seventeen updates and two deletions](https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-inventory-diff.png) |
+
+### Reopen the evidence behind a change (Preview)
+
+`Alt+W · Enter · Tab` — Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.
+
+| Identify both inputs in the saved report. | Follow each change by order ID. |
+| --- | --- |
+| [![Completed backup comparison showing both source file SHA-256 digests and net change counts](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png) | [![Orders report listing inserted, updated and deleted IDs and the changed column names](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png) |
+
+### Check a Cloudflare D1 export in SQLite (Preview)
+
+`Alt+K · I · Tab` — Inspect a compressed orders export, then review a restore to a separate local SQLite file. A matching hash checks the file. Compare large IDs and line breaks with the source to check the exported data.
+
+| Identify the SQL format and required sqlite3 client. | Check the local destination before approving the restore. |
+| --- | --- |
+| [![Backup inspection showing a gzip Cloudflare D1 export, SQLite SQL format, SHA-256 and a warning about large integers and line breaks](https://dbterm.shreyam1008.com.np/screenshots/d1-backup-inspection.png)](https://dbterm.shreyam1008.com.np/screenshots/d1-backup-inspection.png) | [![Final restore review for orders-d1.sql.gz with merge mode, a separate orders-check.sqlite3 target and Restore now and Cancel actions](https://dbterm.shreyam1008.com.np/screenshots/sqlite-restore-review.png)](https://dbterm.shreyam1008.com.np/screenshots/sqlite-restore-review.png) |
+
+### Inspect a standalone DuckDB file (Preview)
+
+`Linux · CGO · -tags duckdb` — The optional Linux source build reads local DuckDB files, browses schemas and views, and compares checkpoints or two DuckDB backups. Close the writer first. Standard downloads do not include DuckDB.
+
+| Open the sales schema and its orders table. | Group and sum orders by item. |
+| --- | --- |
+| [![Experimental DuckDB workspace showing sales.orders, a packing view and 60 read-only rows](https://dbterm.shreyam1008.com.np/screenshots/duckdb-terminal-browser.png)](https://dbterm.shreyam1008.com.np/screenshots/duckdb-terminal-browser.png) | [![DuckDB SELECT query grouping sales by item with four result rows](https://dbterm.shreyam1008.com.np/screenshots/duckdb-aggregate-query.png)](https://dbterm.shreyam1008.com.np/screenshots/duckdb-aggregate-query.png) |
+<!-- tour:end -->
 
 ## Documentation
 
@@ -176,6 +332,7 @@ dbterm keeps one connection profile for the signed-in OS user. Run the TUI norma
 | `dbterm backup prune --yes <job>` | Enforce count/age/size retention immediately |
 | `dbterm backup notify-test <job>` | Send a test message with a job's SMTP settings |
 | `dbterm backup inspect <file>` | Detect wrappers and database format from file contents |
+| `dbterm backup compare [--json or --rows] <before> <after>` | Preview: compare two SQLite images, or two DuckDB images with the optional build |
 | `dbterm backup restore --connection <target> --yes <file>` | Inspect, review, and restore into a saved target |
 | `dbterm backup keycheck --identity <file> --recipient <age1…>` | Prove that a separately stored age identity matches a job recipient |
 | `dbterm backup service install` | Install and start the desktop/user backup agent |
@@ -208,7 +365,13 @@ For server connections, **Parse DSN**, **Test**, **Find DBs** and Save import a 
 | `Right / Left` or click `▸ / ▾` (Tables) | Expand or enter columns / return to the parent or collapse it; another expansion replaces the previous one |
 | Type while Tables is focused | Search tables, views, and other database objects; use Up/Down to move through matches and Enter to open the highlighted item |
 | Drag the Tables right border | Resize the sidebar on wide terminal layouts |
-| `Enter` | Execute query (in Query panel) |
+| `Enter` | Execute the whole draft (in Query panel) |
+| `F2` / `F3` / `Shift+F3` / `F4` | Preview: new SQL tab / next / previous / close |
+| `F6` (Query) | Preview: run only the selected read query |
+| `F7` / `F8` (Query) | Preview: explain the selection or one read draft / save or remove the whole draft in local favorites |
+| `Ctrl+F`, `n` / `N` (Results) | Preview: find text in loaded values and repeat forward / backward |
+| `Space`, move, `D` (Results) | Preview: compare a marked row with the current row |
+| `Y` (Results) | Preview: copy marked rows or the current row as JSON, CSV or Markdown |
 | `Shift + Enter` | New line in Query panel |
 | `Ctrl + Space` | Open smart SQL suggestions and selected-table templates; use Up/Down and `Tab` or `Enter` to insert |
 | `Alt + Y` | Open query history (newest first) |
@@ -257,6 +420,19 @@ The Tables sidebar reuses that local catalog as a searchable schema tree. Right 
 Press `Alt+W`, then `N`, to start a named checkpoint. **Incremental journal** records committed row changes without copying existing tables; press `F` to stop and see the net diff. It installs private source tables/triggers after confirmation. PostgreSQL/MySQL require the connection to stay open and hold schema/metadata guards until Stop; SQLite recording survives closing dbterm. Reports page through changes and open exact before/after values in bounded viewers.
 
 Choose **Snapshot comparison (full reads)** for read-only connections, unsupported tables, schema comparisons, or Cloudflare D1. It installs no source objects and supports repeated `S` scans, but capture/comparison read every selected row. Neither mode enables database-native WAL/binlog streaming. See the [checkpoint guide](https://dbterm.shreyam1008.com.np/change-profiler.md) for engine restrictions, source-journal disk use and recovery.
+
+**Preview:** New SQLite, Turso and D1 snapshots distinguish integer `1`, text `'1'` and BLOB `X'31'`. Table browsing and relationship jumps keep 64-bit IDs intact, including D1 values above `2^53`. D1 scans are best-effort, table by table. SQL you type goes directly to the driver; for exact large D1 integers in the editor, select `CAST(id AS TEXT)`.
+
+**Preview:** `Alt+W` → `B` compares two independent SQLite backups without a restore. It keeps the report locally. The CLI uses a temporary report instead:
+
+```bash
+dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst
+dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.sqlite3.zst.age
+```
+
+Use `--rows` for a JSON Lines summary followed by each changed row. Without a stable key, matching uses full row values and duplicate counts, so an edit appears as a deletion and an insertion. [Try the four-task SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) to check a live report against two backups.
+
+**Roadmap:** keep the grid read-only. Any future write workflow should be limited to predefined, reviewed scripts, require explicit permission for the target and show the exact parameters before execution. This is separate from today’s SQL editor and maintenance tools.
 
 ## Backup Center
 
@@ -406,7 +582,9 @@ PostgreSQL/MySQL backup and restore use their official clients; bounded-memory S
 
 Remote database sources work through saved connections, including reachable cloud databases. Backup generation publishes only to absolute local or OS-mounted folders, so local-to-local and remote-to-local/mounted backups use the verified pipeline. Independent copy jobs can push those completed artifacts to local or pinned-SFTP destinations, or pull them from local, pinned-SFTP, or rclone sources into a local vault. New `rclone://...` generation and rclone-push jobs remain rejected because generic rclone moves cannot provide a portable atomic create-if-absent guarantee.
 
-Turso logical exports keep schema and data reads on one source transaction. Virtual/FTS tables are rejected before publication because exporting their shadow tables independently can produce an unrestorable dump. Cloudflare D1 uses Cloudflare's native export API and streams its short-lived signed HTTPS result into dbterm's private staging area; Cloudflare can temporarily make the database unavailable while that export runs. Restore in this release targets PostgreSQL, MySQL/MariaDB, and local SQLite; Turso/D1 SQL backups remain inspectable artifacts.
+Turso logical exports read schema and data in one transaction and reject virtual/FTS tables. Cloudflare D1 uses the native export API, which may briefly make the database unavailable. dbterm downloads the SQL into private staging.
+
+**Testing recovery:** For trusted Turso or D1 dumps identified as `sqlite_sql`, use `sqlite3` and a separate, writable SQLite target. There is no hosted write-back. v0.13.0 Tamor can replay recognized SQLite SQL but may reject ordinary D1 exports as ambiguous. The preview recognizes D1's export header with a schema or data body and blocks publication if the downloaded SQL contains a literal NUL byte. **Check large integers and mixed line breaks against the source:** a native D1 export can change them before hashing. See the [recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery) and [local test results](https://dbterm.shreyam1008.com.np/comparison.md).
 
 ## Settings + keymap config
 
@@ -509,7 +687,9 @@ dbterm is MIT licensed.
 
 ## Start here
 
-dbterm is a keyboard-first terminal database workbench for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines saved connections, server-level database discovery, schema and data browsing, SQL, relationship navigation, change comparison, local service controls, import/export, and verified backups in one binary.
+dbterm is a keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines server discovery, relationship navigation, SQL, checkpoints, local service controls, import/export, and verified backups in one binary.
+
+This manual follows the source build. **Preview** identifies additions after v0.13.0 Tamor. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
 
 The normal first session is:
 
@@ -527,10 +707,11 @@ dbterm is local software. It connects directly from your computer to your databa
 | Database | Query and schema | Backup | Restore | Local service controls |
 | --- | --- | --- | --- | --- |
 | PostgreSQL | Yes | Custom `pg_dump` archive | Yes, content-detected | Yes |
-| MySQL / MariaDB | Yes | Single-database `mysqldump` SQL | Yes, content-detected | Yes |
+| MySQL / MariaDB | Yes | Single-database SQL dump | Yes, content-detected | Yes |
 | SQLite | Yes | Consistent built-in snapshot | Snapshot or streamed SQL | No service required |
-| Turso / LibSQL | Yes | Transaction-backed logical SQL | Inspectable only in this release | No |
-| Cloudflare D1 | Yes | Cloudflare native SQL export | Inspectable only in this release | No |
+| Turso / LibSQL | Yes | Transaction-backed logical SQL | Recognized SQL → local SQLite | No |
+| Cloudflare D1 | Yes | Cloudflare native SQL export | Recognized SQL → local SQLite; broader detection in Preview | No |
+| DuckDB (Preview, optional build) | Standalone files, read-only | Locked native image | No automated restore | No |
 
 ## Install, verify, update, and uninstall
 
@@ -611,7 +792,7 @@ Normal uninstall removes the binary. `--purge` also removes dbterm-owned config,
 
 ## Create and manage connections
 
-Press `N` on the Dashboard to open the connection form. Every connection has a display name and a database type. **Read-Only Guard** checks the first SQL token in Query and blocks obvious writes such as `INSERT`, `UPDATE`, `DELETE`, and `CREATE`. SQLite's **Open file read-only** also opens the main file in SQLite's own read-only mode.
+Press `N` on the Dashboard to open the connection form. Every connection has a display name and a database type. **Read-Only Guard** checks the first SQL token in Query and blocks obvious writes such as `INSERT`, `UPDATE`, `DELETE`, and `CREATE`. **Preview:** SQLite's **Open file read-only** also opens the main file in SQLite's own read-only mode.
 
 The first-token check is not a database security boundary. It allows `WITH`, `EXPLAIN` and `PRAGMA` even though a data-changing CTE, `EXPLAIN ANALYZE` of a write, or a writable pragma can have side effects. For enforced protection, use database credentials or grants that cannot write and the engine's read-only mode where available.
 
@@ -640,15 +821,27 @@ On Windows, **Services** detects MySQL/MariaDB and PostgreSQL through the Window
 
 ### SQLite
 
-Press `O` on the Dashboard, select **Connect a SQLite file** in Quick Start, or press `N` and choose **SQLite**. Name the connection, enter a filesystem path and choose **Save & Connect**. New SQLite connections start with **Open file read-only** checked. The grid is always a viewer.
+Press `O` on the Dashboard, select **Connect a SQLite file** in Quick Start, or press `N` and choose **SQLite**. Name the connection, check the filesystem path and guard settings below, then choose **Save & Connect**. The grid is always a viewer.
+
+**v0.13.0 Tamor:** the optional **Read-Only Guard** checks SQL in the editor. It does not open the file in SQLite's read-only mode. Opening a missing path can create a database. Use filesystem permissions or a disposable copy for inspection.
+
+**Preview:** new SQLite connections start with **Open file read-only** checked.
 
 - **Inspect an existing file:** leave the box checked. SQLite opens the main database with `mode=ro` on every pooled connection. The engine may still create `-shm` and `-wal` sidecars for a WAL database. A missing file, invalid database or a file requiring recovery can fail the check.
 - **Create a practice file:** uncheck the box, enter a new path in an existing directory and choose **Save & Connect**. Check the full path and choose **Create**. The default button is **Cancel**. The profile is saved before connecting; canceling creation leaves the profile available to edit.
 - **Allow SQL writes:** edit the profile, uncheck the box and reconnect. Turning a guard off in a saved profile never silently removes it from an open session.
 
-**Test**, Dashboard health checks and **Save Only** do not create the main database. Paths are saved as absolute paths. When opening a legacy relative path, review the resolved location before saving.
+In the preview, **Test**, Dashboard health checks and **Save Only** do not create the main database. Paths are saved as absolute paths. When opening a legacy relative path, review the resolved location before saving.
 
 If an older version started a checkpoint using a relative path, open the original file and press `Alt+W`. Select the checkpoint, press `F` to finish or `D` to discard a journal, then check both paths before choosing **Link file**. Journals require a writable connection for cleanup. For an old snapshot, launch dbterm from the same directory you used for capture.
+
+### DuckDB (Preview)
+
+Build on Linux amd64 or arm64 with a C/C++ toolchain and `CGO_ENABLED=1 go build -tags duckdb -o dbterm-duck ./cmd/dbterm`. The normal downloads omit the native driver. From Dashboard, add a connection, choose **DuckDB** in the engine list, and select an existing local database file. The read-only setting is mandatory. Use the same build for the backup agent.
+
+Close the writer first. A `.wal` means the file may be incomplete: reopen it in the originating application, checkpoint and close it cleanly. Do not discard the WAL. Use a regular file, not a symlink, with no `?`, `#`, `%` or surrounding whitespace in its absolute path. Schema names containing dots are unsupported. External file access and automatic extension loading are disabled. Queries requiring them will fail. The reader holds a shared lock; disconnect before letting an external writer update the file, then reconnect to compare snapshots. DuckDB profiles are not available through MCP.
+
+The table browser, its CSV exports and checkpoint reads preserve decimal digits, UUIDs, timestamp precision and raw JSON. Nested collections are displayed as JSON, with embedded JSON values represented as strings: `[null]` is a list containing SQL NULL, while `["null"]` contains JSON text `null`. Filters on collections compare the displayed serialization. Sorting and scalar filters use the native columns. Editor SQL goes directly to the driver; for exact JSON spelling or a UUID in your own query, select `CAST(column_name AS VARCHAR)` explicitly. For DuckDB backup comparison the temporary directory must also meet the path requirements above.
 
 ### Turso / LibSQL
 
@@ -671,7 +864,7 @@ Connection secrets are stored in a private per-user `connections.json` file so u
 
 ## Dashboard and database discovery
 
-The Dashboard lists saved logins and their health. Use the arrow keys and `Enter` to choose a Quick Start action or open a profile. You can also double-click a saved login or click a shortcut. **ACTIVE** identifies the workspace open in this process; an online check only shows that the connection responded.
+The Dashboard lists saved logins and their health. Use the arrow keys and `Enter` to choose a Quick Start action or open a profile. **Preview:** double-click a saved login or click a shortcut. **ACTIVE** identifies the workspace open in this process; an online check only shows that the connection responded.
 
 | Key | Dashboard action |
 | --- | --- |
@@ -679,7 +872,7 @@ The Dashboard lists saved logins and their health. Use the arrow keys and `Enter
 | `A` | Browse every database visible through the highlighted PostgreSQL/MySQL server login |
 | `N` / `E` / `D` | New, edit, or delete a connection |
 | `O` | Connect a SQLite file using the preselected form |
-| `R` | Reload saved profiles and run fresh connection health checks |
+| `R` | Run fresh health checks. **Preview:** also reload saved profiles. |
 | `Ctrl+B` | Create a scheduled backup plan with the highlighted connection preselected |
 | `B` | Open Backup Center |
 | `I` | Import SQL into the highlighted PostgreSQL/MySQL connection |
@@ -691,22 +884,24 @@ The Dashboard lists saved logins and their health. Use the arrow keys and `Enter
 | `Q` | Quit |
 | `1`–`9`, `0` | Select one of the first ten saved connections |
 
-Inside the server database picker, `Enter` opens a database temporarily with the original login, guard and PostgreSQL SSL mode, even when another profile names that database. `D` changes the default for the next connection. The Dashboard shows **Open:** if your running workspace is on a different database; `W` resumes it. `N` saves a separate connection, useful when a backup job needs one specific database.
+Inside the server database picker, `Enter` opens a database temporarily, `D` sets the default, and `N` saves a separate connection, useful when a backup job needs one specific database.
 
-Dashboard health checks can run automatically or only when `R` is pressed. Change this in Settings if startup checks are slow. Press `R` after editing profiles elsewhere. Reloading or saving profiles can close a workspace whose saved target or transport changed, whose profile was deleted or whose SQLite file must be reopened read-only. Review the target before reconnecting.
+**Preview:** a temporary connection keeps the original login, guard and PostgreSQL SSL mode, even when another profile names that database. Changing the default takes effect on the next connection. The Dashboard shows **Open:** if your running workspace is on a different database; `W` resumes it.
+
+Dashboard health checks can run automatically or only when `R` is pressed. Change this in Settings if startup checks are slow. **Preview:** press `R` after editing profiles elsewhere. Reloading or saving profiles can close a workspace whose saved target or transport changed, whose profile was deleted or whose SQLite file must be reopened read-only. Review the target before reconnecting.
 
 ## Browse a database
 
-1. Press `O` on the Dashboard for SQLite and leave **Open file read-only** checked, or `N` to choose a server or cloud connection. For inspection, use database-enforced read-only credentials.
+1. Press `O` on the Dashboard for SQLite or `N` to choose a server or cloud connection. For inspection, use read-only file permissions or database-enforced read-only credentials. In the preview, leave SQLite's **Open file read-only** checked.
 2. Press `Ctrl+P` and search for a table, view, or a qualified column such as `orders.total`. Open the match to start in Results. You can also press `Alt+T` and type in the Tables sidebar; `→` expands a table's columns and `Alt+M` shows its schema details.
-3. In Results, press `Enter` to inspect a row. `N` and `P` compare the same field across loaded rows; `Esc` returns to the grid. Press `/` on a cell or header to filter. Use `PgDn` and `PgUp` to page. Press `F` on a related value to explore declared foreign keys, then Backspace to return.
+3. In Results, press `Enter` to inspect a row and `Esc` to return to the grid. Press `/` on a cell or header to filter. Use `PgDn` and `PgUp` to page. Press `F` on a related value to explore declared foreign keys, then Backspace to return.
 4. For a read-only SQL starting point, press `Alt+Q` and `Ctrl+Space` to see templates for the selected table. Press `Ctrl+P` from any panel for shortcuts in context, or `Alt+H` for the offline guide.
 
 Tables, views, and their data are browsable. Schema details include columns, types, keys and indexes where the engine exposes them. Supported function, procedure, and trigger definitions open as separate read-only views.
 
 ## Navigate the workspace and command palette
 
-The top bar shows your connection and guard. Tables, Query and Results stack on narrow screens. The focused panel has a double border. The bottom bar changes with focus; click a visible shortcut or press its key. The grid is read-only, including on writable connections.
+The workspace contains Tables, Query and Results. The grid is read-only, including on writable connections. **Preview:** the panels stack on narrow screens. The focused panel has a double border. The bottom bar changes with focus; click a visible shortcut or press its key.
 
 - `Alt+T`, `Alt+Q`, and `Alt+R` focus Tables, Query, and Results.
 - `Tab` and `Shift+Tab` cycle the three panels.
@@ -715,7 +910,7 @@ The top bar shows your connection and guard. Tables, Query and Results stack on 
 - `Esc` closes a completion or active filter first, then moves out of Query or returns to the Dashboard.
 - `Ctrl+C` cancels an active query, import, export, or cancellable loader before it quits the app.
 
-`Ctrl+P` opens the command palette. With an empty search it starts with actions for the Dashboard or the focused workspace panel. Type to search actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, and backup jobs. Use Up/Down or `PgUp` / `PgDn` to navigate, `Enter` or a click to open, and `Esc` to close. Narrow the search if the top 80 don't include your match. Palette searches use the local catalog as it loads in the background.
+`Ctrl+P` opens the command palette. With an empty search it starts with actions for the Dashboard or the focused workspace panel. Type to search actions, tables, collapsed columns, views, functions, procedures, triggers, recent successful SQL, and backup jobs. Use Up/Down to navigate, `Enter` to open, and `Esc` to close. Palette searches use the local catalog as it loads in the background. **Preview:** use `PgUp` / `PgDn` to page or click a match. Narrow the search if the top 80 don't include your match.
 
 ## Browse tables, columns, and database objects
 
@@ -725,7 +920,7 @@ The Tables panel is a searchable schema tree rather than a flat table list.
 - On wide terminal layouts, drag the Tables panel's right border to resize the sidebar.
 - Right expands a table and then enters its children. Left returns to the parent and then collapses it.
 - Clicking `▸` or `▾` expands or collapses without opening rows.
-- `Enter` opens a table or view and focuses Results; on a child column it opens the table and selects that Results header. `Alt+T` returns to Tables.
+- `Enter` opens a table or view; on a child column it opens the table and selects that Results header. `Alt+R` focuses Results (automatic in the preview). `Alt+T` returns to Tables.
 - `Space` pins or unpins a table at the top for the current database connection.
 - `Shift+C` or right-click copies the complete table or column name.
 - Backspace edits the active search; `Esc` clears it, then returns to the Dashboard on a second press.
@@ -737,7 +932,7 @@ Views can be opened as row data. Functions, procedures, triggers, and extensions
 
 ## Write SQL, use autocomplete, and query history
 
-In Query, `Enter` executes the current SQL and `Shift+Enter` or `Alt+Enter` inserts a newline. Queries have a 30-second execution timeout. Press `Esc` or `Ctrl+C` to request cancellation; dbterm keeps the interface responsive while the driver finishes the safe cancellation path.
+In Query, `Enter` executes the entire draft and `Shift+Enter` or `Alt+Enter` inserts a newline. `Ctrl+L` selects all the SQL so you can replace it. Queries have a 30-second execution timeout. Press `Esc` or `Ctrl+C` to request cancellation; dbterm keeps the interface responsive while the driver finishes the safe cancellation path.
 
 `Ctrl+Space` opens local SQL suggestions. Up/Down or `Ctrl+P`/`Ctrl+N` changes the selection; `Tab` or `Enter` inserts it; `Esc` dismisses suggestions. Completions include:
 
@@ -750,11 +945,22 @@ In Query, `Enter` executes the current SQL and `Shift+Enter` or `Alt+Enter` inse
 
 Metadata is refreshed away from the typing path, so opening or accepting a suggestion never performs a network or database query.
 
-Switching databases keeps a separate SQL draft in memory for each connection and database. Reconnect in the same session to resume typing. Undo does not cross connections. Closing dbterm discards drafts.
+### Multiple drafts, read queries and favorites (Preview)
+
+Switching databases keeps separate SQL drafts in memory for each connection and database. Reconnect in the same session to resume typing. Closing dbterm discards drafts.
+
+- `F2` opens another draft (up to eight per target). Use `F3` / `Shift+F3` or click a tab to switch. `F4` closes the current tab after confirmation for a nonempty draft. Each tab owns its cursor, undo and selection. Results is a shared, bounded grid labeled with the originating tab.
+- Highlight a single read statement with Shift+arrows or a mouse drag and press `F6`. An empty selection never falls back to the rest of the draft. `Enter` still runs **all** of it.
+- `F7` explains the selection or one complete read draft. SQLite-family queries use `EXPLAIN QUERY PLAN`; other engines use `EXPLAIN`. It does not request `ANALYZE`. Try `SELECT * FROM orders WHERE customer_id = 201;` and inspect the chosen index.
+- `F8` saves the **whole** draft to local `favorites.json` or removes the same text. Favorites are plaintext like history, including literals and comments. Up to 50 per target, 64 KiB each. Recall with `Alt+Y` or `Ctrl+P`. Loading never runs the SQL: it reuses an exact match, fills an empty current tab or opens a new one. At the limit, close a tab first.
+
+F6 and F7 enforce the conservative single-statement policy shared with MCP (1 MiB in the editor). Use `SELECT`, `WITH … SELECT` or `VALUES`. Some otherwise valid queries are rejected. PostgreSQL uses a prepared query inside a read-only transaction. MySQL/MariaDB use read-only transactions. SQLite uses a read-only file or temporarily sets `query_only` on a pinned connection. Turso and D1 require the guard and actual read-only credentials. A SQL parser cannot guarantee that an invoked function has no side effects.
+
+### Query history and execution
 
 Successful queries are stored per connection. `Alt+Y` opens newest-first history; `Enter` loads one into Query and `Esc` or Backspace closes the list. Failed and canceled statements are not presented as successful history.
 
-PostgreSQL and MySQL history now distinguishes database and user names exactly. Older versions grouped names such as `Reports` and `reports`. If you have older entries, use `Alt+Y` → `End` → **Browse earlier history** to review them before loading a query. They stay out of the recent SQL palette. Mixed-case or space-padded names may need their pins and column widths set again.
+**Preview:** PostgreSQL and MySQL history distinguishes database and user names exactly. Older versions grouped names such as `Reports` and `reports`. If you have older entries, use `Alt+Y` → `End` → **Browse earlier history** to review them before loading a query. They stay out of the recent SQL palette. Mixed-case or space-padded names may need their pins and column widths set again.
 
 The full query editor can execute writes. A saved profile's **Read-Only Guard** blocks only obvious write-leading tokens; `WITH`, `EXPLAIN`, and `PRAGMA` are bypass classes and may still change data. Review destructive SQL carefully and use database-enforced read-only credentials or grants whenever writes must be impossible.
 
@@ -768,9 +974,12 @@ Table browsing uses bounded server-side pages. The fixed header stays visible wh
 - From the first data row, press Up to enter the selectable header row. Type a column name to jump, Left/Right to move, and Down or `Enter` to return to that column's data.
 - `Shift+C` on a header copies the complete column name.
 - `C` on data copies the complete cell value even when its display preview is shortened.
-- Double-click a data cell or press `Enter` to open **Row Inspector**. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. `P` / `N` steps through loaded rows without changing fields. `Esc` returns to the inspected cell.
-- `F` in the inspector switches between raw and indented JSON for valid text objects or arrays up to 16 KiB and 32 levels deep. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value, even in formatted view; `Shift+C` copies the column name. In the grid, right-click copies a value or header name.
+- Press `Enter` to open **Row Inspector**. Use `↑` and `↓` to choose a column, `Tab` to focus the scrollable value, and `[` / `]` to read a long value in byte ranges. The inspector distinguishes SQL NULL and empty text and displays BLOBs as hex. `C` copies the complete underlying value; `Shift+C` copies the column name. `Esc` returns to the grid.
+- **Preview:** double-click a data cell to inspect it. `P` / `N` steps through loaded rows without changing fields. `F` switches between raw and indented JSON for valid text objects or arrays up to 16 KiB and 32 levels deep. `C` copies the original even in formatted view. In the grid, right-click copies a value or header name.
 - `Space` toggles the current row selection. `Alt+A` selects every displayed row and `Alt+C` clears the selection.
+- **Preview:** `Ctrl+F` finds literal text in full loaded values, ignoring case. `n` / `N` repeat forward / backward with wraparound. Empty the search to clear it. `Esc` cancels a large search. To find rows outside the page, use a database filter.
+- **Preview:** mark one row, move to another and press `D`, or mark exactly two. Compare values in column order, including duplicate labels, then use `Enter` on a value to read or copy it. `[` / `]` page through long cells. A live BLOB appears in hex, 128 bytes at a time; `C` copies the original value.
+- **Preview:** `Y` previews the marked rows, or the current row, as JSON, CSV or Markdown. Use arrows then `Enter` to copy up to 1 MiB. JSON follows grid column order, uses strings for numbers and `null` for SQL NULL, and adds numbered suffixes to duplicate keys. CSV and Markdown print `NULL`; binary, NUL-containing and invalid UTF-8 values become hex. Use `Alt+E` for larger CSV exports.
 
 ### Filter
 
@@ -786,20 +995,24 @@ Inside Related Data, `V` searches exact values across same-named columns in othe
 
 ### Sort, page, and size
 
-- Press `S` on a data row or double-click a header to toggle sorting. Table results use server-side order; ad-hoc query results sort only the loaded rows.
+- Press `S` on a data row to toggle sorting. In the preview you can also double-click a header. Table results use server-side order; ad-hoc query results sort only the loaded rows.
 - `PgDn` or `]` loads the next page; `PgUp` or `[` loads the previous page. Home jumps to the first page. End counts rows matching the current filters and jumps to the last page; press Esc to cancel. The exact total appears on the last page.
-- Columns automatically fit each loaded page until you override them. On a data row, `A` saves the current fit. Short fields take less space; long fields stay bounded so neighboring columns remain reachable.
+- In v0.13.0, press `A` on a data row to fit the columns to the loaded page. **Preview:** columns fit each page automatically until you override them. `A` saves the current fit.
 - `+` and `-` resize the selected column.
 - `Ctrl++` and `Ctrl+-`, or the terminal-safe `>` and `<`, resize all columns.
-- `0` or `Ctrl+0` clears the current table's remembered widths and restores automatic sizing.
+- `0` or `Ctrl+0` clears the current table's remembered widths, restoring automatic sizing in the preview.
 - `Alt++` and `Alt+-` step through 50, 100, 250, 500, 1,000, and safe-maximum preview sizes. `Alt+0` toggles 100 rows and safe maximum.
 - `F5` refreshes the current table. `Ctrl+F5` refreshes schema objects and current data.
 
 The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cells, and approximately 2 MiB of estimated display data; safe maximum chooses the largest size that stays inside those ceilings. Column widths are persisted per connection/table/column. Table pins persist per database connection. Result row and header positions are remembered per table in the current connection.
 
+**Preview: Cloudflare D1.** If Cloudflare rejects a generated table page for exceeding its [50 MB response limit](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/), dbterm retries with 10 rows, then one row if needed. Paging continues at the smaller size. Change the preview setting to try a larger page again. Queries you enter in the SQL editor are never retried this way.
+
 ## Import SQL and export CSV
 
-`Alt+I` imports a trusted PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Profiles marked read-only cannot import. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
+`Alt+I` imports a trusted PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
+
+**Preview:** dbterm blocks imports on profiles marked read-only. In v0.13.0 the editor guard does not protect the import path.
 
 `Alt+E` exports one of three scopes:
 
@@ -809,9 +1022,13 @@ The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cell
 
 All-matching export writes CSV without loading rows into the TUI. The Turso and D1 HTTP drivers may still buffer the database response. Publication is atomic; cancellation or failure does not leave a completed-looking partial CSV.
 
+For an oversized D1 export, narrow the filter or export the current page. All-matching export uses one query so concurrent changes cannot introduce gaps between separate requests.
+
 ## Compare changes with Change Profiler
 
-Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **Incremental journal** to record committed row changes without copying existing rows, or **Snapshot comparison (full reads)** for the portable baseline workflow.
+Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **Incremental journal** to record committed row changes without copying existing rows, or **Snapshot comparison (full reads)** for the portable baseline workflow. [Try the SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/#walkthrough) with a disposable file.
+
+**Preview:** guarded profiles offer snapshot capture only. To compare backups without connecting, press `B` here, enter the earlier and later standalone images, and choose **Compare**. Use two SQLite images, or two DuckDB images in the optional build. A completed comparison is saved locally. `Enter` reopens it; `D` deletes the local report. See the [comparison procedure and limits](https://dbterm.shreyam1008.com.np/backup/#compare-images).
 
 1. Press `N`, name the checkpoint, choose its capture mode, and review the table plan.
 2. Use Space to toggle one table or `A` to explicitly include/exclude the whole database.
@@ -847,9 +1064,9 @@ The same backup engine serves instant TUI backups, durable Backup Center jobs, t
 Install only the native tools required by the databases and destinations you use:
 
 - PostgreSQL backup requires `pg_dump`; import, inspection, and restore can require `pg_restore` and `psql`.
-- MySQL/MariaDB backup requires `mysqldump`; import and restore require `mysql`.
+- MySQL/MariaDB backup uses `mysqldump`; import and restore use `mysql`. **Preview:** MariaDB dumps and restores prefer `mariadb-dump` and `mariadb` respectively. Install clients matched to your server.
 - SQLite snapshot backup and snapshot restore are built in. Restoring a streamed SQLite SQL dump requires `sqlite3`.
-- Turso/LibSQL logical export and Cloudflare D1 native export do not require those database command-line clients.
+- Turso/LibSQL logical export and Cloudflare D1 native export need no database CLI. Replaying recognized SQLite SQL locally requires `sqlite3`.
 - New backup-generation jobs require an absolute local or OS-mounted destination. Legacy `rclone://...` records remain visible, but new rclone generation and remote retention fail closed.
 - SFTP push/pull is built into dbterm; it requires a dedicated unencrypted private key and a pinned SHA-256 server host-key fingerprint, not an external `scp` command.
 - A `rclone://remote/path` copy source requires `rclone` in the backup agent account's `PATH`. rclone push is not supported.
@@ -934,6 +1151,10 @@ Desktop/user mode requires no administrator access and starts at login. Server/s
 Inspection unwraps at most three gzip, Zstandard, single-entry ZIP, or age layers in private OS temporary files, with a 1 GiB decoded limit per layer by default. It recognizes a dbterm bundle, validates its internal manifest and database payload, lists included file sets, identifies the database format from content, checks SHA-256 history when available, and warns about misleading extensions. Increase **Max Decoded GiB** only for a trusted larger artifact and provide enough temporary disk space.
 
 Restore is preview-first and always requires explicit consent. The detected engine must match the saved target. Merge is the default; clean restore is a separate destructive choice and requires the exact database name or normalized SQLite path. Bundle file sets are restored only when each label is explicitly mapped to an absolute target; database-only restore is the default, existing files are preserved unless overwrite is selected, and independent count/byte limits apply. Valid SQL can still perform any server-side action allowed to the selected database account, so restore only trusted files.
+
+**Preview: review a recovery point.** Press `Alt+K` → `I`. Scroll the inspection with the arrow keys or `PgUp`/`PgDn`, then `Tab` to **Restore…** for a supported format. Choose a writable, isolated target. Tab to the target text to scroll a long path. Choose **Review Restore** and read the plan. `Enter` on the explanation never starts a restore. Tab to **Restore now** to approve or press `Esc` to back out. During execution, `Esc` requests cancellation. Check the outcome before retrying: the database can finish before the request or before bundled files are published.
+
+**Turso and D1 recovery.** A dump identified as `sqlite_sql` can be tested in a separate local SQLite file. Tamor can reject ordinary D1 exports as ambiguous; the preview recognizes D1's leading `PRAGMA defer_foreign_keys=TRUE;` with a schema or data body. It rejects downloads with literal NUL bytes that `sqlite3` cannot replay. To locate affected source text, use `instr(column, char(0)) > 0`. A D1 export may already have rounded large integers or changed text mixing literal `\n` or `\r` with real line breaks. Compare values with the source even when the checksum and database checks pass. See the [illustrated recovery drill](https://dbterm.shreyam1008.com.np/backup/#tour-recovery).
 
 Generate one age X25519 identity with `dbterm backup keygen`, store it separately from encrypted backups, and place only the public recipient in unattended jobs. Before relying on it, run `dbterm backup keycheck --identity <identity.txt> --recipient <age1...>`; the command proves the pair with a disposable in-memory encrypt/decrypt challenge and does not create or modify a backup.
 
@@ -1082,6 +1303,8 @@ Common `help`, `version`, `info`, `update`, and `remove` aliases are accepted, b
 
 ### Backup CLI
 
+**Preview:** `dbterm backup compare` requires a source build. Use `dbterm backup --help` to check the commands in your installed version.
+
 ```text
 dbterm backup list|jobs [--json]
 dbterm backup create --connection <id|name> --destination <absolute-local-or-mounted-folder>
@@ -1116,6 +1339,7 @@ dbterm backup copy prune [--dry-run|--yes] <copy-id|name>
 dbterm backup copy delete --yes <copy-id|name>
 dbterm backup prune --yes <job-id|name>
 dbterm backup inspect [--identity key.txt] [--max-decoded-gib N] [--json] <file>
+dbterm backup compare [--identity key.txt] [--max-decoded-gib N] [--json | --rows] <before-image> <after-image>
 dbterm backup restore --connection <id|name> [--identity key.txt]
   [--mode merge|clean] [--stop-on-error=true|false]
   [--single-transaction=true|false] [--max-decoded-gib N]
@@ -1237,10 +1461,10 @@ Read the startup notice and `dbterm --info`. dbterm preserves the unreadable ori
 
 - dbterm has no hosted database proxy, remote MCP endpoint, OAuth service, or autonomous agent service.
 - Connection and SMTP secrets remain local but are stored as private plaintext files/catalog fields so the app and unattended agent can use them. Use dedicated, revocable, least-privilege credentials.
-- MCP database execution uses a separate read-only policy. In Query, **Read-Only Guard** checks only the first token. `WITH`, `EXPLAIN`, and `PRAGMA` can have side effects. Guarded SQLite connections also open the main file read-only. Use database-enforced read-only credentials or grants for servers.
+- MCP database execution uses a separate read-only policy. In Query, **Read-Only Guard** checks only the first token. `WITH`, `EXPLAIN`, and `PRAGMA` can have side effects. Use database-enforced read-only credentials or grants for servers. **Preview:** guarded SQLite connections also open the main file read-only.
 - SQL import and restore can perform changes allowed by the target database account. Content detection and command guards do not make untrusted SQL safe.
 - Change Profiler reports differences, not an authenticated writer identity.
-- Turso/D1 backup artifacts are inspectable, but direct restore targets in this release are PostgreSQL, MySQL/MariaDB, and local SQLite.
+- Direct restore targets are PostgreSQL, MySQL/MariaDB and local SQLite. Turso and D1 exports must be recognized as SQLite SQL to replay locally. There is no hosted write-back.
 - The TUI prioritizes bounded previews and keyboard workflows. Use a desktop workbench when you need visual modeling, broad driver ecosystems, or GUI-heavy administration.
 
 Report vulnerabilities privately through the repository's [security advisory flow](https://github.com/shreyam1008/dbterm/security/advisories/new). Remove credentials, SQL data, paths, tokens, and encryption identities from diagnostics.
@@ -1375,10 +1599,11 @@ The practical protection states are:
 | Database | Generation format | Restore boundary |
 | --- | --- | --- |
 | PostgreSQL | One-database `pg_dump` custom archive | Guarded restore through PostgreSQL client tools |
-| MySQL / MariaDB | One-database SQL from `mysqldump` | Guarded SQL restore through MySQL client tools |
+| MySQL / MariaDB | One-database SQL from `mysqldump` or `mariadb-dump` (Preview) | Guarded SQL restore through native client tools |
 | SQLite | Consistent database snapshot | Guarded staged snapshot or SQL restore |
-| Turso / LibSQL | Single-transaction SQLite-compatible SQL | Inspectable and restorable into an isolated SQLite target; dbterm does not orchestrate a write back to the hosted service |
-| Cloudflare D1 | Cloudflare native SQL export API | Inspectable and restorable into an isolated SQLite target; dbterm does not orchestrate a write back to D1 |
+| Turso / LibSQL | Single-transaction SQLite-compatible SQL | Recognized SQL → isolated SQLite target with `sqlite3` |
+| Cloudflare D1 | Cloudflare native SQL export API | Recognized SQL → isolated SQLite target with `sqlite3`; [check source values](#turso-and-cloudflare-d1-recovery-drill) |
+| DuckDB (Preview, optional Linux build) | Native copy under a reader lock, verified by reopening it | No automated restore; open a separate copy with a compatible DuckDB reader |
 
 The saved database connection may point to another machine or cloud service.
 The machine running dbterm owns generation and initially publishes to an
@@ -1402,12 +1627,40 @@ recording objects so a restore cannot create an orphan recorder.
   InnoDB snapshot while normal writes continue, but schema-changing statements
   such as `ALTER`, `DROP`, or `TRUNCATE` should not run during the dump.
 - SQLite uses `VACUUM INTO` for a consistent snapshot.
+- **Preview after v0.13.0:** MariaDB detection uses the source server version for backup and the staged dump header for restore. Prefer `mariadb-dump` / `mariadb` for MariaDB, `mysqldump` / `mysql` for MySQL. Compatibility fallback happens only during tool discovery. A failed restore is never automatically retried with another client. Use compatible client versions, especially for the MariaDB sandbox header. Dumps use TCP, `utf8mb4` and hex BLOBs.
+- **Preview:** DuckDB copies the same locked file descriptor it validated. Close writers and let the originating engine checkpoint any `.wal` first. Verification checks that the native engine can reopen the staged image, not that every block has been read.
 - Turso/LibSQL reads schema and rows in one transaction. Virtual/FTS tables are
   refused because exporting their shadow tables independently can produce an
-  unrestorable artifact.
+  unrestorable artifact. **Preview:** the exporter distinguishes BLOBs from
+  text and keeps integer and REAL literals distinct. Text with embedded NULs
+  or malformed UTF-8 is written as `CAST(X'…' AS TEXT)` so a replay into a
+  fresh UTF-8 SQLite database can recover its bytes. The HTTP driver can
+  buffer a whole table response; service size limits still apply.
 - D1 uses Cloudflare's export API and streams the returned download into private
   staging. Cloudflare may temporarily make the database unavailable while its
-  native export runs.
+  native export runs. The [50 MB query-result limit](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/)
+  applies to checkpoint reads and all-matching CSV, but exempts native exports.
+  **Preview:** dbterm warns about native export fidelity during generation,
+  in the completion manifest and during inspection and restore review. An
+  empty or ambiguous export fails verification before publication. The
+  download also stops if a literal NUL byte makes the SQL unreplayable.
+
+## Compare two backups without restoring (Preview)
+
+`Alt+W` → `B` compares two SQLite database images, or two DuckDB images in the optional Linux build. Enter the older image first and the newer one second. The optional age identity file must unlock both encrypted inputs. The terminal saves a report in Change Profiler. Reopen it to inspect changed values or press `D` to remove it.
+
+```bash
+dbterm backup compare before.sqlite3 after.sqlite3
+dbterm backup compare --json before.sqlite3.gz after.sqlite3.zst
+dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.sqlite3.zst.age
+```
+
+The CLI uses a temporary catalog. `--json` returns totals, source evidence and table summaries (`"tables":[]` when unchanged). `--rows` writes that summary first, then one JSON object per changed row, with typed before/after values. Read `kind`, `type` and `null` alongside `text`: the text `0x61` could represent a string or a binary byte. Check the exit status before accepting the stream as complete. A consumer closing the pipe early causes a nonzero exit and the CLI cleans up its private report. Files are identified by SHA-256 of the input artifacts. Hashes establish which files were read, not who created them.
+
+- Use sealed, **standalone** images. SQLite sidecars or a DuckDB `.wal` can indicate missing data. Close the source cleanly or create a proper backup instead of removing sidecars. Mixed engines and SQL dumps are rejected.
+- Compression, age and database images inside dbterm bundles use the existing inspection and private staging paths. Application files are not part of the diff. Each decoded layer defaults to a 1 GiB limit; set `--max-decoded-gib N` for larger inputs. Allow local space for both staged images, a full baseline, report and temporary indexes. Saved reports hold changed values in plaintext even if inputs were encrypted.
+- Every table is read. Stable keys pair rows; keyless rows match by complete value and duplicate count because `VACUUM INTO` can renumber implicit rowids. A keyless edit appears as a deletion and an insertion. Table and column changes are separate from changes to rows. This is not a complete catalog diff of permissions, indexes, functions or triggers.
+- For PostgreSQL, MySQL/MariaDB, Turso and D1, start a **live snapshot checkpoint** before the operation. A backup comparison never executes a dump. Verify recoverability separately by restoring a trusted backup into an isolated compatible target.
 
 ## Normal setup
 
@@ -1853,7 +2106,8 @@ defaults are three attempts, a two-second initial delay, and a one-minute cap.
 There is no byte-range or chunk-resume protocol in the current implementation;
 a retry repeats or safely reconciles its own artifact.
 
-When no new artifacts are missing, the scan is a successful no-op. If
+When all matching artifacts are already present and pass re-verification,
+the scan is a successful no-op. If
 `--expected-freshness` is configured, the run records a warning when no producer
 artifact exists or the newest one is too old.
 
@@ -2165,8 +2419,8 @@ dbterm backup logs --lines 200
 ## Inspect and restore
 
 Inspection detects age, gzip, Zstandard, and single-entry ZIP wrappers, then
-identifies PostgreSQL custom/tar/plain SQL, MySQL SQL, SQLite database/SQL, or a
-dbterm bundle from bytes rather than the filename. An adjacent sidecar, when
+identifies PostgreSQL custom/tar/plain SQL, MySQL SQL, SQLite database/SQL,
+DuckDB images or a dbterm bundle from bytes rather than the filename. An adjacent sidecar, when
 present, must match size, SHA-256, engine/format, encryption, and wrappers that
 can be observed from the bytes.
 
@@ -2179,6 +2433,98 @@ dbterm backup inspect --max-decoded-gib 8 ./large-backup.zst
 Inspection unwraps at most three compression/encryption layers. Each decoded
 layer defaults to a 1 GiB limit and uses private temporary files instead of
 loading the artifact into memory.
+
+**Preview:** In Backup Center (`Alt+K`), press `I` to inspect a file. Use
+`↑`/`↓` or `PgUp`/`PgDn` to read the details and `Tab` to reach the actions.
+**Restore…** appears only for a supported, unlocked format. The tool name
+describes the client required, not whether it is installed. In the destination
+form, tab to the target text and scroll to read a long path. Choose **Review
+Restore**, check the target, mode, file mappings and warnings, then tab to
+**Restore now** to approve. `Enter` on the review text does not give consent.
+`Esc` backs out before execution; during execution it requests cancellation.
+Read the final outcome: the database may already have finished, even if
+publication of selected files was interrupted.
+
+### Turso and Cloudflare D1 recovery drill
+
+Use a **separate, writable SQLite connection** named `orders-check` pointing
+at a disposable path that does not exist yet, for example `orders-check.sqlite3`.
+Use **Save Only** in the preview connection form. Do not create a zero-byte
+placeholder. Install `sqlite3` on the machine doing the restore.
+Neither hosted service is a restore target.
+
+1. Inspect a trusted dump. Look for `sqlite_sql`, engine `sqlite` and tool
+   `sqlite3`. For a bundle, check its database payload. The preview lists
+   the source service separately when a manifest names it. A sidecar
+   identifying the original service does not establish a SQL dialect.
+2. Preview the plan without `--yes`. The command intentionally exits with a
+   consent error before writing. Check the **absolute target path**, then
+   approve only the isolated drill.
+
+```bash
+dbterm backup inspect ./orders-d1.sql.gz
+dbterm backup restore --connection orders-check ./orders-d1.sql.gz
+dbterm backup restore --connection orders-check --yes ./orders-d1.sql.gz
+```
+
+3. Run the first two checks on the restored file. Expect `ok` and **no rows**
+   respectively. Adapt the last query to your schema and run it on both the
+   source and the restored file. Use a stable sample recorded at backup time:
+   a live source may have changed since the export.
+
+```sql
+PRAGMA integrity_check;
+PRAGMA foreign_key_check;
+SELECT CAST(id AS TEXT), CAST(total AS TEXT), typeof(total), typeof(note), hex(note)
+FROM orders ORDER BY id LIMIT 20;
+```
+
+**Why compare values?** SHA-256 verifies the bytes received. SQLite checks
+database structure and relationships. Both checks can pass when a native D1
+export has already rounded a large integer or changed text containing literal
+`\n` or `\r` alongside real line breaks. Casting integers to text on the server
+avoids a second round of rounding during verification. Check critical IDs,
+amounts, row counts and representative text before relying on the export.
+See the upstream [integer report](https://github.com/cloudflare/workers-sdk/issues/15378)
+and [line-break report](https://github.com/cloudflare/workers-sdk/issues/9042).
+
+**Version differences:** v0.13.0 Tamor can replay SQLite SQL it recognizes,
+including Turso dumps, but can classify an ordinary D1 dump as `generic_sql`
+or report that its manifest disagrees. The preview also recognizes a leading
+`PRAGMA defer_foreign_keys=TRUE;` followed by `CREATE TABLE`, `CREATE VIEW`
+or `INSERT INTO`. Inspection checks the first 256 KiB of decoded SQL for
+signatures, not the entire script for validity. A header alone, conflicting
+markers or generic SQL do not qualify. Keep the original and its sidecar
+together; never edit either to force detection.
+
+**Literal NUL in D1 text.** A local D1 export included the zero byte from
+`'left'||char(0)||'right'` literally inside the SQL string. `sqlite3` stopped
+before replaying it. The preview checks the **whole download** for this
+problem, including bytes beyond the signature prefix. It also checks existing
+SQLite SQL during inspection, after decoding wrappers. Copy verification
+checks raw SQL directly; for wrapped copies, inspect the decoded artifact.
+Hex BLOB literals such as `X'00FF'`, SQL expressions using `char(0)` and
+Turso's `CAST(X'…' AS TEXT)` do not contain literal zero bytes.
+
+An older raw D1 or Turso dump can match its SHA-256 and still fail format
+verification. Copy runs stop at that point, even if the destination already
+has it, so newer files may be waiting. SFTP retention also stops if it
+encounters an unreplayable dump with its manifest; local retention checks
+identity and hashes, not SQL. Pause the affected jobs and preserve the
+flagged artifact and sidecar together outside the scanned directories for
+manual review. Rerun the copy and verify the newest recovery point before
+resuming the schedule. Do not strip bytes or rewrite the sidecar.
+
+If you see this error, check relevant text columns on the source. For example:
+
+```sql
+SELECT CAST(id AS TEXT), instr(note, char(0)) AS first_nul
+FROM orders
+WHERE typeof(note) = 'text' AND instr(note, char(0)) > 0;
+```
+
+Use `hex(note)` on a small affected value to see the bytes on both sides of
+the zero. Ordinary text display can truncate the value. See [SQLite's NUL guidance](https://sqlite.org/nulinstr.html).
 
 ### Inspecting or restoring a recorded copy
 
@@ -2231,10 +2577,11 @@ dbterm backup restore \
   ./backup-file
 ```
 
-PostgreSQL clean restore is opt-in. MySQL warns that non-transactional or
-already-applied statements may remain if its client fails. SQLite database-file
-restore requires clean mode, uses a verified staging database, and preserves a
-pre-restore copy.
+PostgreSQL clean restore is opt-in. MySQL/MariaDB transaction boundaries come
+from the dump, so earlier statements may remain if the client fails. SQLite
+database images require clean mode. SQLite SQL always stops at the first
+client error. Both SQLite paths check a private staged database before
+atomic replacement and preserve a pre-restore snapshot of an existing target.
 
 A dbterm bundle restores its database only by default. Select each desired file
 set explicitly and map it to a new isolated root:
@@ -2483,8 +2830,9 @@ The journal has at most one entry per touched key, and the report writer keeps o
 | SQLite | Transactional row triggers; writer transactions establish Start/Stop boundaries. Schema version and exact source objects are checked. Recording survives closing dbterm. | Requires stable indexed keys. Virtual tables and partial/expression/custom-collation unique indexes are rejected. Schema changes invalidate coverage. Replacement conflicts are handled even with recursive triggers disabled. Tables with application triggers recheck their touched keys at Stop. |
 | Turso/libSQL | Uses the SQLite SQL-journal route, subject to server capabilities and permissions. | Hosted Turso was not exercised in this review; Start must succeed with the actual service. |
 | PostgreSQL | Transactional row triggers and a gate drain in-flight writers at Start/Stop. A retained connection holds `SHARE UPDATE EXCLUSIVE` locks to prevent capture gaps from schema/trigger changes. | Keep dbterm's connection open. Requires at least two pool connections. Locks block DDL, `TRUNCATE`, and autovacuum/ANALYZE on tracked tables until Stop/discard. Repeatable-read/serializable writers may need transaction retries at boundaries. Requires an immediately enforced unique identity; partitions, inheritance and row-level security are unsupported. |
-| MySQL | Transactional row triggers and a gate drain in-flight writers; a retained metadata transaction protects table/trigger definitions. | Keep dbterm's connection open; at least two pool connections are needed. InnoDB only. DDL/`TRUNCATE` wait until Stop/discard. Cascading foreign-key writes are rejected because MySQL does not fire row triggers for them. Tested against official MySQL 8.4; MariaDB compatibility is not established. |
+| MySQL / MariaDB | Transactional row triggers and a gate drain in-flight writers; a retained metadata transaction protects table/trigger definitions. | Keep dbterm's connection open; at least two pool connections are needed. InnoDB only. DDL/`TRUNCATE` wait until Stop/discard. Cascading foreign-key writes are rejected because MySQL does not fire row triggers for them. Tested against MySQL 8.4.11 and, with the development metadata fixes, MariaDB 11.8.6. |
 | Cloudflare D1 | Snapshot comparison only. | No supported incremental SQL-journal adapter. |
+| DuckDB (Preview) | Snapshot comparison only, optional Linux build. | Disconnect before an external writer updates the file. Reopen the same target once the writer closes. |
 
 Installation permissions are engine-specific: SQLite needs writable schema access, PostgreSQL needs schema/table/trigger/function privileges, and MySQL needs table/trigger privileges and any server-required routine permissions. Installation failure is visible; dbterm does not silently switch to a full scan. A read-only connection defaults to snapshot mode.
 
@@ -2518,7 +2866,7 @@ The report is the authoritative journal diff. Ordinary Results-cell highlighting
 
 ## Snapshot comparison
 
-Choose **Snapshot comparison (full reads)** for read-only connections, unsupported schemas/engines, or schema-change comparisons. This mode installs no source objects and remains compatible with existing saved anchors.
+Choose **Snapshot comparison (full reads)** for read-only connections, unsupported schemas/engines, or schema-change comparisons. This mode installs no source objects and remains compatible with existing saved anchors. In the development build, guarded profiles only offer this mode for new captures.
 
 1. Preflight discovers tables, stable keys and inexpensive size/row estimates. Risky tables begin excluded; `A` explicitly includes the whole database.
 2. Capture streams the selected tables into the private local store. Stable key/row hashes and adaptively compressed exact before-values form the baseline.
@@ -2526,7 +2874,23 @@ Choose **Snapshot comparison (full reads)** for read-only connections, unsupport
 
 PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a transaction, and D1 is best-effort. Capture and every comparison still read all selected rows. Progress shows phase, table, rows, bytes, elapsed time and estimates when available. SQLite estimates use existing statistics or indexed rowid ranges rather than a preliminary full `COUNT(*)`.
 
+**SQLite, Turso and D1 value identity (Preview).** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds. Generated Turso and D1 reads protect large integers and text before JSON transport. The SQL editor uses native driver results, so a query there can still round a D1 integer or convert a timestamp.
+
+**Upgrades.** The local catalog records encoding 1 for new SQLite and DuckDB snapshots and 2 for Turso and D1. Existing unversioned SQLite-family checkpoints keep their original driver conversions. The new build cannot recover precision already lost in an older report. In particular, it skips legacy D1 integer highlights at or beyond ±2^53, where distinct IDs can share a JSON number. Start a fresh snapshot to get the new comparisons. Finish it with a build that understands its encoding.
+
+**Remote limits.** D1 reads each selected table independently. Avoid concurrent writes when comparing related tables. At [D1's 100-column limit](https://developers.cloudflare.com/d1/platform/limits/), a table without a stable declared key cannot fit an extra rowid in the result. The review marks it keyless; if included, it compares complete rows and duplicate counts. An edit then appears as a deletion and an insertion.
+
+Both remote clients can buffer a table response. D1 [limits query results to 50 MB](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/); encoding can increase response size. A table preview can retry with smaller pages, but separate D1 requests cannot share a snapshot. If a table exceeds the limit during a scan or Stop, the checkpoint stays active and keeps the last completed report. Retry when the table fits, exclude it from a new checkpoint, or use D1's native backup export, which is exempt from this query-result limit.
+
+**DuckDB preview upgrades.** If an early development build saved a checkpoint without an encoding version, scanning it marks it failed and keeps its baseline and any prior report. Create a new anchor. Older builds converted some values differently, so comparing across those formats could report changes to untouched rows.
+
 An older SQLite anchor that used a nullable declared primary key is marked failed while preserving its baseline and last report. Start a new anchor with corrected row identity; deleting the old anchor later removes its local data.
+
+## Backup pairs (Preview)
+
+`Alt+W` → `B` reads two independent SQLite images or, in a DuckDB build, two DuckDB images. Each pair has its own identity and file digests. It cannot be resumed against a live connection. An interrupted pair is marked failed on reopening the catalog; delete that local record and rerun the comparison. The same catalog lock protects snapshot capture, comparison and crash recovery across terminal processes. Wait for an active operation to finish before opening the catalog in a second terminal.
+
+Implicit SQLite rowids may change during backup. These comparisons therefore use full-row matching with duplicate counts when a stable key is unavailable. Memory use can grow with the number of distinct keyless rows. See [backup comparison](https://dbterm.shreyam1008.com.np/backup/#compare-images) for the CLI and file requirements.
 
 ## Browsing the report
 
@@ -2542,6 +2906,183 @@ Native replication feeds could avoid source triggers and retained schema guards,
 - [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) supplies restore bookmarks rather than row-change events.
 
 Snapshot comparison remains the compatibility fallback and a correctness oracle for incremental diff tests.
+
+---
+
+# Choosing a terminal database explorer: dbterm, Harlequin, LazySQL, rainfrog and DBX
+
+13 December 2026 · Development build after [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0) · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
+
+For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
+
+## Workflow comparison
+
+This is a comparison of documented workflows, not an exhaustive list of plugins. “Not identified” means we did not find an equivalent in the cited materials. A query export, a scheduled full backup, a structural schema diff and a row-level net-change report answer different questions. No points for editing records: the dbterm grid is deliberately read-only.
+
+| Task | dbterm, including source previews | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
+| --- | --- | --- | --- | --- | --- |
+| Interface | Terminal, CLI, local MCP | Terminal SQL IDE | Terminal, Vim bindings | Rust TUI, modal editing and mouse | Desktop/web, CLI, MCP |
+| Database coverage | PostgreSQL, MySQL/MariaDB, SQLite, Turso, D1; optional Linux DuckDB | DuckDB and SQLite bundled; Python adapters including Postgres, MySQL and ODBC | Includes MySQL, PostgreSQL, MSSQL, SQLite and ClickHouse | PostgreSQL tier 1; MySQL, SQLite, Redshift and DuckDB tier 2; Oracle tier 3 | Includes SQL Server, Oracle, DuckDB, D1, Redis, MongoDB, search and vector stores |
+| Find data | Server database picker, expandable columns, pins, palette, typed filters | Catalog, file picker, S3 and adapter-specific metadata | Database tree, filter, pins, table and metadata tabs | Schema switching, table filter and preview | Searchable pinned schema tree, file preview, full-text search |
+| Relationships | Parent and child traversal, composite keys, Backspace to original filtered page and cell | Catalog depends on adapter | Foreign Key Jump and reverse filtered jump | Schema and table preview | Foreign-key metadata and visual schema tools |
+| Editor | Local completion and templates; preview: eight independent drafts, selected read, non-ANALYZE plan | Buffers, selection, cancellation, transaction control, file workflows | SQL editor, tabs, query preview | Vim-style editing, SQL/schema/path completion | CodeMirror, selected SQL, formatting, diagnostics, SQL files |
+| Reuse | Target-specific history; preview: persistent favorites; drafts in memory | History and buffer recovery | Query history and multiple connections | Session history and favorites | Persistent history, snippets, restored tabs |
+| Inspect and share | Paged values, raw/pretty JSON, filtered CSV; preview: loaded-text search, two-row diff, JSON/CSV/Markdown copy | Result viewer and adapter exports | JSON viewer, range and marked-row copy in several formats, full query CSV | Clipboard, CSV export documented as blocking | Virtual grid, details, filters and multiple export formats |
+| Before and after | Snapshot checkpoints, keyed journals with consent; preview: direct same-engine SQLite or DuckDB image pairs | Equivalent report not identified | Equivalent report not identified | Equivalent report not identified | Cross-connection schema diff; equivalent checkpoint row report not identified |
+| Recovery | Native agent, full artifacts, age, manifests, local/SFTP transfers, rclone pull, guarded restore | Query export | Table and query export | Result export | Background MySQL, PostgreSQL and openGauss SQL backups |
+
+**Sources:** [Harlequin README](https://github.com/tconbeer/harlequin/blob/v2.18.0/README.md), [editor actions](https://github.com/tconbeer/harlequin/blob/v2.18.0/src/harlequin/app.py), [adapters](https://harlequin.sh/docs/adapters), [LazySQL README and keymap](https://github.com/jorgerojas26/lazysql/blob/v0.7.0/README.md), [rainfrog features, support tiers and keys](https://github.com/achristmascarl/rainfrog/blob/v0.4.7/README.md), [DBX overview](https://github.com/t8y2/dbx#readme) and [background backup worker](https://github.com/t8y2/dbx/blob/main/docs/background-database-backups.md). DBX documentation follows its main branch. The DBX executable measurements below use 0.4.148. Harlequin and rainfrog were researched, not timed.
+
+**Open gaps:** full Vim editing, SQL formatting and diagnostics, opening SQL files in a buffer, a broader driver ecosystem, integrated SSH tunnels, analytical file preview, diagrams, multiple simultaneous result sets and full arbitrary-query exports. Loading another saved query must not discard draft state. Exporting the displayed page must not silently replay arbitrary editor SQL. Additional database adapters need real-engine coverage for metadata, precise values, backup, verification, checkpoint identity and recovery before promotion.
+
+## Measurements
+
+Linux amd64, Core Ultra 7 270K Plus, VTE 0.84.0, DejaVu Sans Mono 10. Local warm runs; the VTE and grid numbers include the value-preservation changes in `850df1b`. The MCP timings predate the final UI and review fixes. These are not promises for remote hosts or benchmarks of every client. The synthetic SQLite fixture has a million orders, a 97-column table and 100 multiline documents. Its main-file SHA-256 was `b3aa5b2152c8a05a028eb8c67a56c12b6cfb71ef48dd20b0abc2ecf99514a6ef` before and after.
+
+| Terminal, default layout | 80×24 visible rows / median ms | 120×34 visible rows / median ms |
+| --- | ---: | ---: |
+| dbterm Tamor | 4 / 33.385 | 11 / 67.420 |
+| dbterm development | 12 / 16.722 | 24 / 16.573 |
+| LazySQL 0.7.0 | 4 / 16.766 | 9 / 31.999 |
+
+Each key requests a 100-row page. Wait for its caption and **every expected visible ID** in VTE's text buffer. Pages 2–20, drop the first transition. This includes terminal scheduling; one frame should not be interpreted as a SQL latency. More visible rows also mean more terminal bytes.
+
+The Go benchmark for SQLite query and grid construction, without terminal drawing, measured 0.287 ms first page, 0.323 ms indexed filter, 4.400 ms uncached wide page and 0.852 ms documents (median of three batches of ten, one CPU). This includes the zero-row column check used to prevent automatic date parsing.
+
+| 100 rows, median ms | dbterm MCP persistent | DBX MCP persistent | dbterm MCP fresh | DBX CLI fresh |
+| --- | ---: | ---: | ---: | ---: |
+| First page | 2.237 | 6.840 | 14.543 | 10.577 |
+| OFFSET 900000 | 44.714 | 60.119 | 74.284 | 67.244 |
+| Indexed group 33 | 2.343 | 6.986 | 14.782 | 10.890 |
+
+Persistent: initialize once, alternate client order, one warm-up and 30 pairs per query. Time request through response line before client parsing. Fresh: one warm-up and 15 pairs with process launch, initialization as applicable, parsing and shutdown. DBX CLI started faster on all three. Persistent results favored dbterm here, but the deep-offset order reversed on an earlier run. This does not time desktop rendering. Compare every result against Python SQLite, including order. Use the actual native DBX CLI package, not a desktop executable with the same name.
+
+**Search:** `BenchmarkLoadedDocumentSearch` searches a 9,699,328-byte document for absent `shipment`. Three batches of four iterations, one CPU, Go 1.27.5: median 137.81 ms with the original case-insensitive regexp, 16.39 ms with a streaming Unicode simple-fold prefix matcher, zero allocations per timed literal scan. Input and matcher setup excluded. Above 512 KiB of values, the UI hands off immutable string references to a cancellable worker. This avoids duplicating a document to lowercase it. The grid still has row limits rather than a hard memory ceiling.
+
+### Reproduction
+
+Run from a source checkout with Go 1.27.5, SQLite, Python 3 with GTK 3 and VTE bindings, and an isolated display. Use an empty working directory for output and isolated peer profiles. Configure DBX's `sqlite` profile to point only at the fixture. See [terminal harness](https://github.com/shreyam1008/dbterm/blob/main/scripts/compare-terminal-paging.py), [MCP harness](https://github.com/shreyam1008/dbterm/blob/main/scripts/compare-read-only-mcp.py) and [fixture generator](https://github.com/shreyam1008/dbterm/blob/main/scripts/large-result-fixture.py).
+
+```sh
+go build -trimpath -ldflags="-s -w" -o "$OUT/dbterm" ./cmd/dbterm
+python3 scripts/large-result-fixture.py sqlite | sqlite3 "$OUT/orders.db"
+python3 scripts/compare-terminal-paging.py "$OUT/orders.db" "$TAMOR" "$OUT/dbterm" --lazysql "$LAZYSQL"
+python3 scripts/compare-read-only-mcp.py "$OUT/orders.db" "$OUT/dbterm" "$DBX_MCP" "$DBX_DATA" --dbx-cli "$DBX_CLI"
+DBTERM_PERF_ENGINE=sqlite DBTERM_PERF_DSN="file:$OUT/orders.db?mode=ro" go test ./internal/ui -run '^$' -bench '^BenchmarkLargeResults$/browse/(first|filter_index|wide_uncached|documents)$' -benchtime=10x -count=3 -cpu=1
+go test ./internal/ui -run '^$' -bench '^BenchmarkLoadedDocumentSearch' -benchtime=4x -count=3 -cpu=1
+```
+
+## Backup and checkpoint validation
+
+- Two SQLite images, 100,000 invoices with integer primary keys 0–99,999, one client, Unicode notes, `balance_cents = 12564 + id`. In the later image set balances to zero where `id % 1000 = 0`. Three `backup compare --rows` runs found exactly 100 updates with the expected IDs, column and before/after values; hashes unchanged, no leftover staging files. Process times 2.77, 2.76 and 2.79 s; median peak RSS 151,552 KiB (maximum 151,688 KiB). This includes private staging and the disposable comparison store.
+- Synthetic retail journey: two inserts, seventeen updates and two deletes in an image comparison; 21 changed rows streamed. Identical compressed snapshot: no changed rows. Guarded live checkpoint: one insert, two updates and one delete. Reopened a saved report and inspected fields. Tests cover encrypted/compressed images, keyless duplicate counts, unstable rowids, empty baselines, cancellation, sidecars and concurrent catalog recovery.
+- [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/): used separate profiles in 120×34 VTE with the checksum-verified v0.13.0 Linux amd64 download and `3931e16`. Both opened a new practice file, pinned `tasks`, created `before.sqlite3`, recorded the two statements, showed `todo` → `done`, removed the journal and created `after.sqlite3`. Checked SQLite integrity, row contents and both manifest hashes in each run. The preview CLI read each pair: one summary, one inserted task (4), one updated task (1, `status` only), unchanged file hashes and empty staging. In the preview TUI, `Alt+W` → `B` reproduced the checkpoint from the two backups. Reopening the saved report showed the same values.
+- Real server journals over a million pre-existing rows: PostgreSQL 19 Start/Stop 27.58/8.10 ms (one event), MySQL 8.4.11 127.26/22.04 ms and MariaDB 11.8.6 138.08/8.48 ms (three changes). Single sparse runs with consent to install source objects. Full snapshot capture reads all rows and is a different workload.
+- MariaDB returned SQL NULL for `generation_expression` and a different nullable-default representation. Normalize these metadata differences while retaining object ownership proofs. Verified the native dump → inspect → restore path, including `नेपाल` over a forwarded TCP port. A second restore client must never automatically replay a failed restore.
+- DuckDB: real Linux amd64 engine, standalone files, schemas/views, composite foreign keys, decimal and nested changes, reopened checkpoint, locked backup, scheduled job, compressed image comparison, writer contention and WAL rejection. Retain a separate open-file-description reader lock: on Linux, closing an unrelated descriptor can release process-scoped file locks. Copy from the exact locked descriptor. Keep the optional CGO build separate: one stripped build was about 101 MB versus 24 MB for the standard binary. No arm64 runtime claim, MCP or automated restore.
+- The local libSQL checks are not hosted Turso or Cloudflare D1 coverage. Direct comparison only supports database images. Replaying SQL dumps would require trust, execution and target isolation. For other formats use a live checkpoint and a separate isolated recovery drill. A net diff does not identify writers or supply point-in-time restore.
+
+### Many small tables: measure the time to a visible report
+
+Each SQLite file had 100 tables named `tbl0000` through `tbl0099`, each with `(id INTEGER PRIMARY KEY, status TEXT)` and one row. ID 1 changed from `todo` to `done` in every table. In an isolated 120×34 VTE session (DejaVu Sans Mono 11), open `Alt+W` → `B` from the Dashboard, paste both paths and time **Enter on Compare** until `Changed Tables` and `status: todo → done` appear. Repeat three times in the same session. Compare the saved data separately from the screen timing.
+
+| Path | Three runs (ms) | Median (ms) |
+| --- | --- | ---: |
+| TUI, `3931e16` | 6,104 / 10,216 / 9,654 | 9,654 |
+| TUI, coalesced progress (`b5ccc51`) | 87 / 81 / 82 | 82 |
+| TUI, coalesced progress with elapsed clock | 87 / 84 / 87 | 87 |
+| CLI, `3931e16`, fresh `backup compare --rows` process | 82 / 91 / 82 | 82 |
+
+The old worker waited for the terminal while holding a catalog transaction. The three runs showed 355–480 distinct progress states. The new worker keeps one latest sample. A separate timer allows at most one pending redraw per operation, at least 100 ms apart. When checking or decrypting a file produces no new samples, the elapsed clock still updates about once a second. A fast comparison goes straight to the report. This measures a rendering bottleneck on a many-table fixture, not a faster database scan. CLI time includes process startup and JSONL output; the TUI saves a persistent report.
+
+All three builds used byte-identical inputs. Checked every saved table name, ID, changed column and before/after value, both SHA-256 digests, catalog integrity and empty staging. A 60×16 run with 1,000 tables kept both paths visible at confirmation and saved 1,000 correct updates. Cancelling during comparison of 4,000 tables at 80×24 left the catalog and staging empty. In a shorter 1,500-table run the operation finished before cancellation took effect; the complete report remained available with all 1,500 changes.
+
+At 40×12, tabbing to Compare originally scrolled both names and the local-storage notice out of view. After tightening the form and progress display, repeated the 4,000-table run to completion at that size. Checked both filenames, local-save and no-restore notices, table position, percentage, elapsed time and cancel key, then opened a changed row, inspected the full cell and reopened the saved report. Verified all 4,000 changes independently in the catalog. Long paths still scroll within their fields.
+
+Follow-up: recorded the actual terminal stream during `Esc` at 40×12. The first visible line was only “requested”; the top of the modal was off-screen. The shorter acknowledgement fits with both borders. Cancellation left all ten catalog tables empty. A subsequent completion recorded all 4,000 `status` updates and both file hashes. The narrow report now keeps both filename beginnings and the paging keys. A simulated resize from 120×34 to 40×12 while reading a cell reproduced a clipped `Esc` action. Refit the open row and cell views on draw.
+
+### Turso and D1: verify the fields, not just totals
+
+The original test produced the right row counts on both clients: one insert, one update and one delete. Checking the actual update exposed missing data. The seven changes were BLOB `X'61'` → text `'a'`, `X'FF'` → `X'FE'`, empty BLOB → empty text, a space → `T` in a timestamp, `9007199254740992` → `9007199254740993`, integer `42` → REAL `42.0` and `hello` → `नेपाल`. Using both `'1'` and `X'31'` as keys also caused a duplicate baseline identity.
+
+| Changed columns recovered | Before, SQLite-backed HTTP simulation | Typed HTTP simulation | Local engine runtime |
+| --- | ---: | ---: | ---: |
+| D1 raw client | 2/7 | 7/7 | 7/7, Miniflare 5.20261208.1 / workerd 1.20261208.1 |
+| Turso Hrana client | 3/7 | 7/7 | 7/7, libSQL `sqld` 0.24.32 |
+
+The simulation served `cfd1` raw rows and libSQL `/v2/pipeline` from SQLite 3.46.1 in `mode=ro` with `query_only` on. A separate writer changed the fixture. The second pass used a loopback bridge from the D1 raw response format to Miniflare's D1 binding, and the real libSQL HTTP server. These tests cover the clients and local engines, not hosted credentials, quotas, replicas or Cloudflare's native export service.
+
+- Preserve storage classes in generated reads before timestamp conversion or JSON number rounding. Escape text resembling a transport tag. Keep finite REALs numeric: decimal conversion can round adjacent values. Reading malformed `FF` → `FE` text initially failed on `sqld` and silently reported zero updates on D1. Protecting the original bytes before JSON serialization recovered both values. All 65,536 two-byte TEXT combinations round-tripped through the D1 expression on SQLite 3.46.1.
+- A reviewer asked about negative zero. In an untyped column, the local D1 binding turned `-0.0` into JSON `0`: a change from `-0.0` to `0.0` disappeared. SQLite compares them equal, but the profiler hashes their different IEEE 754 bits. For D1 REAL zero only, use [D1's math functions](https://developers.cloudflare.com/d1/sql-api/sql-statements/#supported-sqlite-extensions) to distinguish `atan2(-0.0,-1)` from `atan2(0.0,-1)` before transport. Both runtime tests then preserved signed zero, the smallest positive and negative subnormals and literal text `z`, and the report showed one update. This cannot recover a sign already discarded by SQLite's column affinity.
+- A 100-column table with a stable key worked. Without one, workerd rejected `SELECT rowid,*` with “too many columns in result set.” Full-row matching now reports exactly one deletion when one of two duplicate rows is removed. For 100 64-byte column names and a 64-byte table name, short internal aliases brought the longest observed page query from 94,115 to 64,293 bytes. With the signed-zero check it measured 68,983 bytes, below [D1's 100,000-byte SQL limit](https://developers.cloudflare.com/d1/platform/limits/). The trace showed one header probe before page one and none on page two. Refresh and all-matching export read the current schema.
+- Reopened unversioned catalogs written by the actual v0.13.0 profiler via a Go overlay. Each engine reported zero changes on rescan and three updates after the fixture edit; all four composite-key highlight states matched. New Turso/D1 checkpoints use encoding 2. Tested signed integer limits, large implicit rowids, NULL, NUL, mixed keys, adjacent REALs, infinities, typed filters, forward/reverse relationships, End and both CSV scopes. Keep the indexed column bare and reconstruct typed keys on the parameter side.
+- A volatile view could run `random()` separately for the tag and the exported value when SQLite flattened the query. `LIMIT -1 OFFSET 0` retains the whole export and evaluates the value once. A Turso logical dump replayed into an isolated SQLite database passed integrity and foreign-key checks, including malformed text, Unicode, BLOBs, integer limits, subnormal and adjacent REALs. Use 17 significant digits: SQLite 3.46.1 parsed the shorter `4.24364083789963e-147` as an adjacent double.
+
+#### D1: three different size limits
+
+1. **Statement size** depends on identifiers and predicates as well as the projection. The wide-table measurement above is a fixture, not a guarantee for arbitrary schemas. `EXPLAIN QUERY PLAN` still used the composite and mixed-key indexes.
+2. **Value size.** A reviewer spotted that hex plus a tag takes 2,000,001 bytes for a 1,000,000-byte value. Local workerd accepted that expression, but SQLite with `SQLITE_LIMIT_LENGTH=2000000` rejected it. Pass multiline ASCII directly and check NUL separately because `GLOB` stops there. For non-ASCII or NUL-containing text and for BLOBs, use tagged hex below 1,000,000 bytes and tagged raw bytes at or above that threshold. Decode long hex parameters in two parts *before* concatenating. The constrained SQLite test passed through 1,999,971 bytes. The workerd bridge separately verified 1.0–1.1 MB values, predicates, End, page and all-matching CSV, and malformed-text changes. The same review identified a missing BLOB label on untyped SQLite cells; both table and editor regressions now pass.
+3. **Response size.** The bridge simulated [Cloudflare's 50 MB query-result rejection](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/) on a 52,801,350-byte serialized response from 30 large Unicode rows and one small row. A 100-row preview retried at 10 rows; the next page began at ID 11 and End reached ID 31. Full scans cannot share a snapshot across D1 requests. Reject an oversized table rather than stitch pages together. Failed Stop retained the active checkpoint and its previous update, all-matching CSV left no files, and Stop succeeded after the test writer removed the oversized rows. The bridge's JSON byte count is a simulation, not a measurement of Cloudflare's accounting.
+
+**Cost of exact values.** On SQLite 3.46.1, an eight-column orders fixture included binary data, integers above 2^53, REALs, timestamps and 5% Unicode notes. Before the signed-zero fix, median query and fetch time over eight alternating warm runs in Python went from 0.045 to 0.210 ms for 100 rows and from 10.59 to 37.30 ms for 20,000. Compact JSON grew from 10,870 to 11,653 bytes and from 2,459,765 to 2,565,871 bytes respectively. These are local SQL and serialization measurements, excluding HTTP, Go decoding and terminal drawing. Ordinary previews pay a small fixed cost; large scans can pay substantially more. Generated reads take that tradeoff so different IDs and cell types stay distinct. User-entered SQL goes directly to the driver.
+
+Run the maintained storage, transport and grid regressions without hosted access:
+
+```sh
+go test ./internal/database ./internal/d1sql ./internal/changeprofiler ./internal/ui ./internal/backup -run '^Test(D1|RemoteSQLite|LegacyRemoteSQLite|LogicalDump|Turso|SQLiteUntypedBlob|SQLiteTypedSnapshot|ResultFilterSQL)' -count=1
+```
+
+### Recovery drill: can we read the dump, and do its values match?
+
+Used the checksum-verified v0.13.0 binary and the preview with the `sqlite3` 3.46.1 client. Inputs were a preview Turso logical dump made against local `sqld`, real SQL generated by Miniflare 5.20261208.1's D1 exporter, and synthetic completion manifests with the measured size and SHA-256. Used a fresh SQLite target per case. These are local engine and client tests, **not** hosted export tests.
+
+| Test | Outcome |
+| --- | --- |
+| Replay the same Turso dump with both binaries | Both recovered Unicode, binary data, empty values, malformed and NUL text, integer limits and tested REAL values. This tests Tamor's reader, not the fidelity of its older exporter. |
+| Customers, orders, a view and foreign keys | Tamor treated the ordinary D1 export as generic SQL and rejected the `sqlite_sql` sidecar. The preview recognized it with and without the sidecar and through gzip. All three recovered `नेपाल`, `O'Brien`, `00FF`, empty BLOB, empty text and NULL. |
+| Add `WITHOUT ROWID` | Both recognized the file because this independently identifies SQLite. Recognition alone says nothing about fidelity. |
+| Header only, generic SQL, conflicting MySQL syntax, altered bytes, read-only target, hosted target, missing `--yes`, DuckDB restore | All eight stopped without creating a target. No files remained in temporary staging. |
+
+All six successful preview replays passed full `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Two included deliberate precision probes. Comparing `CAST(total AS TEXT)`, `typeof(total)` and `hex(note)` with the original values revealed losses **already in the native SQL**:
+
+- `9007199254740993` became `9007199254740992`.
+- `9223372036854775807` was emitted as `9223372036854776000`, then stored with SQLite type `real`.
+- In a note containing both literal `\n` and a newline, the export's `replace(…, '\n', char(10))` converted both into newlines.
+
+The [exporter source](https://github.com/cloudflare/workers-sdk/blob/e35c4a154ea16a96b47cb2e68a4930c1d833e81d/packages/miniflare/src/workers/d1/dumpSql.ts), [reported remote integer loss](https://github.com/cloudflare/workers-sdk/issues/15378#issuecomment-7116555484) and [mixed-line-break report](https://github.com/cloudflare/workers-sdk/issues/9042) explain why the preview warns during export, manifest creation, inspection and review. Do not reconstruct guessed values from the downloaded file or infer export fidelity from the separate typed query path.
+
+**Detection choices.** Rejected trusting a manifest alone or accepting every SQL-looking download. Look for the leading `PRAGMA defer_foreign_keys=TRUE;` and a recognized body in the decoded prefix. A view-only export was recognizable. The local exporter refused FTS5; dropping the last AUTOINCREMENT table left only the header and `DELETE FROM sqlite_sequence`, which cannot initialize a fresh database. Empty or ambiguous payloads fail before publication. Tests also exercise a TLS download fixture, raw recovery copies, compressed bundles, conflicting inner and outer source declarations and staged reinspection.
+
+Two independent reviews caught a valid multiline `delimiter` column and `engine =` expressions falsely classified as MySQL. Scanning individual lines or unquoted words was too broad. In the 256 KiB signature prefix, ignore quoted data and ordinary comments, keep executable MySQL directives, and check statement boundaries for commands such as `DELIMITER` and `COPY … FROM stdin`. Check `ENGINE=` after the closing parenthesis of a table definition. Replayed nine more local Miniflare exports, including multiline declarations, a `CHECK`, a view, a partial index, a trigger assigning `client_encoding`, a table called `stdin` and quoted SQL snippets. All nine passed SQLite integrity and foreign-key checks. Real MySQL table options, delimiter directives and PostgreSQL copy commands still blocked recognition in the conflicting fixtures.
+
+A follow-up Miniflare export contained `FROM (SELECT * FROM cars) charset WHERE engine = 'diesel'`. The alias `charset` and keyword `WHERE` looked like a MySQL character-set option. Requiring `DEFAULT` fixed the view but let `CHARSET utf8mb4 ENGINE=…` through. Instead, look for the no-equals option after a `CREATE TABLE` column list in the same statement. The SQLite view replayed and returned `diesel`; the mixed `CHARSET`, `CHARACTER SET`, `COMMENT` and `ROW_FORMAT` fixtures remained ambiguous. This is a bounded signature check, not a parser for arbitrary SQL.
+
+**Literal NUL.** Miniflare exported `'left'||char(0)||'right'` as an actual zero byte inside a quoted SQL string. `sqlite3 -batch -bail` failed. The source probe `instr(note,char(0))` returned 5 and `hex(note)` returned `6C656674007269676874`. A second fixture with five long rows first placed the zero at byte offset 280,482, beyond signature detection. Check the full download during streaming, and collect the same flag during existing checksum, decoding and staging passes. Both early and late zeros were refused in raw and gzip inspection and in unwrapped local and SFTP format checks. This check requires no extra full read. Keep hex-encoded BLOBs and Turso's encoded text valid. These exercises used local runtimes, not hosted accounts.
+
+**Terminal and cancellation.** At both 40×12 and 80×24 in VTE, opened `Alt+K` → `I`, verified that generic SQL and DuckDB had no restore action, scrolled the review, pressed `Enter` on the text without starting a restore, backed out, then explicitly approved a fresh SQLite replay. Tested repeated forward and reverse Tab navigation: `tview.Form` remembered the last button, so entering the actions must explicitly select the first or last according to direction. Checked values, source hashes and staging independently. For a SQLite image at 40×12, the basename was refused, the full target path was accepted and the pre-restore snapshot retained the old tasks while the target contained the new ones. The two gallery captures use the actual gzipped Miniflare export and a separate `/recovery` directory in an isolated mount namespace.
+
+The 40×12 consent test exposed a platform difference: Windows normalized away the fixture's trailing ASCII space, whereas Linux kept it. Check the absolute destination that the restore plan will use and reject the other spelling on each platform. Trimming the confirmation field would accept the wrong answer.
+
+Reproduced a separate reporting bug by canceling while a failed client's last diagnostic was flushed. Both the process wrapper and the restore dispatcher were replacing the real error with `context canceled`. Track whether cancellation actually stopped the client and retain the redacted error cause. If cancellation interrupts file publication after database success, report both outcomes. Reproduce the maintained cases with:
+
+```sh
+go test -race ./internal/backup ./internal/ui -run '^Test(D1|InspectDetectsSupportedPayloads|CreateNativeBackupCloudflareD1|VerifyNativeBackupRequires|StageCopyArtifactForInspectionLocal|ExecuteExternalRestore|RestoreClientFailure|BundleRestore|BackupInspection|RestoreReview|RestoreTarget)' -count=1
+```
+
+### Failures that changed the implementation
+
+- SQLite: the first comparison missed all six changed fields in a storage-class and timestamp fixture. Declared type alone could not identify a BLOB; driver conversion normalized date text and JSON encoding replaced invalid UTF-8. Preserve actual storage, use an expression that leaves timestamp text alone and record the snapshot encoding per anchor. A legacy baseline must still compare using its original rules. Results now match typed key hashes directly and read only the change kind and column list for highlighting.
+- SQLite query plans: `SELECT +id AS id, … ORDER BY id` sorted the entire table in a temporary B-tree. Ordering by `invoices.id` instead lets SQLite use the actual key. Nine alternating warm scans of the 100,000 invoices using Python and SQLite 3.46.1 measured 33.32 vs 25.19 ms median including iteration. The separate end-to-end comparison above previously measured 2.91 s. Regression tests check actual Go-driver plans for integer, composite temporal and unique keys.
+- Upgrades: both reviewers found missed legacy highlights on date keys and on a text column whose first visible value was a BLOB. Reproduced both with an old-format baseline; match the driver's original date parsing and declared type only for legacy keys. SQLite and DuckDB now record a snapshot version. Unmarked development DuckDB captures cannot be safely compared across the change in serialization; preserve their last report and require a new baseline. Never retire an unknown newer encoding.
+- DuckDB: the first build returned three of five changed fields. `to_json` alone rounded nested numbers and conflated JSON `null` with SQL NULL. Preserve nested JSON as raw strings before serialization, including UNION tags. Comparing a copied list against the native column also failed; use its displayed serialization for collection predicates. Tests cover grid, End, same-value search, filtered CSV and both directions of a UUID plus 34-digit decimal foreign key.
+- CLI: closing stdout terminated the original process via `SIGPIPE`, leaving a private report. Deliver the error to the comparison command so cleanup runs. A `?` in the temporary path also created a truncated catalog outside its private directory. Encode literal SQLite paths as file URLs. Rechecked closed stdout for text, JSON, and JSON Lines on both image engines, no-change JSON arrays, unsupported DuckDB staging paths, exact hashes and empty temporary directories.
+- Review: two static reviewers independently confirmed the locked-descriptor copy, unwrapped DuckDB verification, selected-query routing and editor-focus fixes. Follow-ups preserved JSON field order and clarified invalid staging paths. Retain real whitespace in filenames; treat an all-whitespace optional key field as empty. Catalog-wide serialization intentionally makes a second terminal wait or retry rather than recover a comparison still in progress.
+
+## Product boundaries and next steps
+
+The grid stays read-only. `Enter` in the existing editor runs the whole draft and can write on writable connections. Selection and plan actions use a separate single-read policy plus engine restrictions. Future write actions belong only on the roadmap: predefined reviewed scripts, target-specific explicit permission, visible parameters and execution evidence. No inline grid mutation.
+
+The screenshot source is `docs/screenshots.json`. Use disposable fictional data, verify keyboard paths, inspect every image for local paths and secrets, and retain original terminal dimensions. Regenerate the paired README section with `bun run site/scripts/readme-tour.mjs` and check `bun run verify` from `site`. The development tour is not evidence that a preview shipped. Review [Google's image guidance](https://developers.google.com/search/docs/appearance/google-images) and [image sitemap format](https://developers.google.com/search/docs/crawling-indexing/sitemaps/image-sitemaps) when changing asset URLs.
 
 ---
 

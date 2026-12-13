@@ -1,6 +1,6 @@
 # dbterm
 
-> Keyboard-first terminal database workbench and native backup agent for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1.
+> Keyboard-first terminal database explorer, SQL client and native backup agent for PostgreSQL, MySQL/MariaDB, SQLite, Turso and Cloudflare D1.
 
 dbterm is created and maintained by Shreyam Adhikari (`shreyam1008`). It is an MIT-licensed Go project distributed as one cross-platform binary. The canonical product origin is `https://dbterm.shreyam1008.com.np/` and the source of truth is `https://github.com/shreyam1008/dbterm`.
 
@@ -8,6 +8,8 @@ Important scope: backup supports all five database targets; restore currently su
 
 ## Documentation
 
+- [Visual feature tour](https://dbterm.shreyam1008.com.np/features/#quick-tour): Real terminal screenshots with keyboard shortcuts and development previews labeled separately from downloads.
+- [Terminal database explorer comparison](https://dbterm.shreyam1008.com.np/comparison.md): Compare Harlequin, LazySQL, rainfrog, DBX and dbterm by workflow, with measurement methods and limitations.
 - [Complete user guide](https://dbterm.shreyam1008.com.np/guide.md): Installation, connections, dashboard, workspace, SQL, results, relationships, Change Profiler, services, backup, settings, CLI, paths, security, and troubleshooting.
 - [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md): Full backup job, agent, storage, retention, encryption, notification, inspection, and restore reference.
 - [Local MCP server guide](https://dbterm.shreyam1008.com.np/agents.md): Agent setup, tools, scope controls, runtime flags, and read-only safety model.

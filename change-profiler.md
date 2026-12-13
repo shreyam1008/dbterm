@@ -13,8 +13,9 @@ The journal has at most one entry per touched key, and the report writer keeps o
 | SQLite | Transactional row triggers; writer transactions establish Start/Stop boundaries. Schema version and exact source objects are checked. Recording survives closing dbterm. | Requires stable indexed keys. Virtual tables and partial/expression/custom-collation unique indexes are rejected. Schema changes invalidate coverage. Replacement conflicts are handled even with recursive triggers disabled. Tables with application triggers recheck their touched keys at Stop. |
 | Turso/libSQL | Uses the SQLite SQL-journal route, subject to server capabilities and permissions. | Hosted Turso was not exercised in this review; Start must succeed with the actual service. |
 | PostgreSQL | Transactional row triggers and a gate drain in-flight writers at Start/Stop. A retained connection holds `SHARE UPDATE EXCLUSIVE` locks to prevent capture gaps from schema/trigger changes. | Keep dbterm's connection open. Requires at least two pool connections. Locks block DDL, `TRUNCATE`, and autovacuum/ANALYZE on tracked tables until Stop/discard. Repeatable-read/serializable writers may need transaction retries at boundaries. Requires an immediately enforced unique identity; partitions, inheritance and row-level security are unsupported. |
-| MySQL | Transactional row triggers and a gate drain in-flight writers; a retained metadata transaction protects table/trigger definitions. | Keep dbterm's connection open; at least two pool connections are needed. InnoDB only. DDL/`TRUNCATE` wait until Stop/discard. Cascading foreign-key writes are rejected because MySQL does not fire row triggers for them. Tested against official MySQL 8.4; MariaDB compatibility is not established. |
+| MySQL / MariaDB | Transactional row triggers and a gate drain in-flight writers; a retained metadata transaction protects table/trigger definitions. | Keep dbterm's connection open; at least two pool connections are needed. InnoDB only. DDL/`TRUNCATE` wait until Stop/discard. Cascading foreign-key writes are rejected because MySQL does not fire row triggers for them. Tested against MySQL 8.4.11 and, with the development metadata fixes, MariaDB 11.8.6. |
 | Cloudflare D1 | Snapshot comparison only. | No supported incremental SQL-journal adapter. |
+| DuckDB (Preview) | Snapshot comparison only, optional Linux build. | Disconnect before an external writer updates the file. Reopen the same target once the writer closes. |
 
 Installation permissions are engine-specific: SQLite needs writable schema access, PostgreSQL needs schema/table/trigger/function privileges, and MySQL needs table/trigger privileges and any server-required routine permissions. Installation failure is visible; dbterm does not silently switch to a full scan. A read-only connection defaults to snapshot mode.
 
@@ -48,7 +49,7 @@ The report is the authoritative journal diff. Ordinary Results-cell highlighting
 
 ## Snapshot comparison
 
-Choose **Snapshot comparison (full reads)** for read-only connections, unsupported schemas/engines, or schema-change comparisons. This mode installs no source objects and remains compatible with existing saved anchors.
+Choose **Snapshot comparison (full reads)** for read-only connections, unsupported schemas/engines, or schema-change comparisons. This mode installs no source objects and remains compatible with existing saved anchors. In the development build, guarded profiles only offer this mode for new captures.
 
 1. Preflight discovers tables, stable keys and inexpensive size/row estimates. Risky tables begin excluded; `A` explicitly includes the whole database.
 2. Capture streams the selected tables into the private local store. Stable key/row hashes and adaptively compressed exact before-values form the baseline.
@@ -56,7 +57,23 @@ Choose **Snapshot comparison (full reads)** for read-only connections, unsupport
 
 PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a transaction, and D1 is best-effort. Capture and every comparison still read all selected rows. Progress shows phase, table, rows, bytes, elapsed time and estimates when available. SQLite estimates use existing statistics or indexed rowid ranges rather than a preliminary full `COUNT(*)`.
 
+**SQLite, Turso and D1 value identity (Preview).** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds. Generated Turso and D1 reads protect large integers and text before JSON transport. The SQL editor uses native driver results, so a query there can still round a D1 integer or convert a timestamp.
+
+**Upgrades.** The local catalog records encoding 1 for new SQLite and DuckDB snapshots and 2 for Turso and D1. Existing unversioned SQLite-family checkpoints keep their original driver conversions. The new build cannot recover precision already lost in an older report. In particular, it skips legacy D1 integer highlights at or beyond ±2^53, where distinct IDs can share a JSON number. Start a fresh snapshot to get the new comparisons. Finish it with a build that understands its encoding.
+
+**Remote limits.** D1 reads each selected table independently. Avoid concurrent writes when comparing related tables. At [D1's 100-column limit](https://developers.cloudflare.com/d1/platform/limits/), a table without a stable declared key cannot fit an extra rowid in the result. The review marks it keyless; if included, it compares complete rows and duplicate counts. An edit then appears as a deletion and an insertion.
+
+Both remote clients can buffer a table response. D1 [limits query results to 50 MB](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/); encoding can increase response size. A table preview can retry with smaller pages, but separate D1 requests cannot share a snapshot. If a table exceeds the limit during a scan or Stop, the checkpoint stays active and keeps the last completed report. Retry when the table fits, exclude it from a new checkpoint, or use D1's native backup export, which is exempt from this query-result limit.
+
+**DuckDB preview upgrades.** If an early development build saved a checkpoint without an encoding version, scanning it marks it failed and keeps its baseline and any prior report. Create a new anchor. Older builds converted some values differently, so comparing across those formats could report changes to untouched rows.
+
 An older SQLite anchor that used a nullable declared primary key is marked failed while preserving its baseline and last report. Start a new anchor with corrected row identity; deleting the old anchor later removes its local data.
+
+## Backup pairs (Preview)
+
+`Alt+W` → `B` reads two independent SQLite images or, in a DuckDB build, two DuckDB images. Each pair has its own identity and file digests. It cannot be resumed against a live connection. An interrupted pair is marked failed on reopening the catalog; delete that local record and rerun the comparison. The same catalog lock protects snapshot capture, comparison and crash recovery across terminal processes. Wait for an active operation to finish before opening the catalog in a second terminal.
+
+Implicit SQLite rowids may change during backup. These comparisons therefore use full-row matching with duplicate counts when a stable key is unavailable. Memory use can grow with the number of distinct keyless rows. See [backup comparison](https://dbterm.shreyam1008.com.np/backup/#compare-images) for the CLI and file requirements.
 
 ## Browsing the report
 
