@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/d1sql"
 	"github.com/shreyam1008/dbterm/internal/database"
 )
 
@@ -60,6 +62,7 @@ type tableQuerySpec struct {
 	sortColumnName string
 	sortAsc        bool
 	filter         *resultValueFilter
+	pageProjection *tableProjection
 }
 
 type tableResultRequest struct {
@@ -68,6 +71,7 @@ type tableResultRequest struct {
 	pageLimit      int
 	hasColumnHint  bool
 	pageOffset     int
+	previousEnd    int
 	lastPage       bool
 	generation     uint64
 	selection      resultSelectionState
@@ -75,14 +79,15 @@ type tableResultRequest struct {
 }
 
 type tableResultSnapshot struct {
-	request     *tableResultRequest
-	results     *tview.Table
-	columnNames []string
-	rowCount    int
-	pageLimit   int
-	pageOffset  int
-	hasMore     bool
-	elapsed     time.Duration
+	request        *tableResultRequest
+	pageProjection *tableProjection
+	results        *tview.Table
+	columnNames    []string
+	rowCount       int
+	pageLimit      int
+	pageOffset     int
+	hasMore        bool
+	elapsed        time.Duration
 }
 
 type tableResultAsyncCallbacks struct {
@@ -130,6 +135,12 @@ func (a *App) prepareTableResultRequest() (*tableResultRequest, error) {
 
 	selectedTable := a.selectedTable
 	requestedLimit := a.effectiveResultLimit()
+	// Keep a reduced D1 page size through navigation, including refresh and
+	// Backspace. Changing the preview setting or table resets pageSize.
+	if a.dbType == config.CloudflareD1 && a.pageSize > 0 && a.pageSize < tablePreviewSteps[0] &&
+		(requestedLimit <= 0 || requestedLimit > a.pageSize) {
+		requestedLimit = a.pageSize
+	}
 	columnCount := 0
 	if selectedTable == a.activeTable && a.tableResultsActive {
 		columnCount = a.results.GetColumnCount()
@@ -276,12 +287,36 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 
 	// One extra row detects the end even when the final page is exactly full.
 	rows, columns, err := projection.page(ctx, request.db, query, args, limit+1, offset)
+	// Retry only a generated D1 preview rejected for its response size.
+	// Keep a single query per displayed page, including the lookahead row.
+	// Backward navigation ends at the old boundary; End uses the new size.
+	for _, smaller := range [...]int{10, 1} {
+		if !errors.Is(err, d1sql.ErrResultTooLarge) || request.dbType != config.CloudflareD1 || ctx.Err() != nil {
+			break
+		}
+		if smaller >= limit || (!request.lastPage && (request.pageOffset%smaller != 0 || request.previousEnd%smaller != 0)) {
+			continue
+		}
+		limit = smaller
+		switch {
+		case request.lastPage:
+			offset = lastResultPageOffset(total, limit)
+		case request.previousEnd > 0:
+			offset = request.previousEnd - limit
+		}
+		rows, columns, err = projection.page(ctx, request.db, query, args, limit+1, offset)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	pageLimit := resolvedResultLimit(request.requestedLimit, len(columns))
+	if request.dbType == config.CloudflareD1 {
+		// The remote projection resolved the exact column count before the
+		// query. Do not expand a successful retry back to the rejected size.
+		pageLimit = min(pageLimit, limit)
+	}
 	pageOffset := offset
 	if request.lastPage {
 		pageOffset = lastResultPageOffset(total, pageLimit)
@@ -303,11 +338,11 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 	}
 
 	results := newResultTable()
-	rowCount, hasMore, err := populateTableWithLimit(results, rows, pageLimit, request.dbType, projection.types)
+	rowCount, hasMore, err := populateTableWithLimit(results, rows, pageLimit, request.dbType, projection)
 	if err != nil {
 		return nil, err
 	}
-	return &tableResultSnapshot{
+	snapshot := &tableResultSnapshot{
 		request:     request,
 		results:     results,
 		columnNames: columns,
@@ -316,21 +351,31 @@ func fetchTableResultSnapshot(ctx context.Context, request *tableResultRequest) 
 		pageOffset:  pageOffset,
 		hasMore:     hasMore,
 		elapsed:     time.Since(request.startedAt),
-	}, nil
+	}
+	if request.dbType.IsRemoteSQLite() {
+		// Avoid a second HTTP round trip on every subsequent page.
+		snapshot.pageProjection = &projection
+	}
+	return snapshot, nil
 }
 
 // Project outside the generated page so native sorting, scalar filters and
 // limits precede conversion. Never describe or wrap arbitrary editor SQL.
 type tableProjection struct {
-	columns     string
-	types       []string
-	filterTypes map[string]string
+	columns      string
+	types        []string
+	filterTypes  map[string]string
+	remoteQuery  func(string) string
+	remoteEngine config.DBType
 }
 
 func (s tableQuerySpec) projection(ctx context.Context) (tableProjection, error) {
+	if s.pageProjection != nil {
+		return *s.pageProjection, nil
+	}
 	switch s.dbType {
-	case config.SQLite:
-		return describeSQLiteTable(ctx, s.db, s.selectedTable)
+	case config.SQLite, config.Turso, config.CloudflareD1:
+		return describeSQLiteTable(ctx, s.db, s.dbType, s.selectedTable)
 	case config.DuckDB:
 		return describeDuckTable(ctx, s.db, s.selectedTable)
 	default:
@@ -338,10 +383,9 @@ func (s tableQuerySpec) projection(ctx context.Context) (tableProjection, error)
 	}
 }
 
-func describeSQLiteTable(ctx context.Context, db *sql.DB, table string) (tableProjection, error) {
-	// modernc parses DATE/TIMESTAMP text as time.Time even without _texttotime.
-	// Suppress that conversion only where needed, keeping original spelling
-	// for copying, foreign keys and lookup against storage-class snapshots.
+func describeSQLiteTable(ctx context.Context, db *sql.DB, engine config.DBType, table string) (tableProjection, error) {
+	// Local SQLite reports declared types. libSQL and D1 may only return
+	// headers, so project all remote columns regardless of driver metadata.
 	rows, err := db.QueryContext(ctx, "SELECT * FROM "+quoteIdentifier(config.SQLite, table)+" LIMIT 0")
 	if err != nil {
 		return tableProjection{}, err
@@ -350,6 +394,9 @@ func describeSQLiteTable(ctx context.Context, db *sql.DB, table string) (tablePr
 	fields, err := rows.ColumnTypes()
 	if err != nil {
 		return tableProjection{}, err
+	}
+	if len(fields) == 0 {
+		return tableProjection{}, fmt.Errorf("no visible columns in %s", table)
 	}
 	types := make([]string, len(fields))
 	var temporal bool
@@ -360,13 +407,19 @@ func describeSQLiteTable(ctx context.Context, db *sql.DB, table string) (tablePr
 			temporal = true
 		}
 	}
+	if engine.IsRemoteSQLite() {
+		names, err := rows.Columns()
+		if err != nil {
+			return tableProjection{}, err
+		}
+		return tableProjection{types: types, remoteEngine: engine, remoteQuery: database.RemoteSQLiteProjection(engine, names)}, nil
+	}
 	if !temporal {
 		return tableProjection{types: types}, nil
 	}
 	columns := make([]string, len(fields))
 	for i, field := range fields {
-		name := quoteIdentifier(config.SQLite, field.Name())
-		columns[i] = "+dbterm_page." + name + " AS " + name
+		columns[i] = database.SQLiteValueSQL(engine, "s", field.Name()) + " AS " + quoteIdentifier(engine, field.Name())
 	}
 	return tableProjection{columns: strings.Join(columns, ", "), types: types}, nil
 }
@@ -399,10 +452,23 @@ func describeDuckTable(ctx context.Context, db *sql.DB, table string) (tableProj
 }
 
 func (p tableProjection) apply(query string) string {
+	if p.remoteQuery != nil {
+		return p.remoteQuery(query)
+	}
 	if p.columns == "" {
 		return query
 	}
-	return "SELECT " + p.columns + " FROM (" + query + ") AS dbterm_page"
+	return "SELECT " + p.columns + " FROM (" + query + ") AS s"
+}
+
+func (p tableProjection) scan(rows *sql.Rows, pointers, values []any) error {
+	if err := rows.Scan(pointers...); err != nil {
+		return err
+	}
+	if p.remoteQuery != nil {
+		return database.DecodeRemoteSQLiteValues(p.remoteEngine, values)
+	}
+	return nil
 }
 
 func (p tableProjection) page(ctx context.Context, db *sql.DB, base string, args []any, limit, offset int) (*sql.Rows, []string, error) {
@@ -432,6 +498,7 @@ func (a *App) applyTableResultSnapshot(snapshot *tableResultSnapshot) bool {
 		a.resultColumnSearch = ""
 	}
 	a.publishGrid(snapshot.results)
+	a.pageProjection = snapshot.pageProjection
 	a.pageSize = snapshot.pageLimit
 	a.pageOffset = snapshot.pageOffset
 	a.totalRowCount = -1
@@ -592,7 +659,7 @@ func (a *App) nextPage() {
 	if a.totalRowCount >= 0 && a.pageOffset+limit >= a.totalRowCount {
 		return
 	}
-	a.loadResultPageAsync(a.pageOffset+limit, "next page")
+	a.loadResultPageAsync(a.pageOffset+limit, 0, "next page")
 }
 
 // prevPage goes back one page of results.
@@ -601,7 +668,7 @@ func (a *App) prevPage() {
 	if !a.isTableResultActive() || limit <= 0 || a.pageOffset <= 0 {
 		return
 	}
-	a.loadResultPageAsync(max(0, a.pageOffset-limit), "previous page")
+	a.loadResultPageAsync(max(0, a.pageOffset-limit), a.pageOffset, "previous page")
 }
 
 // firstPage jumps to the first page.
@@ -609,7 +676,7 @@ func (a *App) firstPage() {
 	if !a.isTableResultActive() || a.pageOffset == 0 {
 		return
 	}
-	a.loadResultPageAsync(0, "first page")
+	a.loadResultPageAsync(0, 0, "first page")
 }
 
 // lastPage jumps to the last page.

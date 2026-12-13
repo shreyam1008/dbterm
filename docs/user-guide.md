@@ -311,6 +311,8 @@ Inside Related Data, `V` searches exact values across same-named columns in othe
 
 The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cells, and approximately 2 MiB of estimated display data; safe maximum chooses the largest size that stays inside those ceilings. Column widths are persisted per connection/table/column. Table pins persist per database connection. Result row and header positions are remembered per table in the current connection.
 
+**D1 preview:** If Cloudflare rejects a generated table page for exceeding its [50 MB response limit](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/), dbterm retries with 10 rows, then one row if needed. Paging continues at the smaller size. Change the preview setting to try a larger page again. Queries you enter in the SQL editor are never retried this way.
+
 ## Import SQL and export CSV
 
 `Alt+I` imports a trusted PostgreSQL or MySQL SQL dump into the active connection. Dashboard `I` performs the same operation for the highlighted saved connection. Profiles marked read-only cannot import. Import streams client output, supports stop-on-error behavior, has a 30-minute operation timeout, and can be canceled with `Esc` or `Ctrl+C`. SQLite, Turso, and D1 do not use this SQL-import screen.
@@ -322,6 +324,8 @@ The default preview is 100 rows. Rendering is bounded to 1,000 rows, 12,000 cell
 - Every table row matching the active filters and sort.
 
 All-matching export writes CSV without loading rows into the TUI. The Turso and D1 HTTP drivers may still buffer the database response. Publication is atomic; cancellation or failure does not leave a completed-looking partial CSV.
+
+For an oversized D1 export, narrow the filter or export the current page. All-matching export uses one query so concurrent changes cannot introduce gaps between separate requests.
 
 ## Compare changes with Change Profiler
 

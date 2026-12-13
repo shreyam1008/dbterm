@@ -104,7 +104,7 @@ func inspectTable(ctx context.Context, db Queryer, engine config.DBType, name st
 	if plan.EstimatedBytes >= largeTableBytes {
 		plan.Risks = append(plan.Risks, RiskLargeBytes)
 	}
-	if (engine == config.Turso || engine == config.CloudflareD1) && plan.EstimatedRows == 0 && plan.EstimatedBytes == 0 {
+	if engine.IsRemoteSQLite() && plan.EstimatedRows == 0 && plan.EstimatedBytes == 0 {
 		plan.Risks = append(plan.Risks, RiskUnknownSize)
 	}
 	return plan, nil
@@ -279,7 +279,9 @@ func inspectSQLiteTable(ctx context.Context, db Queryer, engine config.DBType, t
 		}
 		if len(unique) > 0 {
 			plan.KeyKind, plan.KeyColumns = KeyUnique, unique
-		} else {
+		} else if engine != config.CloudflareD1 || len(plan.Columns) < 100 {
+			// D1 rejects a 101st result column. A full-width table with no
+			// stable key must use full-row matching, including duplicates.
 			var createSQL sql.NullString
 			if err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&createSQL); err == nil &&
 				!strings.Contains(strings.ToUpper(createSQL.String), "WITHOUT ROWID") && sqliteRowIDAlias(plan.Columns) != "" && !hasColumn(plan.Columns, "__dbterm_rowid") {

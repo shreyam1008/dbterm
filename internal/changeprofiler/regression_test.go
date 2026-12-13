@@ -371,23 +371,25 @@ func TestSQLiteTypedSnapshotKeepsIndexOrder(t *testing.T) {
 		t.Fatalf("plans: %+v, %v", plans, err)
 	}
 	for _, plan := range plans {
-		query := snapshotQuery(Anchor{Engine: config.SQLite, snapshotVersion: typedSnapshotVersion}, plan)
-		rows, err := source.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for rows.Next() {
-			var id, parent, unused int
-			var detail string
-			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+		for _, engine := range []config.DBType{config.SQLite, config.Turso, config.CloudflareD1} {
+			query := snapshotQuery(Anchor{Engine: engine, snapshotVersion: snapshotVersionFor(engine)}, plan)
+			rows, err := source.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(detail, "TEMP B-TREE") {
-				t.Errorf("snapshot sorts the entire table: %s (%s)", query, detail)
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(detail, "TEMP B-TREE") {
+					t.Errorf("snapshot sorts the entire table: %s (%s)", query, detail)
+				}
 			}
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

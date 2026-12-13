@@ -33,13 +33,13 @@ func resultRowBackground(row int) tcell.Color {
 // populateTable fills the tview.Table with rows from a sql.Rows result set.
 // Returns the number of data rows (excluding header).
 func populateTable(results *tview.Table, rows *sql.Rows) (int, error) {
-	rowCount, _, err := populateTableWithLimit(results, rows, -1, "", nil)
+	rowCount, _, err := populateTableWithLimit(results, rows, -1, "", tableProjection{})
 	return rowCount, err
 }
 
 // populateTableWithLimit streams rows directly into the table.
 // maxRows <= 0 means no explicit row cap.
-func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, engine config.DBType, databaseTypes []string) (int, bool, error) {
+func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, engine config.DBType, projection tableProjection) (int, bool, error) {
 	columnNames, err := rows.Columns()
 	if err != nil {
 		return 0, false, fmt.Errorf("could not read columns: %w", err)
@@ -55,6 +55,7 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, e
 	}
 
 	results.Clear()
+	databaseTypes := projection.types
 	if databaseTypes == nil {
 		databaseTypes = resultDatabaseTypes(rows, len(columnNames))
 	} else if len(databaseTypes) != len(columnNames) {
@@ -96,13 +97,13 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, e
 			break
 		}
 
-		if err := rows.Scan(valuePtrs...); err != nil {
+		if err := projection.scan(rows, valuePtrs, values); err != nil {
 			return 0, false, fmt.Errorf("row %d scan error: %w", rowIndex+1, err)
 		}
 
 		for c, val := range values {
 			typ := databaseTypes[c]
-			if _, bytes := val.([]byte); bytes && engine == config.SQLite {
+			if _, bytes := val.([]byte); bytes && engine.IsSQLiteFamily() {
 				// SQLite stores BLOBs even in columns declared as TEXT.
 				typ = "BLOB"
 			}

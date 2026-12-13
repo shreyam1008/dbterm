@@ -17,6 +17,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+	"github.com/shreyam1008/dbterm/internal/d1sql"
 	"github.com/shreyam1008/dbterm/internal/privatefile"
 )
 
@@ -481,7 +482,13 @@ func (plan resultExportPlan) csvProducer() resultExportCSVProducer {
 				return 0, err
 			}
 			query, _, args := plan.source.sql(projection.filterTypes)
-			return streamAllMatchingResultCSV(ctx, writer, plan.source.db, projection.apply(query), args, progress)
+			if plan.source.dbType.IsRemoteSQLite() {
+				// As on a page, OFFSET prevents SQLite from flattening the
+				// subquery. Evaluate a volatile view value once, not separately
+				// for the storage-class tag and its payload. -1 means all rows.
+				query += " LIMIT -1 OFFSET 0"
+			}
+			return projection.streamAllMatchingResultCSV(ctx, writer, plan.source.db, query, args, progress)
 		}
 	}
 	return func(ctx context.Context, writer *csv.Writer, progress func(int)) (int, error) {
@@ -512,11 +519,14 @@ func writeResultExportSnapshotCSV(ctx context.Context, writer *csv.Writer, snaps
 	return len(snapshot.rows), nil
 }
 
-func streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql.DB, query string, args []any, progress func(int)) (int, error) {
+func (p tableProjection) streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql.DB, query string, args []any, progress func(int)) (int, error) {
 	if db == nil || strings.TrimSpace(query) == "" {
 		return 0, fmt.Errorf("table export query is unavailable")
 	}
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, p.apply(query), args...)
+	if errors.Is(err, d1sql.ErrResultTooLarge) {
+		return 0, fmt.Errorf("%w; narrow the filter or export the current page", err)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("query matching rows: %w", err)
 	}
@@ -546,7 +556,7 @@ func streamAllMatchingResultCSV(ctx context.Context, writer *csv.Writer, db *sql
 		if err := ctx.Err(); err != nil {
 			return rowCount, err
 		}
-		if err := rows.Scan(valuePointers...); err != nil {
+		if err := p.scan(rows, valuePointers, values); err != nil {
 			return rowCount, fmt.Errorf("scan CSV row %d: %w", rowCount+1, err)
 		}
 		for index, value := range values {

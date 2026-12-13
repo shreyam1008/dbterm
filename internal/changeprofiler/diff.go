@@ -41,7 +41,7 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 	if anchor.Status != StatusActive {
 		return Anchor{}, fmt.Errorf("anchor %q is %s, not active", anchor.Name, anchor.Status)
 	}
-	if anchor.snapshotVersion != 0 && anchor.snapshotVersion != typedSnapshotVersion {
+	if anchor.snapshotVersion != 0 && anchor.snapshotVersion != snapshotVersionFor(anchor.Engine) {
 		return Anchor{}, fmt.Errorf("anchor %q uses unsupported snapshot encoding %d; use a compatible dbterm build", anchor.Name, anchor.snapshotVersion)
 	}
 	if anchor.Engine == config.DuckDB && anchor.snapshotVersion == 0 {
@@ -94,7 +94,7 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 	for _, table := range excluded {
 		delete(currentByName, table)
 	}
-	if anchor.Engine == config.SQLite || anchor.Engine == config.Turso || anchor.Engine == config.CloudflareD1 {
+	if anchor.Engine.IsSQLiteFamily() {
 		for _, baseline := range baselinePlans {
 			if current, exists := currentByName[baseline.Name]; exists && legacySQLiteIdentityNeedsRecapture(baseline, current) {
 				incompatible := fmt.Errorf("anchor %q uses a legacy primary-key identity for table %q that permits NULL values and cannot be upgraded safely. This anchor is marked failed; its baseline and previous report are preserved. Create a new anchor to capture a fresh baseline", anchor.Name, baseline.Name)
@@ -337,7 +337,7 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses()); err != nil {
+		if err := anchor.scanSnapshotValues(rows, pointers, values); err != nil {
 			return err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)

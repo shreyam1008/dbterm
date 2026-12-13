@@ -59,7 +59,11 @@ func (a *App) applyProfilerHighlightsToResults(table string) {
 			if !ref.isNull {
 				values[i][j] = ref.rawValue
 			}
-			if types[j] == "" {
+			if a.pageProjection != nil && col < len(a.pageProjection.types) {
+				// Legacy remote keys used driver metadata. An HTTP column can
+				// be untyped even if the first cell is displayed as a BLOB.
+				types[j] = a.pageProjection.types[col]
+			} else if types[j] == "" {
 				types[j] = ref.databaseType
 			}
 		}

@@ -135,12 +135,13 @@ type App struct {
 	resultExportCancel    context.CancelFunc
 
 	// Pagination state
-	pageOffset              int           // current OFFSET for paginated table browsing
-	pageSize                int           // actual rows shown per page after safety limits
-	totalRowCount           int           // exact when this read reaches the end; -1 otherwise
-	resultGeneration        atomic.Uint64 // invalidates async result metadata updates
-	sqlCompletionGeneration atomic.Uint64 // invalidates async autocomplete metadata
-	sidebarSearchGeneration atomic.Uint64 // debounces lazy metadata while type-ahead changes
+	pageProjection          *tableProjection // immutable shape of the currently displayed remote page
+	pageOffset              int              // current OFFSET for paginated table browsing
+	pageSize                int              // actual rows shown per page after safety limits
+	totalRowCount           int              // exact when this read reaches the end; -1 otherwise
+	resultGeneration        atomic.Uint64    // invalidates async result metadata updates
+	sqlCompletionGeneration atomic.Uint64    // invalidates async autocomplete metadata
+	sidebarSearchGeneration atomic.Uint64    // debounces lazy metadata while type-ahead changes
 	resultNavStack          []resultNavigationState
 
 	// Layout components for scaling
@@ -741,7 +742,11 @@ func (a *App) setResultLimit(limit int) {
 			},
 			onSuccess: func() {
 				restoreFocus()
-				a.flashStatus(fmt.Sprintf("[green]%s Preview %s[-]", iconRefresh, a.resultLimitReadable()), a.currentResultRowCount(), 1400*time.Millisecond)
+				label := a.resultLimitReadable()
+				if a.dbType == config.CloudflareD1 && a.pageSize > 0 && a.pageSize < tablePreviewSteps[0] {
+					label = fmt.Sprintf("%d per page (D1 response limit)", a.pageSize)
+				}
+				a.flashStatus(fmt.Sprintf("[green]%s Preview %s[-]", iconRefresh, label), a.currentResultRowCount(), 1400*time.Millisecond)
 			},
 		},
 	)
@@ -1415,6 +1420,7 @@ func (a *App) clearTableSessionState() {
 		return
 	}
 	a.activeTable = ""
+	a.pageProjection = nil
 	a.visitedTables = nil
 	a.selectedTable = ""
 	a.tableSearch = ""

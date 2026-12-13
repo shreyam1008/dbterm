@@ -521,7 +521,7 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 	// Journal adapters preserve native scalar text and precision; driver-derived
 	// snapshot identities are not interchangeable. The journal report remains
 	// authoritative rather than guessing a potentially wrong result highlight.
-	if journal || (version != 0 && version != typedSnapshotVersion) || (engine == config.DuckDB && version == 0) {
+	if journal || (version != 0 && version != snapshotVersionFor(engine)) || (engine == config.DuckDB && version == 0) {
 		return nil, nil
 	}
 	if kind == KeyFullRow || kind == KeyRowID {
@@ -548,7 +548,7 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 	}
 	// Identity encoding follows the baseline's column order, even if the visible
 	// projection or a composite primary key uses a different order.
-	var keyNames, keyTypes []string
+	var keyNames, keyTypes, declaredTypes []string
 	var keyIndexes []int
 	for _, column := range columns {
 		if !wanted[column.Name] {
@@ -561,14 +561,17 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 		if index < len(databaseTypes) {
 			databaseType = databaseTypes[index]
 		}
-		if version == typedSnapshotVersion {
+		if version != 0 {
 			databaseType = column.Type
-		} else if engine == config.SQLite {
+		} else if engine == config.SQLite || (engine == config.Turso && databaseType != "") {
 			// A cell's storage class (e.g. a BLOB in TEXT) cannot supply
-			// the declared type that the original driver hashed.
+			// the declared type that modernc hashed, including libSQL file:.
 			databaseType = strings.ToUpper(column.Type)
+		} else if engine == config.CloudflareD1 {
+			databaseType = ""
 		}
 		keyTypes = append(keyTypes, databaseType)
+		declaredTypes = append(declaredTypes, strings.ToUpper(column.Type))
 	}
 	lookup, err := s.db.PrepareContext(ctx, `SELECT kind,changed_columns_json
 		FROM profiler_diff_rows WHERE anchor_id=? AND table_name=? AND key_hash=? AND key_blob=? AND kind IN ('inserted','updated')`)
@@ -578,17 +581,34 @@ func (s *Store) HighlightsForValues(ctx context.Context, anchorID, table string,
 	defer lookup.Close()
 	keyValues := make([]any, len(keyIndexes))
 	var result []RowHighlight
+rows:
 	for i, rowValues := range values {
 		if len(rowValues) != len(columnNames) {
 			return nil, fmt.Errorf("displayed row has %d values for %d columns", len(rowValues), len(columnNames))
 		}
 		for index, inputIndex := range keyIndexes {
 			keyValues[index] = rowValues[inputIndex]
-			if engine == config.SQLite && version == 0 {
-				keyValues[index] = legacySQLiteKeyValue(keyTypes[index], keyValues[index])
+			if version != 0 {
+				continue
+			}
+			switch engine {
+			case config.SQLite, config.Turso:
+				// libSQL HTTP exposes no column types to database/sql, even
+				// when it parsed a timestamp using the wire declaration.
+				hrana := engine == config.Turso && keyTypes[index] == ""
+				keyValues[index] = legacySQLiteKeyValue(declaredTypes[index], keyValues[index], hrana)
+			case config.CloudflareD1:
+				if n, ok := keyValues[index].(int64); ok {
+					// Legacy numeric keys came from JSON float64. Don't paint
+					// one of several integer IDs that could share that number.
+					if n <= -(1<<53) || n >= 1<<53 {
+						continue rows
+					}
+					keyValues[index] = float64(n)
+				}
 			}
 		}
-		if engine == config.SQLite && version == typedSnapshotVersion {
+		if version != 0 && engine.IsSQLiteFamily() {
 			preserveSQLiteStorage(keyValues)
 		}
 		keyBlob, keyHash, err := encodeRowKey(normalizedRow(keyNames, keyTypes, keyValues), keys, kind, 0)

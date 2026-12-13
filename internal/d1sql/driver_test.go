@@ -186,6 +186,18 @@ func TestConnectionRedactsQueryErrors(t *testing.T) {
 	}
 }
 
+func TestD1ResultLimitIsDistinctFromOversizedValues(t *testing.T) {
+	client := &fakeRawClient{err: errors.New("D1 API error: D1 query result exceeded the maximum response size limit of 50 MB")}
+	conn := &connection{client: client, databaseID: "database-uuid"}
+	if _, err := conn.QueryContext(t.Context(), "SELECT * FROM books", nil); !errors.Is(err, ErrResultTooLarge) {
+		t.Fatalf("unrecognized D1 response limit: %v", err)
+	}
+	client.err = errors.New("string or blob too big")
+	if _, err := conn.QueryContext(t.Context(), "SELECT * FROM books", nil); err == nil || errors.Is(err, ErrResultTooLarge) {
+		t.Fatalf("wrong error for a single oversized value: %v", err)
+	}
+}
+
 func TestConnectionRejectsIncompleteOrSoftFailedResponses(t *testing.T) {
 	tests := []struct {
 		name string

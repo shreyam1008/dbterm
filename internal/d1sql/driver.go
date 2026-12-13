@@ -25,6 +25,10 @@ import (
 // dbterm never reaches the map-backed, empty-result-unsafe adapter.
 const DriverName = "dbterm-d1"
 
+// ErrResultTooLarge is D1's documented query-response limit. Keep it
+// distinct from SQL length, per-value limits and transient network errors.
+var ErrResultTooLarge = errors.New("D1 query result exceeded the maximum response size limit of 50 MB")
+
 func init() {
 	sql.Register(DriverName, &dbDriver{})
 }
@@ -215,6 +219,9 @@ func (c *connection) query(ctx context.Context, query string, params ...any) ([]
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
+		}
+		if strings.Contains(err.Error(), ErrResultTooLarge.Error()) {
+			return nil, ErrResultTooLarge
 		}
 		return nil, sanitizedError("Cloudflare D1 query failed", err, c.authToken)
 	}

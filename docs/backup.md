@@ -127,10 +127,15 @@ recording objects so a restore cannot create an orphan recorder.
 - **Preview:** DuckDB copies the same locked file descriptor it validated. Close writers and let the originating engine checkpoint any `.wal` first. Verification checks that the native engine can reopen the staged image, not that every block has been read.
 - Turso/LibSQL reads schema and rows in one transaction. Virtual/FTS tables are
   refused because exporting their shadow tables independently can produce an
-  unrestorable artifact.
+  unrestorable artifact. **Preview:** the exporter distinguishes BLOBs from
+  text and keeps integer and REAL literals distinct. Text with embedded NULs
+  or malformed UTF-8 is written as `CAST(X'…' AS TEXT)` so a replay into a
+  fresh UTF-8 SQLite database can recover its bytes. The HTTP driver can
+  buffer a whole table response; service size limits still apply.
 - D1 uses Cloudflare's export API and streams the returned download into private
   staging. Cloudflare may temporarily make the database unavailable while its
-  native export runs.
+  native export runs. The [50 MB query-result limit](https://developers.cloudflare.com/changelog/post/2026-10-30-query-result-size-limit/)
+  applies to checkpoint reads and all-matching CSV, but exempts native exports.
 
 ## Compare two backups without restoring (Preview)
 

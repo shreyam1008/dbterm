@@ -730,12 +730,16 @@ func resultFilterSQL(dbType config.DBType, filter *resultValueFilter, columnType
 			args = append(args, value)
 		default:
 			placeholder := numberedResultFilterPlaceholder(dbType, len(args)+1)
+			if dbType.IsRemoteSQLite() {
+				placeholder, args = database.AppendRemoteSQLiteParameter(args, dbType, predicate.value)
+			} else {
+				args = append(args, predicate.value)
+			}
 			operator := string(predicate.operator)
 			if predicate.operator == resultFilterNotEqual {
 				operator = "<>"
 			}
 			conditions = append(conditions, fmt.Sprintf("%s %s %s", column, operator, placeholder))
-			args = append(args, predicate.value)
 		}
 	}
 	if len(conditions) == 0 {

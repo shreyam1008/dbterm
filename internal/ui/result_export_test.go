@@ -256,7 +256,7 @@ func TestStreamAllMatchingResultCSVKeepsFullValues(t *testing.T) {
 
 	var output strings.Builder
 	writer := csv.NewWriter(&output)
-	rowCount, err := streamAllMatchingResultCSV(
+	rowCount, err := (tableProjection{}).streamAllMatchingResultCSV(
 		context.Background(),
 		writer,
 		db,

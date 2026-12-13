@@ -32,6 +32,17 @@ const (
 	CloudflareD1 DBType = "d1"
 )
 
+// IsSQLiteFamily reports whether values use SQLite's dynamic storage classes.
+func (engine DBType) IsSQLiteFamily() bool {
+	return engine == SQLite || engine.IsRemoteSQLite()
+}
+
+// IsRemoteSQLite identifies the adapters whose generated queries must
+// preserve SQLite values across a JSON transport (also used for libSQL file:).
+func (engine DBType) IsRemoteSQLite() bool {
+	return engine == Turso || engine == CloudflareD1
+}
+
 // ConnectionConfig holds all info for a saved database connection
 type ConnectionConfig struct {
 	ID         string `json:"id"`

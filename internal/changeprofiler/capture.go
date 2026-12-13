@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/d1sql"
 	"github.com/shreyam1008/dbterm/internal/database"
 )
 
@@ -70,9 +71,7 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 	anchor := Anchor{ID: id, Name: request.Name, ConnectionKey: request.ConnectionKey, ExactKey: request.ExactKey,
 		ConnectionLabel: request.ConnectionLabel, Engine: request.Engine, TargetLabel: request.TargetLabel,
 		Status: StatusCapturing, Consistency: consistency, StartedAt: now}
-	if request.Engine == config.SQLite || request.Engine == config.DuckDB {
-		anchor.snapshotVersion = typedSnapshotVersion
-	}
+	anchor.snapshotVersion = snapshotVersionFor(request.Engine)
 	queryer, closeSnapshot, err := beginSnapshot(ctx, source, request.Engine)
 	if err != nil {
 		return Anchor{}, err
@@ -238,7 +237,7 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if err := scanSnapshotValues(rows, pointers, values, anchor.sqliteStorageClasses()); err != nil {
+		if err := anchor.scanSnapshotValues(rows, pointers, values); err != nil {
 			return 0, err
 		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
@@ -268,11 +267,16 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 	return count, nil
 }
 
-func scanSnapshotValues(rows *sql.Rows, pointers, values []any, sqliteStorageClasses bool) error {
+func (a Anchor) scanSnapshotValues(rows *sql.Rows, pointers, values []any) error {
 	if err := rows.Scan(pointers...); err != nil {
 		return err
 	}
-	if sqliteStorageClasses {
+	if a.sqliteStorageClasses() {
+		if a.snapshotVersion == remoteSnapshotVersion {
+			if err := database.DecodeRemoteSQLiteValues(a.Engine, values); err != nil {
+				return err
+			}
+		}
 		preserveSQLiteStorage(values)
 	}
 	return nil
@@ -295,23 +299,34 @@ func preserveSQLiteStorage(values []any) {
 
 func snapshotQuery(anchor Anchor, plan TablePlan) string {
 	engine := anchor.Engine
+	table := quoteIdentifier(engine, plan.Name)
+	remote := anchor.snapshotVersion == remoteSnapshotVersion
+	var names []string
 	selectColumns := make([]string, 0, len(plan.Columns)+1)
 	if plan.KeyKind == KeyRowID {
-		selectColumns = append(selectColumns, sqliteRowIDAlias(plan.Columns)+` AS "__dbterm_rowid"`)
+		rowID := sqliteRowIDAlias(plan.Columns)
+		if remote {
+			names = append(names, "__dbterm_rowid")
+		}
+		selectColumns = append(selectColumns, rowID+` AS "__dbterm_rowid"`)
 	}
 	for _, column := range plan.Columns {
+		if remote {
+			names = append(names, column.Name)
+			continue
+		}
 		name := quoteName(engine, column.Name)
 		expr := name
 		if anchor.sqliteStorageClasses() {
-			// SQLite unary + is a no-op on the stored value but removes the
-			// declared type that makes the driver parse DATE/TIMESTAMP text.
-			expr = "+" + name + " AS " + name
+			expr = database.SQLiteValueSQL(engine, plan.Name, column.Name) + " AS " + name
 		} else if engine == config.DuckDB {
 			expr = database.DuckDBColumnSQL(column.Name, column.Type)
 		}
 		selectColumns = append(selectColumns, expr)
 	}
-	table := quoteIdentifier(engine, plan.Name)
+	if remote {
+		selectColumns = append(selectColumns, "*")
+	}
 	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selectColumns, ", "), table)
 	if plan.KeyKind != KeyFullRow && len(plan.KeyColumns) > 0 {
 		order := make([]string, len(plan.KeyColumns))
@@ -329,11 +344,19 @@ func snapshotQuery(anchor Anchor, plan TablePlan) string {
 		}
 		query += " ORDER BY " + strings.Join(order, ", ")
 	}
+	if remote {
+		return database.RemoteSQLiteProjection(engine, names)(query)
+	}
 	return query
 }
 
 func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan TablePlan) (*sql.Rows, []string, []string, error) {
 	rows, err := source.QueryContext(ctx, snapshotQuery(anchor, plan))
+	if errors.Is(err, d1sql.ErrResultTooLarge) {
+		// Separate D1 requests cannot share a snapshot. Splitting a scan
+		// here could silently miss or double-count rows under concurrent edits.
+		return nil, nil, nil, fmt.Errorf("%w; exclude this table from a new checkpoint or use D1's native backup export", err)
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -343,7 +366,7 @@ func queryTableRows(ctx context.Context, source Queryer, anchor Anchor, plan Tab
 		return nil, nil, nil, err
 	}
 	types := make([]string, len(names))
-	if anchor.snapshotVersion == typedSnapshotVersion {
+	if anchor.snapshotVersion != 0 {
 		want := len(plan.Columns)
 		if plan.KeyKind == KeyRowID {
 			want++

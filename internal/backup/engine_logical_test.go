@@ -205,11 +205,13 @@ func TestLogicalDumpRoundTripsMixedValuesIncludingNULText(t *testing.T) {
 			(NULL), (''), ('O''Brien'), ('नमस्ते 🌏'),
 			(CAST(X'6265666F7265006166746572' AS TEXT)),
 			(CAST(X'00' AS TEXT)), (X'0001FF'), (X''),
-			(-9223372036854775808), (9223372036854775807), (1.25);
+			(-9223372036854775808), (9223372036854775807), (1.25),
+			(CAST(X'8081' AS TEXT)), (CAST(X'FF' AS TEXT)), (42.0),
+			(1.0000000000000002), (1e999), (-1e999), ('x61'), ('i123');
 	`)
-	for id := 1; id <= 11; id++ {
+	for id := 1; id <= 19; id++ {
 		var sourceType, sourceValue, restoredType, restoredValue string
-		query := `SELECT typeof(value), hex(value) FROM samples WHERE id = ?`
+		query := `SELECT typeof(value), CASE WHEN typeof(value)='real' THEN printf('%!.26g',value) ELSE hex(value) END FROM samples WHERE id = ?`
 		if err := source.QueryRow(query, id).Scan(&sourceType, &sourceValue); err != nil {
 			t.Fatal(err)
 		}

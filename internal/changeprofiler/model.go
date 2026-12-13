@@ -95,12 +95,26 @@ type Anchor struct {
 	snapshotVersion int
 }
 
-// Zero means the original, driver-derived snapshot encoding. Version 1
-// projects source values before scanning them and retains their source types.
-const typedSnapshotVersion = 1
+// Zero means the original, driver-derived encoding. Keep remote projections
+// distinct so a reader that only knows version 1 cannot rescan them as raw SQL.
+const (
+	typedSnapshotVersion  = 1
+	remoteSnapshotVersion = 2
+)
+
+func snapshotVersionFor(engine config.DBType) int {
+	switch engine {
+	case config.SQLite, config.DuckDB:
+		return typedSnapshotVersion
+	case config.Turso, config.CloudflareD1:
+		return remoteSnapshotVersion
+	default:
+		return 0
+	}
+}
 
 func (a Anchor) sqliteStorageClasses() bool {
-	return a.Engine == config.SQLite && a.snapshotVersion == typedSnapshotVersion
+	return a.snapshotVersion != 0 && a.Engine.IsSQLiteFamily()
 }
 
 // Target retains the original, case-folded lock key so older releases and

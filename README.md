@@ -403,6 +403,8 @@ Press `Alt+W`, then `N`, to start a named checkpoint. **Incremental journal** re
 
 Choose **Snapshot comparison (full reads)** for read-only connections, unsupported tables, schema comparisons, or Cloudflare D1. It installs no source objects and supports repeated `S` scans, but capture/comparison read every selected row. Neither mode enables database-native WAL/binlog streaming. See the [checkpoint guide](docs/change-profiler.md) for engine restrictions, source-journal disk use and recovery.
 
+**Preview:** New SQLite, Turso and D1 snapshots distinguish integer `1`, text `'1'` and BLOB `X'31'`. Table browsing and relationship jumps keep 64-bit IDs intact, including D1 values above `2^53`. D1 scans are best-effort, table by table. SQL you type goes directly to the driver; for exact large D1 integers in the editor, select `CAST(id AS TEXT)`.
+
 **Preview:** `Alt+W` → `B` compares two independent SQLite backups without a restore. It keeps the report locally. The CLI uses a temporary report instead:
 
 ```bash

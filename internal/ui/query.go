@@ -178,7 +178,7 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 
 		previewLimit := resolvedResultLimit(requestedLimit, len(columnNames))
 		newResults := newResultTable()
-		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit, target.engine, nil)
+		rowCount, truncated, err := populateTableWithLimit(newResults, rows, previewLimit, target.engine, tableProjection{})
 		if err != nil {
 			failure(err, func() {
 				a.ShowAlert(fmt.Sprintf("%s Error reading results:\n\n%s", iconWarn, tview.Escape(err.Error())), "main")
@@ -193,6 +193,7 @@ func (a *App) executeQueryWorker(ctx context.Context, finish func(), db *sql.DB,
 			a.tableResultsActive = false
 			a.refreshTableMarker(a.activeTable)
 			a.activeTable = ""
+			a.pageProjection = nil
 			a.resultColumnSearch = ""
 			a.clearResultNavigation()
 			a.resetSort()
