@@ -412,7 +412,7 @@ dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst
 dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.sqlite3.zst.age
 ```
 
-Use `--rows` for a JSON Lines summary followed by each changed row. Without a stable key, matching uses full row values and duplicate counts, so an edit appears as a deletion and an insertion.
+Use `--rows` for a JSON Lines summary followed by each changed row. Without a stable key, matching uses full row values and duplicate counts, so an edit appears as a deletion and an insertion. [Try the four-task SQLite walkthrough](docs/first-workflow.md) to check a live report against two backups.
 
 **Roadmap:** keep the grid read-only. Any future write workflow should be limited to predefined, reviewed scripts, require explicit permission for the target and show the exact parameters before execution. This is separate from today’s SQL editor and maintenance tools.
 

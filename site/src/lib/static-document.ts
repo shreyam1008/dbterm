@@ -18,6 +18,7 @@ const readmeLinkTargets = new Map([
   ["docs/microsoft-store.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/microsoft-store.md"],
   ["LICENSE", "https://github.com/shreyam1008/dbterm/blob/main/LICENSE"],
   ["docs/user-guide.md", "https://dbterm.shreyam1008.com.np/guide.md"],
+  ["docs/first-workflow.md", "https://dbterm.shreyam1008.com.np/first-workflow/"],
   ["docs/backup.md", "https://dbterm.shreyam1008.com.np/backup.md"],
   ["docs/change-profiler.md", "https://dbterm.shreyam1008.com.np/change-profiler.md"],
   ["docs/marketing-plan.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/marketing-plan.md"],

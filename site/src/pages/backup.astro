@@ -154,6 +154,7 @@ const jsonLd = [
     <h2 id="compare-images" class="text-3xl tracking-tight">Compare two snapshots from the CLI</h2>
     <p class="max-w-3xl">Development build: use two standalone SQLite images or, with the optional Linux build, two DuckDB images. The CLI uses a temporary report. Add <code>--rows</code> instead of <code>--json</code> for a summary followed by each changed row.</p>
     <pre class="overflow-x-auto"><code>dbterm backup compare --json before.sqlite3.zst after.sqlite3.zst</code></pre>
+    <p class="max-w-3xl"><a href={withBase('/first-workflow/#walkthrough')}>Try the SQLite walkthrough</a> to create both backups and check the result against a live checkpoint.</p>
     <p class="max-w-3xl">For PostgreSQL and MySQL/MariaDB, use a live checkpoint to compare data and a separate test restore to verify recoverability. <a href={withBase('/backup.md')}>Backup formats and limits →</a></p>
   </section>
   <section class="border-b border-[var(--line)] bg-[var(--brand-pale)] py-16 sm:py-20" aria-labelledby="routing-title">

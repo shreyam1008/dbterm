@@ -245,7 +245,7 @@ Views can be opened as row data. Functions, procedures, triggers, and extensions
 
 ## Write SQL, use autocomplete, and query history
 
-In Query, `Enter` executes the current SQL and `Shift+Enter` or `Alt+Enter` inserts a newline. Queries have a 30-second execution timeout. Press `Esc` or `Ctrl+C` to request cancellation; dbterm keeps the interface responsive while the driver finishes the safe cancellation path.
+In Query, `Enter` executes the entire draft and `Shift+Enter` or `Alt+Enter` inserts a newline. `Ctrl+L` selects all the SQL so you can replace it. Queries have a 30-second execution timeout. Press `Esc` or `Ctrl+C` to request cancellation; dbterm keeps the interface responsive while the driver finishes the safe cancellation path.
 
 `Ctrl+Space` opens local SQL suggestions. Up/Down or `Ctrl+P`/`Ctrl+N` changes the selection; `Tab` or `Enter` inserts it; `Esc` dismisses suggestions. Completions include:
 
@@ -339,7 +339,7 @@ For an oversized D1 export, narrow the filter or export the current page. All-ma
 
 ## Compare changes with Change Profiler
 
-Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **Incremental journal** to record committed row changes without copying existing rows, or **Snapshot comparison (full reads)** for the portable baseline workflow.
+Press `Alt+W` to open Change Profiler and create a named checkpoint. Choose **Incremental journal** to record committed row changes without copying existing rows, or **Snapshot comparison (full reads)** for the portable baseline workflow. [Try the SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/#walkthrough) with a disposable file.
 
 **Preview:** guarded profiles offer snapshot capture only. To compare backups without connecting, press `B` here, enter the earlier and later standalone images, and choose **Compare**. Use two SQLite images, or two DuckDB images in the optional build. A completed comparison is saved locally. `Enter` reopens it; `D` deletes the local report. See the [comparison procedure and limits](https://dbterm.shreyam1008.com.np/backup/#compare-images).
 

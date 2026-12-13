@@ -147,13 +147,28 @@ function checkPage(route, html) {
   }
   if (route === "backup/") assert(visible.size >= 6, "backup lacks the complete screenshot walkthrough");
   const schemaImages = new Set();
+  let video;
   for (const [, json] of html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
     JSON.parse(json, (_, obj) => {
       if (obj?.["@type"] === "ImageObject" && obj.contentUrl) schemaImages.add(obj.contentUrl);
+      if (obj?.["@type"] === "VideoObject") video = obj;
       return obj;
     });
   }
   for (const url of visible) assert(schemaImages.has(url), `${label} missing structured screenshot: ${url}`);
+  if (route === "first-workflow/") {
+    const mediaUrl = (tag, attr) => {
+      const src = attribute(tags(html, tag)[0] ?? "", attr);
+      const url = new URL(src, expectedUrl(route));
+      assert(src && url.origin === siteRoot.origin && generatedFiles.has(outputPath(url)), `missing workflow ${tag} ${attr}`);
+      return url.href;
+    };
+    assert(video?.name && video.description && video.duration && Number.isFinite(Date.parse(video.uploadDate)) &&
+      video.thumbnailUrl === mediaUrl("video", "poster") && video.contentUrl === mediaUrl("source", "src"),
+      "workflow video metadata must describe the embedded recording");
+    mediaUrl("track", "src");
+    return { title, description: descriptionValues[0], image: og("image"), video };
+  }
   return { title, description: descriptionValues[0], image: og("image") };
 }
 

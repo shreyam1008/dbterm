@@ -1,8 +1,6 @@
-## A small change, with a before and after
+## What should change?
 
-You need to fix a few rows. First, save a backup. Make the change, then check what actually moved. Here's that whole workflow in dbterm, using a small SQLite database you can throw away afterwards.
-
-This is useful when you're checking a seed script, testing an app action, or cleaning up development data. If you spend your day in a terminal, you can keep the query, results and backup in the same place.
+Start with three tasks. Mark one done and add a fourth. The report should show **one insert, one update and no deletions**. Steps 1–5 work in v0.13.0 Tamor. Step 6 uses the development build to check the same result from two SQLite backups.
 
 ## 1. Open a practice database
 
@@ -11,7 +9,7 @@ This is useful when you're checking a seed script, testing an app action, or cle
 - **v0.13.0 Tamor:** leave **Read-Only Guard** unchecked for this exercise. Check the path, then choose **Save & Connect**. SQLite creates the file when it opens it.
 - **Development preview:** uncheck **Open file read-only** for this file. Choose **Save & Connect**, check the resolved path, then select **Create**. Testing the connection alone won't create a file.
 
-Press `Alt+Q` to focus the query editor. Run these statements one at a time with `Enter`:
+Press `Alt+Q` to focus the query editor. Run one statement at a time with `Enter`. Dismiss each success message with `Enter`. Before the next statement, press `Alt+Q` and `Ctrl+L` to select the previous SQL, then replace it. **`Enter` runs the whole editor.**
 
 ```sql
 CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL);
@@ -37,19 +35,21 @@ Open a row with `Enter` and choose a field with `↑` or `↓`. Press `Esc` to r
 
 ## 3. Take a backup
 
-Press `Alt+B` for an instant backup. Choose an absolute destination folder, such as `C:\dbterm-demo-backups` on Windows or a folder under your home directory on Linux/macOS. Wait for the run to finish successfully before continuing.
+Press `Alt+B` for an instant backup. Set **Save to** to an empty folder using an absolute path, such as `C:\dbterm-demo-backups` on Windows or a folder under your home directory on Linux/macOS. Set **File name** to `before.sqlite3`. Tab to **Create Backup** and press `Enter`.
+
+Wait for **Backup created** and **verified**, then press `Esc`. Keep `before.sqlite3` and its `.dbterm.json` manifest together. The backup contains the three original tasks.
 
 SQLite snapshot backups are built in. PostgreSQL and MySQL backups need their native dump tools installed. For recurring work, `Alt+K` opens Backup Center, where you can create a schedule and configure the background agent. The [backup guide](https://dbterm.shreyam1008.com.np/backup/) covers that setup and restore checks.
 
 ## 4. Set a checkpoint
 
-Press `Alt+W` to open Change Profiler, then `N` to create a checkpoint. Call it **Before task update**, keep **Incremental journal**, include `tasks`, and confirm **Start journal**. This adds private journal tables/triggers to the disposable demo database.
+Press `Alt+W` to open Change Profiler, then `N` to create a checkpoint. Replace the suggested name with **Before task update**, keep **Incremental journal**, and choose **Next**. Check that `tasks` is selected (`1/1 tables`), then press `Enter`. Review the prompt and press `Tab` to reach **Start journal**. Confirm with `Enter`. This adds private journal tables and triggers to the disposable database.
 
-A checkpoint records committed writes after Start. Existing rows are not copied. Choose **Snapshot comparison** instead if you want the full-read baseline workflow without source objects.
+The journal records committed writes after Start without copying existing rows. **Snapshot comparison** reads the table instead and installs no source objects. It supports repeated scans with `S`; the journal uses `F` to stop and report.
 
 ## 5. Make a change and check it
 
-Return to the query editor and run:
+When Change Profiler shows **1 active**, press `Esc` and `Alt+Q`. Replace the previous SQL with each statement in turn and run it:
 
 ```sql
 UPDATE tasks SET status = 'done' WHERE id = 1;
@@ -61,16 +61,20 @@ INSERT INTO tasks VALUES (4, 'Record the demo', 'todo');
 
 Open Change Profiler again with `Alt+W`. Select your checkpoint and press `F` to stop recording and build its report. Open it with `Enter`.
 
-You should find one updated row—task 1 changed from `todo` to `done`—and one inserted row, task 4. The other two tasks should be unchanged. Use `Tab` to focus the row list, select the updated row with the arrow keys, and press `Enter` to see its full before/after values. Stop removes the source journal after saving the compact report, which stays available.
+Look for `+1 ~1 -0`. Use `Tab` to focus the row list, select the updated row with the arrow keys, and press `Enter`. Task 1's `status` changed from `todo` to `done`. Task 4 was inserted. Tasks 2 and 3 should be absent from the report.
 
-The report shows observed changes, not who made them. It isn't an undo button or a continuous audit log. Your backup is the separate recovery artifact.
+Stop removes the source journal after saving the report. The report shows what changed, not who made the changes. Keep the backup for recovery.
 
-## Where this earns its place
+## 6. Compare two SQLite backups (development preview)
 
-- **Debugging:** capture an anchor, exercise a feature in your app, then inspect the affected rows.
-- **Small data fixes:** find the table, back up, run a precise update, and review the result.
-- **Repeat visits:** saved connections, pinned tables and query history save you setting everything up again.
+Press `Esc` until you're back in the workspace. After the journal has stopped, repeat step 3 in the same folder with the new name `after.sqlite3`. Both Tamor and the development build can create these files.
 
-For a PostgreSQL or MySQL server, you can also save the login without a database name and browse the databases that account can access. SQLite keeps this first walkthrough free of server setup.
+With the **development build**, press `Alt+W` → `B`, enter the full paths in **Before** and **After**, leave **Age key file** empty for these unencrypted backups, then choose **Compare**. The saved report should match the checkpoint. You can also run this from the backup folder:
 
-That's enough for a first session. [Install dbterm](https://dbterm.shreyam1008.com.np/#install), try the four-row example, and use the [full guide](https://dbterm.shreyam1008.com.np/guide/) when you need more detail.
+```sh
+dbterm backup compare --rows before.sqlite3 after.sqlite3
+```
+
+Expect three JSON lines: a summary and two changed rows. Only `status` changed on task 1. This comparison reads the two files without restoring either one. The CLI discards its temporary report when it exits.
+
+[See the backup comparison screenshots](https://dbterm.shreyam1008.com.np/backup/#tour-compare-backups) · [Read the full guide](https://dbterm.shreyam1008.com.np/guide/)
