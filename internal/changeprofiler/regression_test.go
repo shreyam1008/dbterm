@@ -3,14 +3,78 @@ package changeprofiler
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shreyam1008/dbterm/internal/config"
 )
+
+func TestIndexedAndStreamingScansAgree(t *testing.T) {
+	ctx := t.Context()
+	source := openTestDatabase(t)
+	execTestSQL(t, source,
+		`CREATE TABLE items (id INTEGER PRIMARY KEY, payload BLOB)`,
+		`INSERT INTO items VALUES (1,x'00ff'),(2,NULL),(3,x''),(4,x'aa'),(5,x'bb')`)
+	store := openTestStore(t)
+	plans, err := Preflight(ctx, source, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans[0].Included = true
+	anchor, err := store.Start(ctx, source, StartRequest{Name: "parity", ConnectionKey: "scan", Engine: config.SQLite, Tables: plans}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		`UPDATE items SET payload=x'fe' WHERE id=1; DELETE FROM items WHERE id=4; INSERT INTO items VALUES (9,NULL)`,
+		`DELETE FROM items WHERE id>1`,
+		`DELETE FROM items`,
+	} {
+		execTestSQL(t, source, change)
+		var expected []DiffRow
+		for _, count := range []int{5, 1, maxIndexedRows + 1} {
+			// A stale low count exhausts the budget partway through loading;
+			// a high one skips the index entirely. Neither may lose rows.
+			if _, err := store.db.Exec("UPDATE profiler_tables SET baseline_rows=?", count); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Scan(ctx, source, anchor.ID, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.ListDiffRows(ctx, anchor.ID, "items", 100)
+			if err != nil || len(got) == 0 {
+				t.Fatalf("missing changes: %v", err)
+			}
+			if count == 5 {
+				expected = got
+			} else if !reflect.DeepEqual(got, expected) {
+				t.Fatalf("count %d: %+v, want %+v", count, got, expected)
+			}
+		}
+	}
+}
+
+func TestBackupCompareOversizedDuplicateKeys(t *testing.T) {
+	before, after := openTestDatabase(t), openTestDatabase(t)
+	for _, db := range []*sql.DB{before, after} {
+		execTestSQL(t, db, `CREATE TABLE copies (payload BLOB)`, `INSERT INTO copies VALUES(zeroblob(5000)),(x'ff'),(x'ff')`)
+	}
+	execTestSQL(t, after, `DELETE FROM copies WHERE rowid=2`)
+	store := openTestStore(t)
+	report, err := store.CompareBackups(t.Context(), before, after, config.SQLite, "duplicates", "test", nil)
+	if err != nil || report.Deleted != 1 || report.Inserted != 0 || report.Updated != 0 {
+		t.Fatalf("backup changes = %+v, err = %v", report, err)
+	}
+	rows, err := store.ListDiffRows(t.Context(), report.ID, "copies", 10)
+	if err != nil || len(rows) != 1 || rows[0].Before["payload"].Text != "0xff" {
+		t.Fatalf("wrong duplicate removed: %+v, %v", rows, err)
+	}
+}
 
 func TestRepeatedScansCompareCreatedTablesAgainstOriginalBaseline(t *testing.T) {
 	ctx := context.Background()

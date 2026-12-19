@@ -41,8 +41,9 @@ and license files for both architectures; no AUR publication was attempted.
 [WinGet #505442](https://github.com/microsoft/winget-pkgs/pull/505442)
 updates the existing `Shreyam1008.dbterm` package. The three YAML files
 passed the 1.28.0 schemas and the two hashes matched the downloads.
-At submission the latest public manifest was v0.13.0. Track the Microsoft
-review and public index independently of the direct downloads.
+Microsoft merged the update on 16 December. All three v0.14.0 manifests
+were present in [the public repository](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm/0.14.0)
+on 19 December.
 
 The [x64 MSIX candidate](https://github.com/shreyam1008/dbterm/actions/runs/49131709548)
 has version `0.14.0.0`, SHA-256

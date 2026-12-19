@@ -13,6 +13,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 const (
@@ -189,7 +190,7 @@ func loadIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, dbType co
 	case config.MySQL:
 		return loadMySQLIncomingForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		return loadSQLiteIncomingForeignKeyReferences(ctx, db, dbType, tableName, tableNames)
+		return loadSQLiteIncomingForeignKeyReferences(ctx, db, tableName, tableNames)
 	default:
 		return nil, fmt.Errorf("relationship discovery is not supported for %s", dbType)
 	}
@@ -267,21 +268,15 @@ ORDER BY table_name, constraint_name, ordinal_position`, schemaName, schemaName,
 	return sortedForeignKeyReferences(refs), rows.Err()
 }
 
-func loadSQLiteIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, targetTable string, tableNames []string) ([]foreignKeyReference, error) {
+func loadSQLiteIncomingForeignKeyReferences(ctx context.Context, db *sql.DB, targetTable string, tableNames []string) ([]foreignKeyReference, error) {
 	refs := make([]foreignKeyReference, 0)
-	primaryKeys := make(sqlitePrimaryKeys)
-	for _, sourceTable := range tableNames {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		keys, err := loadSQLiteForeignKeyRows(ctx, db, dbType, sourceTable, targetTable, primaryKeys)
-		if err != nil {
-			return nil, err
-		}
-		for _, key := range keys {
-			if key.targetColumn.Valid {
-				refs = appendIncomingForeignKeyComponent(refs, fmt.Sprintf("%s.fk#%d", sourceTable, key.id), sourceTable, targetTable, key.component())
-			}
+	keys, err := database.SQLiteForeignKeys(ctx, db, tableNames, targetTable)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		if key.TargetColumn.Valid {
+			refs = appendIncomingForeignKeyComponent(refs, fmt.Sprintf("%s.fk#%d", key.Source, key.ID), key.Source, targetTable, sqliteKeyComponent(key))
 		}
 	}
 	return sortedForeignKeyReferences(refs), nil

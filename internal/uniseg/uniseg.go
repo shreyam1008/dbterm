@@ -73,6 +73,13 @@ func firstClusterEnd(text string) int {
 	if text == "" {
 		return 0
 	}
+	// tcell often writes exactly one rune (including spaces and box drawing
+	// characters). There is no possible interior boundary in that case.
+	if len(text) <= utf8.UTFMax {
+		if _, size := utf8.DecodeRuneInString(text); size == len(text) {
+			return size
+		}
+	}
 	// ASCII neighbors always break apart except CRLF. Checking both bytes
 	// leaves combining marks and keycap sequences on the Unicode path.
 	if len(text) >= 2 && text[0] < utf8.RuneSelf && text[1] < utf8.RuneSelf &&

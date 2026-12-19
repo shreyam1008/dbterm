@@ -1,6 +1,6 @@
-# Try the Arun explorer in a browser
+# Try the dbterm explorer in a browser
 
-13 December 2026 · [Open the SQLite demo](https://dbterm.shreyam1008.com.np/#playground)
+Updated 19 December 2026 · [Open the SQLite demo](https://dbterm.shreyam1008.com.np/#playground)
 
 The browser workspace uses SQLite WASM and the fictional Trailhead Supply shop from the [terminal tour](../../README.md#screenshot-tour). It starts with 340 orders, ten tables and a view. It runs against a temporary in-memory database. The browser implements a subset of the [installed workspace](../user-guide.md#navigate-the-workspace-and-command-palette); it does not run the Go binary. Connections, change tracking, scheduled backups and recovery require the installed app.
 
@@ -44,6 +44,10 @@ The first check executes [the sample in WASM](../../site/scripts/verify-playgrou
 In local Chrome 159 on Linux, the [deferred loading policy](homepage-performance.md#loading-the-sqlite-demo) kept both the database module and WASM off the initial page at 1440×900, 1920×1200 and emulated 390×844. Decoded subresources at network idle totaled 349,001 bytes, excluding HTML, after [pausing the background at the demo](homepage-performance.md#pausing-at-the-playground-link). Jumping to the screenshot tour fetched no WASM; scrolling back loaded it once.
 
 At 1280×800, after four warmups, the median of 31 runs was **7.9 ms** to open Related Data, **8.9 ms** to open Asha’s row, **5.3 ms** to open her 23 orders, **1.1 ms** to return to Asha and **8.9 ms** to restore the initial 100 orders. These measure synchronous `button.click()` handlers with `performance.now()` against the local production build, excluding download and subsequent paint. Each run checked the target and the restored order and customer.
+
+### December 19 recheck
+
+The [lossless image change](homepage-performance.md#smaller-screenshots-in-sunkoshi) lowered initial decoded subresources to 231,535 bytes and kept SQLite deferred. Two alternating pairs of local Chrome runs, using the same 31-sample method, showed similar interaction costs before and after: roughly 8.1 / 8.3 ms to open Related, 9.1 / 9.3 to open Asha, 5.4 / 5.5 to reach her orders and 1.1 / 1.2 then 8.9 / 9.0 to return. No browser interaction speedup claimed. A `content-visibility` experiment on rows made little difference; applying it to cell buttons broke the return check. Kept the original layout. The six-hop, delayed startup and touch suites still passed.
 
 ## Review lessons
 

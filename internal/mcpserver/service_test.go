@@ -30,7 +30,7 @@ func TestSQLiteInspectionQueryAndFollow(t *testing.T) {
 	}
 	_, err = db.Exec(`PRAGMA foreign_keys=ON;
 CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
-CREATE TABLE visits (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, note TEXT, FOREIGN KEY(person_id) REFERENCES people(id));
+CREATE TABLE visits (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, note TEXT, FOREIGN KEY(person_id) REFERENCES people);
 INSERT INTO people(id,name) VALUES (1,'Shreyam');
 INSERT INTO visits(id,person_id,note) VALUES (10,1,'first'),(11,1,'second');`)
 	if err != nil {
@@ -86,8 +86,81 @@ INSERT INTO visits(id,person_id,note) VALUES (10,1,'first'),(11,1,'second');`)
 	if len(followed.Related) != 1 || followed.Related[0].Direction != "incoming" || len(followed.Related[0].Rows) != 2 {
 		t.Fatalf("followed = %#v", followed)
 	}
+	short, err := service.followRecord(t.Context(), followRecordInput{Table: "people", Key: map[string]any{"id": 1}, RowsPerLink: 1})
+	if err != nil || len(short.Related) != 1 || len(short.Related[0].Rows) != 1 || !short.Related[0].Truncated || !short.Truncated {
+		t.Fatalf("expected one partial link: %+v, %v", short, err)
+	}
+	if _, err := service.followRecord(t.Context(), followRecordInput{Table: "visits", Key: map[string]any{"person_id": 1}}); err == nil {
+		t.Fatal("ambiguous source key was accepted")
+	}
 	if !bytes.Contains(audit.Bytes(), []byte(`"tool":"query_read_only"`)) {
 		t.Fatalf("missing query audit: %s", audit.String())
+	}
+}
+
+func TestFollowUsesDatabaseKeysInsteadOfDisplayValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "links.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA foreign_keys=ON;
+		CREATE TABLE parents(id INTEGER UNIQUE, code BLOB, name TEXT COLLATE NOCASE, stamp DATETIME,
+			PRIMARY KEY(code, name, stamp));
+		CREATE TABLE children(id INTEGER PRIMARY KEY, ref BLOB, name TEXT, stamp DATETIME,
+			FOREIGN KEY(REF, name, stamp) REFERENCES PARENTS);
+		INSERT INTO parents VALUES
+			(1,x'3031','AbC','2026-01-02 03:04:05.000'),
+			(2,'01','AbC','2026-01-02 03:04:05.000'),
+			(3,x'3031',printf('%05000d', 1),'2026-01-02 03:04:05.000'),
+			(4,x'3031',printf('%05000d', 2),'2026-01-02 03:04:05.000');
+		INSERT INTO children SELECT 10+id, code, lower(name), stamp FROM parents;
+		INSERT INTO children VALUES(15,x'3031',NULL,'2026-01-02 03:04:05.000');
+		CREATE TABLE codes(id INTEGER PRIMARY KEY, k TEXT UNIQUE);
+		CREATE TABLE mixed(id INTEGER PRIMARY KEY, k BLOB REFERENCES codes(K));
+		INSERT INTO codes VALUES(6,'123');
+		INSERT INTO mixed VALUES(16,123);
+		CREATE TABLE large_ids(id INTEGER PRIMARY KEY, label TEXT);
+		INSERT INTO large_ids VALUES(9007199254740992,'even'),(9007199254740993,'odd');`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.ConnectionConfig{ID: "local", Type: config.SQLite, FilePath: path, ReadOnly: true}
+	s := newService(Options{
+		ConnectionScope: "local", AuditWriter: io.Discard,
+		StoreLoader: func() (*config.Store, error) { return &config.Store{Connections: []config.ConnectionConfig{cfg}}, nil },
+	})
+	for _, tc := range []struct {
+		table string
+		id    int64
+		want  int64
+	}{
+		{"main.parents", 1, 11}, {"children", 11, 1},
+		{"parents", 2, 12}, {"children", 12, 2},
+		{"parents", 3, 13}, {"children", 14, 4},
+		{"children", 15, 0}, {"codes", 6, 16}, {"mixed", 16, 6},
+	} {
+		got, err := s.followRecord(t.Context(), followRecordInput{Table: tc.table, Key: map[string]any{"id": tc.id}})
+		if err != nil {
+			t.Fatalf("%s %d: %v", tc.table, tc.id, err)
+		}
+		if tc.want == 0 && len(got.Related) == 0 {
+			continue
+		}
+		if len(got.Related) != 1 || len(got.Related[0].Rows) != 1 || got.Related[0].Rows[0]["id"] != tc.want {
+			t.Errorf("%s %d: expected only %d, got %.200v", tc.table, tc.id, tc.want, got.Related)
+		}
+	}
+	var input followRecordInput
+	if err := json.Unmarshal([]byte(`{"table":"large_ids","key":{"id":9007199254740993}}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.followRecord(t.Context(), input); err == nil {
+		t.Fatal("a rounded numeric input selected the neighboring record")
+	}
+	input.Key["id"] = "9007199254740993"
+	if got, err := s.followRecord(t.Context(), input); err != nil || got.Source["label"] != "odd" {
+		t.Fatalf("exact decimal key: %+v, %v", got, err)
 	}
 }
 
@@ -285,6 +358,9 @@ func TestSameTablePreservesSchemaIdentity(t *testing.T) {
 	}
 	if sameTable(postgres, "other.people", "people") {
 		t.Fatal("different PostgreSQL schemas must not be treated as the same table")
+	}
+	if sameTable(postgres, "public.People", "people") {
+		t.Fatal("quoted PostgreSQL table names are case sensitive")
 	}
 
 	mysql := config.ConnectionConfig{Type: config.MySQL, Database: "app"}

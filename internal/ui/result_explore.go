@@ -130,6 +130,7 @@ func (a *App) findLoadedCell(reverse bool) {
 type cellMatcher struct {
 	needle []rune
 	prefix []int
+	ascii  *[128]uint64
 }
 
 func foldCellRune(r rune) rune {
@@ -150,6 +151,18 @@ func foldCellRune(r rune) rune {
 
 func newCellMatcher(needle string) cellMatcher {
 	runes := []rune(needle)
+	if len(needle) > 0 && len(needle) <= 64 && isASCIIString(needle) {
+		// Shift-And: bit i in the mask denotes a match at needle position
+		// i. A single word tracks all viable prefixes even on repeated text.
+		var masks [128]uint64
+		for i, r := range runes {
+			masks[foldCellRune(r)] |= 1 << i
+		}
+		for r := 'a'; r <= 'z'; r++ {
+			masks[r] = masks[foldCellRune(r)]
+		}
+		return cellMatcher{needle: runes, ascii: &masks}
+	}
 	prefix := make([]int, len(runes))
 	for i, r := range runes {
 		runes[i] = foldCellRune(r)
@@ -164,10 +177,38 @@ func newCellMatcher(needle string) cellMatcher {
 			prefix[i] = j
 		}
 	}
-	return cellMatcher{runes, prefix}
+	return cellMatcher{needle: runes, prefix: prefix}
 }
 
 func (m cellMatcher) contains(ctx context.Context, value string) bool {
+	if m.ascii != nil {
+		var state uint64
+		last := uint64(1) << (len(m.needle) - 1)
+		checkAt := 64 << 10
+		for i, r := range value {
+			if i >= checkAt {
+				if ctx.Err() != nil {
+					return false
+				}
+				checkAt += 64 << 10
+			}
+			if r >= 128 {
+				r = foldCellRune(r) // e.g. K and ſ also match ASCII
+				if r >= 128 {
+					state = 0
+					continue
+				}
+			}
+			state = (state<<1 | 1) & m.ascii[r]
+			if state&last != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	if len(m.needle) == 0 {
+		return true
+	}
 	matched, checkAt := 0, 64<<10
 	for i, r := range value {
 		if i >= checkAt {

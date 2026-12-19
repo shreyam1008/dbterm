@@ -36,6 +36,11 @@ func main() {
 			printVersion()
 		case arg == "--info" || arg == "-i" || arg == "info":
 			printInfo()
+		case arg == "query":
+			if err := runQueryCommand(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, "dbterm query:", err)
+				os.Exit(1)
+			}
 		case arg == "backup":
 			if err := runBackupCommand(os.Args[2:]); err != nil {
 				fmt.Fprintf(os.Stderr, "\n  \033[31mBackup command failed:\033[0m %s\n\n", err)
@@ -114,6 +119,8 @@ func printHelp() {
     dbterm --help             Show this help
     dbterm --version          Show version info
     dbterm --info             Config, storage & system info
+    dbterm query --help       Run one bounded read-only query as JSON
+    dbterm connections list   List saved IDs, names, engines and read-only flags as JSON
     dbterm connections recover-sudo
                               Merge connections saved by older sudo launches
     dbterm backup --help      Backup jobs, agent, inspection & restore

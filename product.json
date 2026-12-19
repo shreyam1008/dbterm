@@ -36,13 +36,13 @@
       "channel": "Product website",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/",
-      "version": "0.14.0"
+      "version": "0.15.0"
     },
     {
       "channel": "GitHub Releases",
       "status": "live",
-      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.14.0",
-      "version": "0.14.0"
+      "url": "https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0",
+      "version": "0.15.0"
     },
     {
       "channel": "APT repository",
@@ -68,8 +68,8 @@
       "channel": "WinGet",
       "status": "live",
       "url": "https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm",
-      "version": "0.13.0",
-      "verifiedAt": "2026-12-13"
+      "version": "0.14.0",
+      "verifiedAt": "2026-12-19"
     },
     {
       "channel": "Microsoft Store listing",

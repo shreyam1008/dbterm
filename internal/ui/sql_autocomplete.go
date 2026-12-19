@@ -1064,6 +1064,12 @@ func (c *sqlCompletionCollector) addRelation(relation sqlCompletionRelation, pri
 	if c.prefix != "" && strings.EqualFold(relation.name, c.prefix) {
 		return true
 	}
+	// Ranking depends only on the score and label. Avoid quoting thousands
+	// of qualified names that cannot displace any of the visible choices.
+	if c.limit > 0 && len(c.items) >= c.limit &&
+		!sqlCompletionItemLess(sqlCompletionItem{label: relation.name, score: priority*100 + matchScore}, c.items[c.worst]) {
+		return true // still a literal match, so don't start the typo pass
+	}
 	detail := "table"
 	if relation.kind == sqlCompletionView {
 		detail = "view"

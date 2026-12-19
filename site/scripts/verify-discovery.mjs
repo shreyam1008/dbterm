@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { renderTour } from "./readme-tour.mjs";
 
 const siteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +38,7 @@ const linksByRel = (html, rel) =>
     .map((tag) => ({ href: attribute(tag, "href"), type: attribute(tag, "type") }));
 
 const releaseManifest = await read(repoDir, "cmd/dbterm/releases.txt");
+const releaseGo = (await read(repoDir, "go.mod")).match(/^toolchain\s+go(\d+\.\d+\.\d+)\s*$/m)?.[1];
 const releaseLine = releaseManifest.split(/\r?\n/).find((line) => line.trim() && !line.trimStart().startsWith("#"));
 const [releaseVersion, releaseName] = releaseLine?.split("|").map((value) => value.trim()) ?? [];
 assert(releaseVersion && releaseName, "release manifest has no current version and name");
@@ -97,6 +99,11 @@ assert(card.width === 1280 && card.height === 640 && card.alt.trim() && imageByt
 for (const screen of manifest.screenshots) {
   assert(sectionIds.has(screen.section) && /^site\/public\/screenshots\/[a-z0-9-]+\.png$/.test(screen.path), `invalid screenshot: ${screen.path}`);
   const url = await checkPNG(screen.path, manifest);
+  const webp = await readFile(path.join(distDir, screen.path.slice("site/public/".length).replace(/\.png$/, ".webp")));
+  imageBytes.set(url.replace(/\.png$/, ".webp"), webp);
+  const rgba = (input) => sharp(input).ensureAlpha().raw().toBuffer();
+  assert(webp.length < imageBytes.get(url).length && (await rgba(webp)).equals(await rgba(imageBytes.get(url))),
+    `WebP must be smaller and pixel-identical: ${screen.path}`);
   assert(!screens.has(url) && !altTexts.has(screen.alt) && screen.alt.trim() && screen.workflow.trim(), `missing or duplicate image metadata: ${screen.path}`);
   screens.set(url, screen);
   altTexts.add(screen.alt);
@@ -142,6 +149,10 @@ function checkPage(route, html) {
   assert(listed && listed.length === visible.size && new Set(listed).size === visible.size &&
     listed.every((url) => visible.has(url)), `${label} HTML and image sitemap differ`);
   if (route === "" || route === "features/") {
+    for (const url of visible) {
+      const webp = new URL(url).pathname.replace(/\.png$/, ".webp");
+      assert(html.includes(`srcset="${webp}"`), `${label} missing lossless source: ${webp}`);
+    }
     assert(visible.size === screens.size, `${label} needs all ${screens.size} screenshots`);
     for (const id of sectionIds) assert(html.includes(`id="tour-${id}"`), `${label} missing chapter: ${id}`);
   }
@@ -275,6 +286,9 @@ const indexHtml = await readDist("index.html");
 assert(indexHtml.includes('href="https://apps.microsoft.com/detail/9P0RG2ZJ47M8"'), "home must link the live dbterm Microsoft Store listing");
 assert(!indexHtml.includes("Microsoft Store is not published yet"), "home still claims the Microsoft Store listing is unpublished");
 assert(indexHtml.includes(`"softwareVersion":"${releaseVersion}"`), "home structured data version differs from the release manifest");
+assert(releaseGo && indexHtml.includes(`Go ${releaseGo}`), "home must identify the pinned Go release toolchain");
+assert(indexHtml.includes("dbterm query --sqlite") && guideHtml.includes('id="run-a-read-only-query-from-the-shell"'),
+  "home and guide must show the read-only CLI");
 assert(indexHtml.includes(releaseUrl), "home release URL differs from the release manifest");
 assert(indexHtml.split(releaseLabel).length - 1 >= 3, "home release labels differ from the release manifest");
 assert(indexHtml.includes('href="/guide/#browse-a-database"'), "home must link the keyboard browsing guide");

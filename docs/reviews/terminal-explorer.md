@@ -1,8 +1,8 @@
 # Choosing a terminal database explorer: dbterm, Harlequin, LazySQL, rainfrog and DBX
 
-13 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
+19 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
 
-The comparison describes [v0.14.0 Arun](https://github.com/shreyam1008/dbterm/releases/tag/v0.14.0). Measurements below refer to the development builds tested against [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
+The comparison describes [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0). The December 19 measurements cover the Sunkoshi candidate. The December 13 results below cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
 
 For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
 
@@ -10,9 +10,10 @@ For investigating a deploy, dbterm's strongest combination is a read-only Result
 
 This is a comparison of documented workflows, not an exhaustive list of plugins. “Not identified” means we did not find an equivalent in the cited materials. A query export, a scheduled full backup, a structural schema diff and a row-level net-change report answer different questions. No points for editing records: the dbterm grid is deliberately read-only.
 
-| Task | dbterm 0.14.0 | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
+| Task | dbterm 0.15.0 | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
 | --- | --- | --- | --- | --- | --- |
 | Interface | Terminal, CLI, local MCP | Terminal SQL IDE | Terminal, Vim bindings | Rust TUI, modal editing and mouse | Desktop/web, CLI, MCP |
+| Scripted reads | One read-only query from an argument or stdin, bounded JSON, local MCP | SQL file and command-line entry points | Terminal workflows | Terminal workflows | Native CLI with JSON results, MCP |
 | Database coverage | PostgreSQL, MySQL/MariaDB, SQLite, Turso, D1; optional Linux DuckDB | DuckDB and SQLite bundled; Python adapters including Postgres, MySQL and ODBC | Includes MySQL, PostgreSQL, MSSQL, SQLite and ClickHouse | PostgreSQL tier 1; MySQL, SQLite, Redshift and DuckDB tier 2; Oracle tier 3 | Includes SQL Server, Oracle, DuckDB, D1, Redis, MongoDB, search and vector stores |
 | Find data | Server database picker, expandable columns, pins, palette, typed filters | Catalog, file picker, S3 and adapter-specific metadata | Database tree, filter, pins, table and metadata tabs | Schema switching, table filter and preview | Searchable pinned schema tree, file preview, full-text search |
 | Relationships | Parent and child traversal, composite keys, Backspace to original filtered page and cell | Catalog depends on adapter | Foreign Key Jump and reverse filtered jump | Schema and table preview | Foreign-key metadata and visual schema tools |
@@ -22,11 +23,96 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 | Before and after | Snapshot checkpoints, keyed journals with consent, direct same-engine SQLite or optional DuckDB image pairs | Equivalent report not identified | Equivalent report not identified | Equivalent report not identified | Cross-connection schema diff; equivalent checkpoint row report not identified |
 | Recovery | Native agent, full artifacts, age, manifests, local/SFTP transfers, rclone pull, guarded restore | Query export | Table and query export | Result export | Background MySQL, PostgreSQL and openGauss SQL backups |
 
-**Sources:** [Harlequin README](https://github.com/tconbeer/harlequin/blob/v2.18.0/README.md), [editor actions](https://github.com/tconbeer/harlequin/blob/v2.18.0/src/harlequin/app.py), [adapters](https://harlequin.sh/docs/adapters), [LazySQL README and keymap](https://github.com/jorgerojas26/lazysql/blob/v0.7.0/README.md), [rainfrog features, support tiers and keys](https://github.com/achristmascarl/rainfrog/blob/v0.4.7/README.md), [DBX overview](https://github.com/t8y2/dbx#readme) and [background backup worker](https://github.com/t8y2/dbx/blob/main/docs/background-database-backups.md). DBX documentation follows its main branch. The DBX executable measurements below use 0.4.148. Harlequin and rainfrog were researched, not timed.
+**Sources:** [Harlequin README](https://github.com/tconbeer/harlequin/blob/v2.18.0/README.md), [editor actions](https://github.com/tconbeer/harlequin/blob/v2.18.0/src/harlequin/app.py), [adapters](https://harlequin.sh/docs/adapters), [LazySQL README and keymap](https://github.com/jorgerojas26/lazysql/blob/v0.7.0/README.md), [rainfrog features, support tiers and keys](https://github.com/achristmascarl/rainfrog/blob/v0.4.7/README.md), [DBX overview](https://github.com/t8y2/dbx#readme) and [background backup worker](https://github.com/t8y2/dbx/blob/main/docs/background-database-backups.md). DBX documentation follows its main branch. [DBX desktop v0.6.83](https://github.com/t8y2/dbx/releases/tag/v0.6.83) and its CLI/MCP packages have separate version numbers. Harlequin and rainfrog were researched, not timed.
 
 **Open gaps:** full Vim editing, SQL formatting and diagnostics, opening SQL files in a buffer, a broader driver ecosystem, integrated SSH tunnels, analytical file preview, diagrams, multiple simultaneous result sets and full arbitrary-query exports. Loading another saved query must not discard draft state. Exporting the displayed page must not silently replay arbitrary editor SQL. Additional database adapters need real-engine coverage for metadata, precise values, backup, verification, checkpoint identity and recovery before promotion.
 
 ## Measurements
+
+### December 19: dbterm and DBX, same interface on each side
+
+One million SQLite orders on Linux amd64, Core Ultra 7 270K Plus. Timed the stripped, pure-Go dbterm candidate built with Go 1.27.5 and native DBX CLI/MCP 0.4.154, using isolated saved profiles. The [harness](https://github.com/shreyam1008/dbterm/blob/main/scripts/compare-read-only-mcp.py) checked the SELECT column list and every ordered row against Python SQLite, including warm-ups. The fixture hash below stayed unchanged. The view exposes the binary column as hex text so clients can agree on the wire value.
+
+| 100 ordered rows, median ms | dbterm CLI | DBX CLI | dbterm MCP | DBX MCP |
+| --- | ---: | ---: | ---: | ---: |
+| First page | 2.673 | 9.122 | 1.713 | 6.669 |
+| OFFSET 900000 | 43.101 | 53.804 | 40.428 | 44.249 |
+| Indexed group 33 | 2.879 | 10.004 | 1.798 | 6.440 |
+
+Three batches, CPU affinity 1,3,4,6, warm local file cache. Each cell is the median of the three batch medians. Alternate order within each batch, discard the first pair, then measure 15 fresh launches or 30 persistent request pairs per query. CLI time includes process launch, JSON parsing and shutdown. MCP starts once per batch and measures from sending a request until receipt of the response line, before client parsing. DBX sent fewer bytes on the first page (48,368 vs 64,810). Neither test measures desktop rendering. Deep OFFSET pays for skipping most of the table; earlier runs sometimes reversed the order. For sequential reads with a stable unique key, prefer `WHERE id > last_id ORDER BY id LIMIT 100`.
+
+The earlier comparison had to start a new MCP server to read once. The dedicated CLI avoids that startup and protocol work. Its [JSON contract](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell) differs intentionally: DBX returned a large integer as a string and a BLOB as hex. dbterm uses tagged objects so these are distinguishable from ordinary text. Both preserved NULL and empty text on the SQLite fixture.
+
+### December 19: where dbterm spent time
+
+Compared `3ada11e` with the Sunkoshi changes on the same machine. Go 1.27.5, `-cpu=1 -benchmem`, alternating order across three batches per build. Medians in ms. Search, catalog and redraw used CPU 1 and 220 ms per benchmark. The final SQL/grid subset used 280 ms. SQL page timings include fetching and constructing the grid, separate from drawing.
+
+| Workload | Before | After | What changed |
+| --- | ---: | ---: | --- |
+| Search a 9,699,328-byte cell, absent `shipment` | 16.871 | 5.727 | Single-word prefix masks for ASCII needles up to 64 bytes; zero allocations in the scan |
+| Large catalog SQL completion | 0.492 | 0.161 | Skip quoting names already below the cutoff; 5,078 → 84 allocations |
+| 100,000-column palette, broad / qualified | 3.081 / 1.313 | 2.795 / 0.923 | Includes rendering choices |
+| Workspace redraw 80×24 / 120×34 | 0.815 / 1.590 | 0.620 / 1.221 | Larger screen: 51,476 → 24,840 allocations |
+| First page / indexed filter | 0.257 / 0.292 | 0.245 / 0.281 | Repeated long notes |
+| Wide page, 97 columns × 110 rows | 4.540 | 3.395 | 6.95 → 5.78 MB allocated, repeated strings down each column |
+| Multiline documents / deep page | 0.947 / 41.596 | 0.856 / 41.586 | Little change on deep reads |
+| First grid draw | 1.310 | 1.036 | 509,478 → 192,511 bytes allocated |
+
+Grapheme segmentation accounted for 65.5% of sampled draw allocations. A single decoded rune has no internal boundary. Keep width calculation and multi-rune segmentation, including combining marks, emoji and CRLF. Short search still folds `K` and `ſ` and checks for cancellation; longer and Unicode patterns retain the prefix matcher. Grouping cells into contiguous rows saved allocations but slowed wide previews, so it was dropped. Instead reuse the escaped display text of one repeated long string per column, checking the entire string up to 32 KiB. Never reuse underlying result cells.
+
+The preview gain depends on repetition. With the row ID appended to **every** long string in a copy of the fixture, three paired 280 ms runs showed no benefit: wide 4.179 → 4.253 ms, documents 0.861 → 0.908 ms. The wide page allocated one extra slice (about 3.3 KB). Longer documents skip the cache to cap the cost of comparing similar values.
+
+In VTE, two runs per build in reverse order (same procedure as below) still took about 16.6–16.8 ms for 12 or 24 visible rows. Less CPU work did not buy a second frame. Controls in the first sweep: local numeric sort 0.185 → 0.185 ms, filtered CSV 7.21 → 7.34 ms. The export path wasn't optimized.
+
+### December 19: snapshot and image comparisons
+
+`BenchmarkCheckpointWorkflow`, CPU 4, three alternating batches of one iteration. A Go overlay applied the same report-checking benchmark to the original implementation. Each scan starts with a fresh capture outside the timer. The final column includes finishing and freeing the baseline.
+
+| Rows / payload bytes | Capture ms | Unchanged ms | 1% updated ms | All updated ms | All deleted ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 / 128 | 86 → 85 | 87 → 31 | 90 → 35 | 327 → 238 | 48 → 46 |
+| 10,000 / 4,096 | 147 → 142 | 152 → 90 | 168 → 99 | 454 → 413 | 52 → 49 |
+| 100,000 / 128 | 1,086 → 1,024 | — | 1,147 → 336 | — | 347 → 329 |
+
+An ordered in-memory index avoids a SQLite lookup and a seen-row write for every unchanged record. Keep the full key, both hashes and a match flag; fetch old row data only on change. One table at a time, up to 131,072 entries, 4,096 bytes per key and 8 MiB of combined key bytes. Above those limits, on an underestimated count or a duplicate hash, use the exact SQL path. Empty tables bypass the index. Sparse deletes copy missing rows; dense deletes bulk-copy against the smaller matched set. These limits apply to the index, not total process memory.
+
+The 100,000-invoice image test described below ran three times per binary, alternating order on CPU 2, in new private directories, including startup, staging and JSON Lines output. Times: 2.629 / 2.609 / 2.542 s before, 1.605 / 1.575 / 1.603 s after. Same 100 ordered changes and values; both input hashes unchanged, no staged SQLite files left. Median peak RSS went from 168,148 to 183,152 KiB. A separate hash map prototype used 193,788 KiB at similar speed. Keeping the store's existing sorted order saved memory. Batching 64 inserts slowed the 100,000-row capture in two paired trials, so capture keeps individual inserts and avoids a copy of compressed payloads.
+
+A mixed pair with tables of exactly 131,072 and 131,073 rows exercised both paths in one comparison. Both binaries reported the same 22 ordered changes (1 insert, 14 updates, 7 deletes). Six more pairs with 0%, 1%, 37%, 55%, 95% and 100% of 2,000 rows deleted matched the planted change sets and the original ordered reports. Canceling a final scan after the first change preserves the previous report and allows a retry against the same baseline.
+
+### December 19: engines and compiler
+
+Single local runs on disposable million-row fixtures, five timed pages per case after warm-up. Other work ran on the same host. These are integration checks across different setups and development snapshots, not an engine ranking.
+
+| Engine | First / indexed / deep ms | 20 ms cancellation / next `SELECT 1` ms |
+| --- | ---: | ---: |
+| PostgreSQL 19 | 0.36 / 0.35 / 124 | 32.2 / 1.65 |
+| MySQL 8.4.11 | 0.38 / 0.40 / 2,342 | 20.2 / 0.42 |
+| MariaDB 11.8.6 | 0.83 / 0.48 / 260 | 20.2 / 1.19 |
+| Local libSQL HTTP | 3.29 / 3.79 / 41 | 21.1 / 1.54 |
+| D1 via local workerd bridge | 18.05 / 15.55 / 63 | 20.8 / 4,509 |
+
+All five returned the expected first 100 ordered IDs for group 33 with truncation on row 101. All three native servers preserved `9007199254740993.12345678` and `café`, rejected a CLI delete and passed their journal suites. Both local HTTP adapters returned two incoming child rows from an implicit `REFERENCES people`. Only the D1 test endpoint was redirected by a build overlay. The long D1 follow-up illustrates the difference between stopping a client wait and stopping server work. Neither hosted service was tested. Separately, 500 incoming SQLite constraints went from 500 calls to 8 (2.00 → 1.28 ms locally, one 400 ms batch per mode). Providers rejecting the table-valued PRAGMA fall back to one read per table.
+
+**Deep MySQL pages.** Five alternating runs of each query through a fresh CLI, checking identical deep rows, gave medians of 2,335 ms for `OFFSET 900000`, 2,239 ms for a deferred join and 4.48 ms for `WHERE id > 900000 ORDER BY id LIMIT 100` (first page: 4.45 ms). `EXPLAIN` showed why the indexed range helped. Here IDs are contiguous and unique. In general use the last **actual** key; a page number does not identify a row. Keep OFFSET for arbitrary page jumps. Automatically converting a sort on a nullable or nonunique column could silently skip records.
+
+**Relationship accuracy.** A BLOB `x'3031'` and text `'01'` displayed identically. Following a displayed key could return the other row; a clipped text or reformatted timestamp could miss its match. MCP now joins in the database with the source predicate still bound. For SQLite, put the parent on the left and remove the child's affinity with unary `+`. Adding a bare equality unconditionally lost valid text-parent/BLOB-child links. Limit that extra predicate to numeric parent values or confirmed text-affinity child columns on reverse lookups. The predicate matched `foreign_key_check` on 100 declared type and collation pairs.
+
+On a million indexed children and 180 unrelated tables, the first join prototype scanned the text-key index instead of seeking it. Looking up key 999999 from each parent through persistent MCP, the original / prototype / revised medians were 1.12 / 37.30 / 0.82 ms for text and 1.08 / 0.89 / 0.91 ms for integers. Three alternating batches of 11 calls after one warmup, CPUs 1,3,4,6. A nonnumeric reverse key may cost one extra `table_info` request. The numeric path needs none.
+
+Checked both directions through stdio with 5,001-character keys on PostgreSQL, binary keys on MySQL and MariaDB and the BLOB/text pair on local libSQL and D1 simulations. SQLite regression cases include composite keys, timestamps, mixed affinities, case-insensitive parent values and NULL. The native MySQL and MariaDB CLI checks also covered `FLOAT`, `BIT` and the maximum unsigned `BIGINT`. The text protocol delivers that integer as decimal bytes; use the same integer tag as for native 64-bit values.
+
+The [Go download feed](https://go.dev/dl/) lists 1.27.5 as stable. Compared that pin to 1.28rc1 **on the original code**, three alternating batches, CPU 1, 150 ms UI and one-iteration scans. Workspace 120×34: 1.489 → 1.366 ms, wide page 4.796 → 4.419 ms, unchanged 10,000-row scan 94.829 → 86.843 ms, deep page 46.386 → 47.019 ms. Keep the release on the stable compiler and the module floor at 1.26.0. The homepage reads the same `toolchain` line as release CI.
+
+Repeating the compiler comparison **on the optimized code** (three alternating batches, 220 ms UI, CPU 1) gave 1.188 → 0.987 ms for the 120×34 workspace, 3.259 → 2.973 ms for a wide page, 31.475 → 24.442 ms for an unchanged 10,000-row scan and 35.186 → 27.563 ms for 1% changes. Search was close (5.646 → 5.626 ms). Fresh CLI medians with the same 15-pair protocol were 2.774 → 2.795 ms first page, 44.829 → 45.893 ms deep and 2.970 → 3.064 ms indexed. Retest when 1.28 is stable.
+
+```sh
+go test ./internal/database -run '^$' -bench SQLiteIncomingKeys -cpu=1 -benchmem
+go test ./internal/changeprofiler -run '^$' -bench 'CheckpointWorkflow/^rows=10000$/^payload=(128|4096)$' -benchtime=1x -cpu=1 -benchmem
+go test ./internal/ui -run '^$' -bench 'WorkspaceDraw|SQLCompletionLargeCatalog|LoadedDocumentSearch/literal' -benchtime=220ms -cpu=1 -benchmem
+```
+
+### December 13: Arun and earlier clients
 
 Linux amd64, Core Ultra 7 270K Plus, VTE 0.84.0, DejaVu Sans Mono 10. Local warm runs; the VTE and grid numbers include the value-preservation changes in `850df1b`. The MCP timings predate the final UI and review fixes. These are not promises for remote hosts or benchmarks of every client. The synthetic SQLite fixture has a million orders, a 97-column table and 100 multiline documents. Its main-file SHA-256 was `b3aa5b2152c8a05a028eb8c67a56c12b6cfb71ef48dd20b0abc2ecf99514a6ef` before and after.
 
@@ -46,7 +132,7 @@ The Go benchmark for SQLite query and grid construction, without terminal drawin
 | OFFSET 900000 | 44.714 | 60.119 | 74.284 | 67.244 |
 | Indexed group 33 | 2.343 | 6.986 | 14.782 | 10.890 |
 
-Persistent: initialize once, alternate client order, one warm-up and 30 pairs per query. Time request through response line before client parsing. Fresh: one warm-up and 15 pairs with process launch, initialization as applicable, parsing and shutdown. DBX CLI started faster on all three. Persistent results favored dbterm here, but the deep-offset order reversed on an earlier run. This does not time desktop rendering. Compare every result against Python SQLite, including order. Use the actual native DBX CLI package, not a desktop executable with the same name.
+Persistent: initialize once, alternate client order, one warm-up and 30 pairs per query. Time request through response line before client parsing. Fresh: one warm-up and 15 pairs with process launch, initialization as applicable, parsing and shutdown. DBX CLI 0.4.148 started faster than a new Arun MCP process on all three. Use `--fresh-mcp` in the harness to reproduce that older comparison. This does not time desktop rendering.
 
 **Search:** `BenchmarkLoadedDocumentSearch` searches a 9,699,328-byte document for absent `shipment`. Three batches of four iterations, one CPU, Go 1.27.5: median 137.81 ms with the original case-insensitive regexp, 16.39 ms with a streaming Unicode simple-fold prefix matcher, zero allocations per timed literal scan. Input and matcher setup excluded. Above 512 KiB of values, the UI hands off immutable string references to a cancellable worker. This avoids duplicating a document to lowercase it. The grid still has row limits rather than a hard memory ceiling.
 

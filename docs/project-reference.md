@@ -65,6 +65,7 @@ modules provide focused infrastructure to both.
 | `backup_notify.go` | Send notification test messages |
 | `backup_prune.go` | Run retention pruning from the CLI |
 | `backup_process_lifecycle.go` | Stop or restart a running backup agent safely |
+| `query.go`, `connection_recovery.go` | Read-only query previews, saved profile IDs and sudo profile recovery |
 | `update.go` | Download, validate, and install a new binary |
 | `uninstall.go` | Remove the binary and optionally dbterm-owned data |
 | `version.go` | Render version, build, path, and install information |

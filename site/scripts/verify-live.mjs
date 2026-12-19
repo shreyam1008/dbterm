@@ -42,9 +42,9 @@ export async function verifyLive({ siteRoot, readDist, localPages, checkPage, im
   const images = [...imageBytes];
   for (let i = 0; i < images.length; i += 4) {
     await Promise.all(images.slice(i, i + 4).map(async ([url, expected]) => {
-      const response = await get(url, "image/png");
-      assert(expected.equals(Buffer.from(await response.arrayBuffer())), `${url}: published PNG differs from dist`);
+      const response = await get(url, url.endsWith(".webp") ? "image/webp" : "image/png");
+      assert(expected.equals(Buffer.from(await response.arrayBuffer())), `${url}: published image differs from dist`);
     }));
   }
-  console.log(`Verified ${siteRoot}: ${localPages.size} HTML pages, ${images.length} PNGs, sitemap, crawler policy, product metadata and Markdown.`);
+  console.log(`Verified ${siteRoot}: ${localPages.size} HTML pages, ${images.length} images, sitemap, crawler policy, product metadata and Markdown.`);
 }

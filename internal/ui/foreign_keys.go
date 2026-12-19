@@ -10,6 +10,7 @@ import (
 
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 type foreignKeyColumnReference struct {
@@ -70,7 +71,7 @@ func loadForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBT
 	case config.MySQL:
 		return loadMySQLForeignKeyReferences(ctx, db, namespace, tableOnly)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		return loadSQLiteForeignKeyReferences(ctx, db, dbType, tableName)
+		return loadSQLiteForeignKeyReferences(ctx, db, tableName)
 	default:
 		return nil, fmt.Errorf("foreign-key navigation is not supported for %s", dbType)
 	}
@@ -192,107 +193,25 @@ ORDER BY constraint_name, ordinal_position`, schemaName, tableName)
 	return sortedForeignKeyReferences(refs), rows.Err()
 }
 
-func loadSQLiteForeignKeyReferences(ctx context.Context, db *sql.DB, dbType config.DBType, tableName string) ([]foreignKeyReference, error) {
+func loadSQLiteForeignKeyReferences(ctx context.Context, db *sql.DB, tableName string) ([]foreignKeyReference, error) {
 	if tableName == "" {
 		return nil, fmt.Errorf("table name is required")
 	}
-	keys, err := loadSQLiteForeignKeyRows(ctx, db, dbType, tableName, "", nil)
+	keys, err := database.SQLiteForeignKeys(ctx, db, []string{tableName}, "")
 	if err != nil {
 		return nil, err
 	}
 	refs := make([]foreignKeyReference, 0)
 	for _, key := range keys {
-		if key.targetColumn.Valid {
-			refs = appendForeignKeyComponent(refs, fmt.Sprintf("fk#%d", key.id), key.targetTable, key.component())
+		if key.TargetColumn.Valid {
+			refs = appendForeignKeyComponent(refs, fmt.Sprintf("fk#%d", key.ID), key.Target, sqliteKeyComponent(key))
 		}
 	}
 	return sortedForeignKeyReferences(refs), nil
 }
 
-type sqliteForeignKeyRow struct {
-	id, seq                  int
-	targetTable, localColumn string
-	targetColumn             sql.NullString
-	onUpdate, onDelete       string
-}
-
-func (key sqliteForeignKeyRow) component() foreignKeyColumnReference {
-	return foreignKeyColumnReference{localColumn: key.localColumn, targetColumn: key.targetColumn.String, ordinal: key.seq}
-}
-
-// Incoming discovery shares the parent lookup across all referencing tables.
-type sqlitePrimaryKeys map[string]map[int]string
-
-func loadSQLiteForeignKeyRows(ctx context.Context, db *sql.DB, dbType config.DBType, tableName, onlyTarget string, primaryKeys sqlitePrimaryKeys) ([]sqliteForeignKeyRow, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA foreign_key_list(%s)", quoteIdentifier(dbType, tableName)))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var keys []sqliteForeignKeyRow
-	arity := make(map[int]int)
-	for rows.Next() {
-		var key sqliteForeignKeyRow
-		var match string
-		if err := rows.Scan(&key.id, &key.seq, &key.targetTable, &key.localColumn, &key.targetColumn, &key.onUpdate, &key.onDelete, &match); err != nil {
-			return nil, err
-		}
-		if onlyTarget != "" && !strings.EqualFold(key.targetTable, onlyTarget) {
-			continue
-		}
-		keys = append(keys, key)
-		arity[key.id]++
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// REFERENCES parent omits "to". Finish the cursor before looking up the
-	// parent's PK so this also works with a single SQLite connection.
-	for i := range keys {
-		key := &keys[i]
-		if key.targetColumn.Valid {
-			continue
-		}
-		pk, ok := primaryKeys[key.targetTable]
-		if !ok {
-			pk, err = loadSQLitePrimaryKey(ctx, db, dbType, key.targetTable)
-			if err != nil {
-				return nil, err
-			}
-			if primaryKeys == nil {
-				primaryKeys = make(sqlitePrimaryKeys)
-			}
-			primaryKeys[key.targetTable] = pk
-		}
-		// Never follow just a prefix of an invalid composite reference.
-		if len(pk) == arity[key.id] {
-			key.targetColumn.String, key.targetColumn.Valid = pk[key.seq+1]
-		}
-	}
-	return keys, nil
-}
-
-func loadSQLitePrimaryKey(ctx context.Context, db *sql.DB, dbType config.DBType, table string) (map[int]string, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(dbType, table)))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	columns := make(map[int]string)
-	for rows.Next() {
-		var cid, notNull, pk int
-		var name, dataType string
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &pk); err != nil {
-			return nil, err
-		}
-		if pk > 0 {
-			columns[pk] = name
-		}
-	}
-	return columns, rows.Err()
+func sqliteKeyComponent(key database.SQLiteForeignKey) foreignKeyColumnReference {
+	return foreignKeyColumnReference{localColumn: key.Column, targetColumn: key.TargetColumn.String, ordinal: key.Seq}
 }
 
 func appendForeignKeyComponent(refs []foreignKeyReference, name, targetTable string, component foreignKeyColumnReference) []foreignKeyReference {

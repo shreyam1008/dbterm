@@ -18,7 +18,7 @@ func BenchmarkCheckpointWorkflow(b *testing.B) {
 		for _, payloadBytes := range []int{128, 4096} {
 			label := fmt.Sprintf("rows=%d/payload=%d", rows, payloadBytes)
 			b.Run(label, func(b *testing.B) {
-				for _, operation := range []string{"capture", "scan-unchanged", "scan-one-percent", "scan-all-changed"} {
+				for _, operation := range []string{"capture", "scan-unchanged", "scan-one-percent", "scan-all-changed", "finish-all-deleted"} {
 					b.Run(operation, func(b *testing.B) {
 						benchmarkCheckpointOperation(b, rows, payloadBytes, operation)
 					})
@@ -66,6 +66,11 @@ func benchmarkCheckpointOperation(b *testing.B, rows, payloadBytes int, operatio
 	for index := range plans {
 		plans[index].Included = true
 	}
+	if operation == "finish-all-deleted" && b.N > 1 {
+		if _, err := source.Exec(`CREATE TEMP TABLE original AS SELECT * FROM items`); err != nil {
+			b.Fatal(err)
+		}
+	}
 	b.ReportAllocs()
 	b.SetBytes(int64(rows * payloadBytes))
 	for iteration := 0; iteration < b.N; iteration++ {
@@ -88,13 +93,27 @@ func benchmarkCheckpointOperation(b *testing.B, rows, payloadBytes int, operatio
 				_, err = source.Exec(`UPDATE items SET nullable=? WHERE id%100=0`, fmt.Sprintf("change-%d", iteration))
 			case "scan-all-changed":
 				_, err = source.Exec(`UPDATE items SET nullable=?`, fmt.Sprintf("change-%d", iteration))
+			case "finish-all-deleted":
+				_, err = source.Exec(`DELETE FROM items`)
 			}
 			if err != nil {
 				b.Fatal(err)
 			}
 			b.StartTimer()
-			_, err = store.Scan(ctx, source, anchor.ID, false, nil)
+			report, scanErr := store.Scan(ctx, source, anchor.ID, operation == "finish-all-deleted", nil)
 			b.StopTimer()
+			err = scanErr
+			wantUpdates := map[string]int{"scan-one-percent": rows / 100, "scan-all-changed": rows}[operation]
+			wantDeletes := 0
+			if operation == "finish-all-deleted" {
+				wantDeletes = rows
+			}
+			if err == nil && (report.Updated != int64(wantUpdates) || report.Inserted != 0 || report.Deleted != int64(wantDeletes)) {
+				b.Fatalf("wrong report: %+v", report)
+			}
+			if err == nil && operation == "finish-all-deleted" && iteration+1 < b.N {
+				_, err = source.Exec(`INSERT INTO items SELECT * FROM original`)
+			}
 		}
 		if err != nil {
 			b.Fatal(err)

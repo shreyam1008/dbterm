@@ -120,8 +120,15 @@ func TestCanceledScanKeepsLastSuccessfulDiff(t *testing.T) {
 	if _, err := store.Scan(ctx, source, anchor.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
+	execTestSQL(t, source, `DELETE FROM items`, `INSERT INTO items VALUES(2,'replacement')`)
 	canceled, cancel := context.WithCancel(ctx)
-	if _, err := store.Scan(canceled, source, anchor.ID, false, func(Progress) { cancel() }); err == nil {
+	defer cancel()
+	// Cancel after the index was loaded and the first change was written.
+	if _, err := store.Scan(canceled, source, anchor.ID, true, func(p Progress) {
+		if p.Rows > 0 {
+			cancel()
+		}
+	}); err == nil {
 		t.Fatal("expected canceled scan error")
 	}
 	rows, err := store.ListDiffRows(ctx, anchor.ID, "items", 10)
@@ -131,6 +138,10 @@ func TestCanceledScanKeepsLastSuccessfulDiff(t *testing.T) {
 	recovered, err := store.GetAnchor(ctx, anchor.ID)
 	if err != nil || recovered.Status != StatusActive {
 		t.Fatalf("anchor did not return active: %#v err=%v", recovered, err)
+	}
+	if report, err := store.Scan(ctx, source, anchor.ID, true, nil); err != nil ||
+		report.Inserted != 1 || report.Deleted != 1 || report.Updated != 0 {
+		t.Fatalf("retry did not use original baseline: %+v, %v", report, err)
 	}
 }
 
