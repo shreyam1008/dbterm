@@ -25,6 +25,13 @@ Both input hashes were unchanged and staging was empty. The
 [DBX comparison](reviews/terminal-explorer.md#measurements) reports the
 downloaded executable's timings and links the pre-release measurements.
 
+[Windows CI](https://github.com/shreyam1008/dbterm/actions/runs/50512575534/job/155859912477)
+exposed a timing assumption in the CLI test. A trivial `SELECT 1` can
+finish before the clock advances, even with `--timeout 1ns`. The revised
+test returns a first row immediately, then scans a million recursive values
+in batches. Both `1ns` and `10ms` must produce a deadline error with empty
+stdout. The deadline is a cancellation request, not a real-time guarantee.
+
 Both public APT signatures verified against the [pinned fingerprint](apt-signing.md).
 The four amd64 and arm64 indexes matched the signed metadata, and the served
 packages matched the release. The [site deployment](cloudflare-hosting.md#hosting-check--19-december-2026)
@@ -38,8 +45,17 @@ The public formula matches the tagged archive's SHA-256.
 [Scoop #19](https://github.com/shreyam1008/scoop-bucket/pull/19)
 merged after Windows checks. The [merged bucket](https://github.com/shreyam1008/scoop-bucket/actions/runs/50511544285)
 passed installation, version, update and removal checks. Both Windows hashes
-match the downloads. The local Arch recipe staged the correct executable
-and license for each architecture. Native `makepkg` and AUR publication are pending.
+match the downloads.
+
+In an isolated Arch Linux x86_64 environment, `makepkg` 7.1.0 stripped
+the prebuilt executable a second time. The staged file matched the release
+but the packaged file was 132 bytes smaller. With `!strip` and `!debug`,
+`makepkg --printsrcinfo` matched `.SRCINFO` and both packages preserved
+the release executable and license byte for byte. On x86_64, `pacman`
+installed the package, reported zero altered files and removed it cleanly.
+The installed `dbterm` reported `f7c96f9` and returned `42` from a SQLite
+query. The aarch64 package was cross-packaged and inspected only. AUR
+publication is pending.
 
 The public [WinGet directory](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm)
 listed v0.14.0. The US Microsoft Store catalog served `0.11.1.0`.
@@ -53,6 +69,11 @@ Upload was skipped; installed-package acceptance and listing access are pending.
 [Projects](https://shreyam1008.com.np/projects/) and both text indexes
 with the release number and backup measurements. [IndexNow](https://github.com/shreyam1008/buggy/actions/runs/50511948633)
 returned HTTP 200 for 69 changed URLs. This confirms receipt only.
+[Portfolio #81](https://github.com/shreyam1008/buggy/pull/81) put the
+query guide, playground and benchmark links in the generator after the
+build overwrote the source copies. The live [Markdown index](https://shreyam1008.com.np/llms.txt)
+and [plain text index](https://shreyam1008.com.np/ai.txt) matched the
+build byte for byte, with each link present once.
 
 ## Arun release — 13 December 2026
 

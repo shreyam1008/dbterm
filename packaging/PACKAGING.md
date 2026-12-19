@@ -139,8 +139,12 @@ cd dbterm-bin
 # 4. Copy and update PKGBUILD
 cp /vsk/PM/dbterm/packaging/aur/{PKGBUILD,.SRCINFO} .
 
-# 5. Test
+# 5. Test the installed package. Compare its hash with the corresponding
+#    release binary; makepkg's default stripping can change the staged file.
 makepkg -si
+pacman -Qkk dbterm-bin
+sha256sum /usr/bin/dbterm
+/usr/bin/dbterm --version
 
 # 6. Generate .SRCINFO and push
 makepkg --printsrcinfo > .SRCINFO
@@ -250,7 +254,8 @@ winget install --id Shreyam1008.dbterm --exact --source winget
 - [x] `make release-core` builds all six platform binaries
 - [x] GitHub Release tag created with all binaries attached
 - [x] Homebrew formula sha256 updated
-- [x] AUR recipe and `.SRCINFO` hashes updated; native Arch installation and publication pending
+- [x] Arch x86_64 install and removal verified; both package payloads match the release
+- [ ] Test the aarch64 package on native hardware and publish `dbterm-bin` to AUR
 - [x] Scoop manifest hash updated
 - [ ] Publish the WinGet update after validation and installation on Windows
 - [x] `cmd/dbterm/releases.txt` updated with new version as first entry
