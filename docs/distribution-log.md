@@ -13,7 +13,9 @@ served the new README and query command.
 All six Go 1.27.5 executables matched local rebuilds byte for byte. The nine
 downloads matched `checksums.txt` and all ten assets matched GitHub's digests.
 Both Debian packages contained the matching Linux binaries. The classic Snap
-had the expected name, version and confinement. It is a GitHub download.
+on GitHub contained the tagged README and license. Its executable matched
+a local rebuild using the Snap recipe, which sets the version but omits
+the commit: `--version` reports Sunkoshi and `Build dev`.
 
 The isolated Linux amd64 installer selected Sunkoshi from `latest`. The
 downloaded CLI read a saved profile and a SQLite file, accepted stdin,
@@ -27,10 +29,12 @@ downloaded executable's timings and links the pre-release measurements.
 
 [Windows CI](https://github.com/shreyam1008/dbterm/actions/runs/50512575534/job/155859912477)
 exposed a timing assumption in the CLI test. A trivial `SELECT 1` can
-finish before the clock advances, even with `--timeout 1ns`. The revised
-test returns a first row immediately, then scans a million recursive values
-in batches. Both `1ns` and `10ms` must produce a deadline error with empty
-stdout. The deadline is a cancellation request, not a real-time guarantee.
+finish before the clock advances, even with `--timeout 1ns`. The
+[revised Windows run](https://github.com/shreyam1008/dbterm/actions/runs/50513351242/job/155862323250)
+used a query that emits a first row immediately, then reads up to a million
+recursive values in batches. Both `1ns` and `10ms` produced a deadline error
+with empty stdout. A deadline can expire during connection or streaming.
+It requests cancellation, without guaranteeing an exact return time.
 
 Both public APT signatures verified against the [pinned fingerprint](apt-signing.md).
 The four amd64 and arm64 indexes matched the signed metadata, and the served
@@ -58,7 +62,9 @@ query. The aarch64 package was cross-packaged and inspected only. AUR
 publication is pending.
 
 The public [WinGet directory](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm)
-listed v0.14.0. The US Microsoft Store catalog served `0.11.1.0`.
+and [catalog](https://cdn.winget.microsoft.com/cache/source2.msix) listed
+v0.14.0. The catalog's manifest hash and both Windows asset digests matched
+that release. The US Microsoft Store catalog served `0.11.1.0`.
 The [x64 MSIX build](https://github.com/shreyam1008/dbterm/actions/runs/50511129792)
 produced `0.15.0.0` with SHA-256
 `043e0653b0a231c000bcea64d79c767d484ce7378f63626b07fc9126da59ebcb`.
@@ -73,7 +79,9 @@ returned HTTP 200 for 69 changed URLs. This confirms receipt only.
 query guide, playground and benchmark links in the generator after the
 build overwrote the source copies. The live [Markdown index](https://shreyam1008.com.np/llms.txt)
 and [plain text index](https://shreyam1008.com.np/ai.txt) matched the
-build byte for byte, with each link present once.
+build byte for byte, with each link present once. Chrome showed the correct
+channel versions at 390 and 1440 px. The [second notification](https://github.com/shreyam1008/buggy/actions/runs/50513106208)
+received HTTP 200 for 68 changed URLs.
 
 ## Arun release — 13 December 2026
 

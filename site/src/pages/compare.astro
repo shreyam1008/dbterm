@@ -63,7 +63,7 @@ const articleJsonLd = {
   headline: title,
   description,
   datePublished: "2026-08-04",
-  dateModified: "2026-12-13",
+  dateModified: "2026-12-19",
   mainEntityOfPage: canonicalUrl,
   author: { "@type": "Person", name: "Shreyam Adhikari", url: "https://shreyam1008.com.np/" },
   about: [...products, ...terminalAlternatives.map((tool) => tool.name)].map((name) => ({ "@type": "SoftwareApplication", name, applicationCategory: "DeveloperApplication" })),
@@ -110,7 +110,7 @@ const faqJsonLd = {
       <div class="site-container">
         <div class="section-heading">
           <h2 id="alternatives-title">Start with the job.</h2>
-          <p>Terminal and DBX documentation reviewed 13 December 2026.</p>
+          <p>Documentation reviewed 13 December 2026. DBX benchmarks updated <time datetime={articleJsonLd.dateModified}>19 December 2026</time>.</p>
         </div>
         <div class="alternative-list">
           <a href={withBase("/features/#quick-tour")}>

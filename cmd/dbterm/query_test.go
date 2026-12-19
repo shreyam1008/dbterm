@@ -105,8 +105,15 @@ func TestQueryCLIDeadlineDiscardsPreview(t *testing.T) {
 	const query = `WITH RECURSIVE numbers(n) AS (
 		VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 1000000
 	) SELECT 1 AS n UNION ALL SELECT n FROM numbers WHERE n % 10000 = 0`
+	// A short preview proves the same SQL can produce a row and a lookahead
+	// even if both deadlines below expire while opening the database.
+	var out bytes.Buffer
+	if err := runQueryCommand([]string{"--sqlite", path, "--limit", "1", query}, nil, &out); err != nil ||
+		out.String() != "{\"columns\":[\"n\"],\"rows\":[{\"n\":1}],\"row_count\":1,\"truncated\":true}\n" {
+		t.Fatalf("preview before deadline checks: %s, %v", out.String(), err)
+	}
 	for _, timeout := range []string{"1ns", "10ms"} {
-		var out bytes.Buffer
+		out.Reset()
 		err := runQueryCommand([]string{"--sqlite", path, "--timeout", timeout, query}, nil, &out)
 		if !errors.Is(err, context.DeadlineExceeded) || out.Len() != 0 {
 			t.Fatalf("timeout %s: got %v and %d output bytes, want deadline exceeded and no output", timeout, err, out.Len())
