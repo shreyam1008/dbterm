@@ -5,14 +5,14 @@ Codename: stable
 Architectures: amd64 arm64
 Components: main
 Description: APT repository for dbterm
-Date: Sun, 13 Dec 2026 16:04:33 +0000
+Date: Sat, 19 Dec 2026 16:28:00 +0000
 MD5Sum:
- c5a9ad0e39d8e7c14e580371d3f46b0c              522 main/binary-amd64/Packages
- 6ac9baff5ff6ba9a96df7b06962bcbce              399 main/binary-amd64/Packages.gz
- 5f93713dbea7476e99d276686906ccb3              522 main/binary-arm64/Packages
- 2856a33374a703ae5628e28382f32ef6              400 main/binary-arm64/Packages.gz
+ 21075c52d85c91fc9f4f5be14f2b99a0              522 main/binary-amd64/Packages
+ 87537a2b9980d9de860afc08c478f23f              399 main/binary-amd64/Packages.gz
+ 823b9aced066eac32ee8b5f67f7f5990              522 main/binary-arm64/Packages
+ cbd935bdbe370cebec25e7b8b5fb5e69              401 main/binary-arm64/Packages.gz
 SHA256:
- 2dc3af7e2178edc97de20209f8be619d8b8e01ecf7f4ff2be2935931cffa9659              522 main/binary-amd64/Packages
- 163c796b1469a38928f3a113fbc4f7022b8bdb2d3287c2ad2041f319624d6a8b              399 main/binary-amd64/Packages.gz
- 1675a3eccd44dd10fc5af724c54c20d2dae541269afb7f3b4fb7ea886c1b2e40              522 main/binary-arm64/Packages
- 76f0c11ee013c278c8d203d81e24a525d9c6dee272b785918999ea978dc49b4f              400 main/binary-arm64/Packages.gz
+ 46042f8aadf9e8f672196930411fe7167ed77825cf11da8c8f3bcd37f5b2d428              522 main/binary-amd64/Packages
+ 32efe055abd1c0310a2a8217c6e90105b5c8046850d50173cf2420c0408c96e8              399 main/binary-amd64/Packages.gz
+ 34b25fb18e8ecd869923c314c5b7ae500f484fe19a2bd22556996bb88d356e8a              522 main/binary-arm64/Packages
+ 679f64aad9db568dfd8cd43735cdf90bb8da5362e48a44114e5cd83eaad41641              401 main/binary-arm64/Packages.gz

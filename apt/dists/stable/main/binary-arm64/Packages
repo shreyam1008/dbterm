@@ -1,12 +1,12 @@
 Package: dbterm
-Version: 0.14.0
+Version: 0.15.0
 Architecture: arm64
 Maintainer: dbterm maintainers <shreyam1008@users.noreply.github.com>
-Filename: pool/main/d/dbterm/dbterm_0.14.0_arm64.deb
-Size: 7191762
-MD5sum: 72e7564a407e02f15408e0ad65e57237
-SHA1: 4a28b1dcc6f5c593b7aed4dbcfb66ce78d8bab21
-SHA256: 3d81e4981cf7187a754d56ef5cf6c0fa5703eef3b950ec96cc4ffd3ffd130699
+Filename: pool/main/d/dbterm/dbterm_0.15.0_arm64.deb
+Size: 7209808
+MD5sum: 5f8424fe8e1a089b502d33dd9af14c54
+SHA1: 803f86dada69bd4546e9fd9bb1fe9d8846e1306d
+SHA256: 09afda798403a0221401fd6839fb1d8f56e73fb6997dafb2b583965b298bdb2a
 Section: database
 Priority: optional
 Description: Multi-database terminal client (PostgreSQL, MySQL, SQLite)
