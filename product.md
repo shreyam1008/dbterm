@@ -9,6 +9,7 @@ dbterm is a keyboard-first database workbench created by [Shreyam Adhikari](http
 - Sort, refresh and apply typed filters.
 - Copy identifiers and follow declared relationships in either direction across table chains.
 - Run SQL and use import, export and local-service workflows.
+- Use [dbterm query](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell) for bounded, read-only JSON from an existing SQLite file or a saved connection.
 - Work with PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL and Cloudflare D1.
 - Compare checkpoints with Change Profiler. Snapshot comparison uses full reads; journals require source objects and explicit consent on supported engines.
 

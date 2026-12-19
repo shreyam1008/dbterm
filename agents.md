@@ -66,4 +66,6 @@ an opt-in, and syntax checks cannot determine every function's side effects.
 Results preserve duplicate column values by assigning repeated labels unique
 keys such as `id_2`. The `columns` array lists the keys in result order.
 
-`follow_record` only uses validated identifiers, parameterized values, and declared foreign keys. It does not guess relationships from similar column names.
+`follow_record` uses validated input identifiers, parameterized values, and declared foreign keys. Give it a unique source key. For large integer IDs use a decimal string, e.g. `{"id":"9007199254740993"}`. JSON numbers outside the safe integer range are rejected to avoid selecting a neighboring row.
+
+The tool joins on the original columns in the database, so a clipped preview, a formatted date or a binary value that looks like text cannot redirect a link. NULL components are skipped. The result covers at most 50 links, each with up to 20 rows (default 5). Check `truncated` for partial results. On remote services without a shared snapshot, records can change between reads.

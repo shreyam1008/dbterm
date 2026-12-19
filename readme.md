@@ -15,7 +15,7 @@ Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/mai
 
 ## Browse a database
 
-Start with [v0.14.0 Arun](https://github.com/shreyam1008/dbterm/releases/tag/v0.14.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
+Start with [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
 
 **[Try a foreign-key chain in your browser](https://dbterm.shreyam1008.com.np/#playground).** Start on order 1041’s `customer_id`. Press `F` then `Enter` to meet Asha Rana. Repeat on her ID to see her 23 orders. On an order ID, press `F` and choose `shipments`. `Backspace` retraces each hop. [Follow all six hops to the supplier](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/sqlite-playground.md), or try comparing rows, inspecting JSON and explaining a query.
 
@@ -50,7 +50,15 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**New in Arun:** keep eight SQL drafts per target, run a selected read, check a query plan or recall a favorite. Search loaded cells, compare two rows, copy JSON, CSV or Markdown, and compare two SQLite backups without restoring them. The experimental DuckDB reader requires a separate Linux build. See the [feature-by-feature research and benchmarks](https://dbterm.shreyam1008.com.np/comparison.md).
+**New in Sunkoshi:** read a database from a shell script, get faster SQL suggestions and search full cell values faster. In a local test, comparing two 100,000-invoice SQLite backups took 1.60 seconds instead of 2.61. Both runs found the same 100 changed balances. See the [benchmarks and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
+
+```sh
+dbterm query --sqlite shop.db 'SELECT id, state FROM orders ORDER BY id LIMIT 10'
+dbterm connections list
+dbterm query --connection PROFILE_ID --limit 20 < report.sql
+```
+
+`query` runs one read-only statement and prints JSON with ordered `columns`, `rows`, `row_count` and `truncated`. Use a SQL `LIMIT` to restrict server work. See [output types, database permissions and limits](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell).
 
 In a 120×34 VTE terminal, the development grid showed **24 records** on the same million-row SQLite fixture where Tamor showed 11 and LazySQL 0.7.0 showed 9. [Explore the screenshots](https://dbterm.shreyam1008.com.np/features/) or jump to the [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md).
 
@@ -78,8 +86,8 @@ cd dbterm
 go install ./cmd/dbterm
 ```
 
-Build from a checkout so Go can use the local Unicode layout module. The Go
-toolchain for builds is pinned in `go.mod`.
+Build from a checkout so Go can use the local Unicode layout module. [go.mod](https://github.com/shreyam1008/dbterm/blob/main/go.mod)
+pins Go 1.27.5 for release builds. Prebuilt binaries need no Go installation.
 
 For the experimental DuckDB reader, use `CGO_ENABLED=1 go build -tags duckdb -o dbterm-duck ./cmd/dbterm` on Linux amd64 or arm64 with a C/C++ toolchain. Open a standalone local file after the writer has closed. This variant disables external reads and extension autoloading. Automated DuckDB restore and DuckDB MCP access are outside its scope.
 
@@ -308,6 +316,8 @@ dbterm keeps one connection profile for the signed-in OS user. Run the TUI norma
 | `dbterm --version` | Show version/build info |
 | `dbterm --info` | Show install/config/runtime info |
 | `sudo dbterm connections recover-sudo` | Non-destructively merge connections saved by older sudo-launched versions |
+| `dbterm connections list` | Print saved IDs, names, engines and read-only flags as JSON |
+| `dbterm query --help` | Run one read-only query against an existing SQLite file or saved connection and return a JSON preview |
 | `dbterm mcp serve` | Start the local read-only MCP server for trusted agents |
 | `dbterm --update` | Update to latest release |
 | `dbterm --update X.Y.Z` | Update to a specific release |

@@ -8,6 +8,7 @@ Important scope: backup supports all five database targets; restore currently su
 
 ## Documentation
 
+- [Read-only JSON CLI](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell): `dbterm query` runs one statement against a SQLite file or a saved connection ID. Check the truncation flag and tagged values.
 - [Visual feature tour](https://dbterm.shreyam1008.com.np/features/#quick-tour): Real terminal screenshots and shortcuts for browsing, SQL tabs, backup comparison and recovery. The DuckDB preview requires a separate Linux build.
 - [Terminal database explorer comparison](https://dbterm.shreyam1008.com.np/comparison.md): Compare Harlequin, LazySQL, rainfrog, DBX and dbterm by workflow, with measurement methods and limitations.
 - [Complete user guide](https://dbterm.shreyam1008.com.np/guide.md): Installation, connections, dashboard, workspace, SQL, results, relationships, Change Profiler, services, backup, settings, CLI, paths, security, and troubleshooting.
