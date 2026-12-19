@@ -31,12 +31,38 @@ bun run --cwd site verify:live
 
 The second command reads the **canonical site**, not a preview. It checks
 direct responses, content types, indexing directives, canonical and social
-metadata, HTML and structured screenshots, PNG bytes, the image sitemap,
+metadata, HTML and structured screenshots, PNG and WebP bytes, the image sitemap,
 `robots.txt`, product data and Markdown negotiation. A build ahead of production
 should fail this comparison. Check the deployed commit and cache before
 republishing. A pass proves availability, not search indexing. In a browser,
 also try the SQLite demo and open, advance and dismiss a tour image. Verify
 the [signed APT repository](apt-signing.md) separately.
+
+## Hosting check — 19 December 2026
+
+The [Sunkoshi build](https://github.com/shreyam1008/dbterm/actions/runs/50511129793)
+published `f7c96f9` as `01a82d5`. All 166 files matched the local build.
+The custom domain and the complete signed `apt/` tree from `5d902fb` were
+preserved. [Cloudflare](https://github.com/shreyam1008/dbterm/runs/155855931673)
+and [GitHub Pages](https://github.com/shreyam1008/dbterm/actions/runs/50511216928)
+deployed the combined site and repository. The canonical site passed
+`verify:live` for eight pages, 73 images, sitemap, robots, product metadata
+and Markdown content negotiation.
+
+With reduced motion in Chrome 159 at widths 390, 1440 and 1920, only the
+hero WebP loaded from the screenshot set. Initial decoded subresources
+totaled 244,018 bytes on the live origin, including edge scripts. Compare
+like-for-like [local builds](reviews/homepage-performance.md) to isolate
+the format change. SQLite loaded only on demand. The six-hop journey,
+return state, touch controls and rejected delete all passed. With motion
+enabled the background stopped behind the sticky header and resumed on
+return. Gallery wraparound and focus restoration passed on Home, Features
+and Backup. The full-size PNG link also worked without JavaScript.
+
+The public HTTP address redirected to HTTPS (301). GitHub's Pages API
+reported `built`, `https_enforced: false` and no certificate state.
+Keep Cloudflare in front of the site. Direct HTTPS fallback through GitHub
+remains unverified.
 
 ## Hosting check — 13 December 2026
 

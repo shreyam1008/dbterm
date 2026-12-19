@@ -2,7 +2,7 @@
 
 19 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
 
-The comparison describes [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0). The December 19 measurements cover the Sunkoshi candidate. The December 13 results below cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
+The comparison describes [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0). The December 19 DBX comparison uses the release download; the development benchmarks below it track the changes leading up to release. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
 
 For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
 
@@ -31,17 +31,19 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 
 ### December 19: dbterm and DBX, same interface on each side
 
-One million SQLite orders on Linux amd64, Core Ultra 7 270K Plus. Timed the stripped, pure-Go dbterm candidate built with Go 1.27.5 and native DBX CLI/MCP 0.4.154, using isolated saved profiles. The [harness](https://github.com/shreyam1008/dbterm/blob/main/scripts/compare-read-only-mcp.py) checked the SELECT column list and every ordered row against Python SQLite, including warm-ups. The fixture hash below stayed unchanged. The view exposes the binary column as hex text so clients can agree on the wire value.
+One million SQLite orders on Linux amd64, Core Ultra 7 270K Plus. Timed the checksum-verified dbterm v0.15.0 executable (`f7c96f9`, Go 1.27.5) and native DBX CLI/MCP 0.4.154, using isolated saved profiles. The [harness](https://github.com/shreyam1008/dbterm/blob/v0.15.0/scripts/compare-read-only-mcp.py) checked the SELECT column list and every ordered row against Python SQLite, including warm-ups. The fixture hash below stayed unchanged. The view exposes the binary column as hex text so clients can agree on the wire value.
 
 | 100 ordered rows, median ms | dbterm CLI | DBX CLI | dbterm MCP | DBX MCP |
 | --- | ---: | ---: | ---: | ---: |
-| First page | 2.673 | 9.122 | 1.713 | 6.669 |
-| OFFSET 900000 | 43.101 | 53.804 | 40.428 | 44.249 |
-| Indexed group 33 | 2.879 | 10.004 | 1.798 | 6.440 |
+| First page | 2.775 | 8.477 | 1.730 | 7.384 |
+| OFFSET 900000 | 44.002 | 48.209 | 41.084 | 45.128 |
+| Indexed group 33 | 2.964 | 9.600 | 1.896 | 6.984 |
 
 Three batches, CPU affinity 1,3,4,6, warm local file cache. Each cell is the median of the three batch medians. Alternate order within each batch, discard the first pair, then measure 15 fresh launches or 30 persistent request pairs per query. CLI time includes process launch, JSON parsing and shutdown. MCP starts once per batch and measures from sending a request until receipt of the response line, before client parsing. DBX sent fewer bytes on the first page (48,368 vs 64,810). Neither test measures desktop rendering. Deep OFFSET pays for skipping most of the table; earlier runs sometimes reversed the order. For sequential reads with a stable unique key, prefer `WHERE id > last_id ORDER BY id LIMIT 100`.
 
-The earlier comparison had to start a new MCP server to read once. The dedicated CLI avoids that startup and protocol work. Its [JSON contract](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell) differs intentionally: DBX returned a large integer as a string and a BLOB as hex. dbterm uses tagged objects so these are distinguishable from ordinary text. Both preserved NULL and empty text on the SQLite fixture.
+The [pre-release batches](https://github.com/shreyam1008/dbterm/blob/v0.15.0/docs/reviews/terminal-explorer.md#measurements) gave the same ordering on these six workloads. The first-page CLI medians in the three release batches ranged from 2.71 to 3.03 ms for dbterm and 8.35 to 10.67 ms for DBX.
+
+The December 13 comparison had to start a new MCP server to read once. The dedicated CLI avoids that startup and protocol work. Its [JSON contract](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell) differs intentionally: DBX returned a large integer as a string and a BLOB as hex. dbterm uses tagged objects so these are distinguishable from ordinary text. Both preserved NULL and empty text on the SQLite fixture.
 
 ### December 19: where dbterm spent time
 

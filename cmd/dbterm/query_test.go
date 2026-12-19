@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +73,8 @@ func TestQueryCLIReadOnlyPreview(t *testing.T) {
 		{"--sqlite", path, "SELECT 1; SELECT 2"},
 		{"--sqlite", path, "SELECT 1\x00; DELETE FROM sales"},
 		{"--sqlite", path, "--limit", "201", "SELECT 1"},
-		{"--sqlite", path, "--timeout", "1ns", "SELECT 1"},
+		{"--sqlite", path, "--timeout", "0s", "SELECT 1"},
+		{"--sqlite", path, "--timeout", "31s", "SELECT 1"},
 		{"--sqlite", path, "SELECT 1 UNION ALL SELECT 1e999"},
 		{"--sqlite", path, "SELECT 1 UNION ALL SELECT zeroblob(65537)"},
 		{"--sqlite", path, "WITH RECURSIVE x(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM x WHERE i<40) SELECT zeroblob(60000) FROM x"},
@@ -88,6 +91,33 @@ func TestQueryCLIReadOnlyPreview(t *testing.T) {
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM sales").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("source count = %d, %v", count, err)
+	}
+}
+
+func TestQueryCLIDeadlineDiscardsPreview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deadline.db")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// SELECT 1 alone can finish within one Windows clock tick. Return a
+	// first row immediately, then let the driver check cancellation between
+	// batches of work instead of blocking on a single large aggregate.
+	const query = `WITH RECURSIVE numbers(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 1000000
+	) SELECT 1 AS n UNION ALL SELECT n FROM numbers WHERE n % 10000 = 0`
+	// A short preview proves the same SQL can produce a row and a lookahead
+	// even if both deadlines below expire while opening the database.
+	var out bytes.Buffer
+	if err := runQueryCommand([]string{"--sqlite", path, "--limit", "1", query}, nil, &out); err != nil ||
+		out.String() != "{\"columns\":[\"n\"],\"rows\":[{\"n\":1}],\"row_count\":1,\"truncated\":true}\n" {
+		t.Fatalf("preview before deadline checks: %s, %v", out.String(), err)
+	}
+	for _, timeout := range []string{"1ns", "10ms"} {
+		out.Reset()
+		err := runQueryCommand([]string{"--sqlite", path, "--timeout", timeout, query}, nil, &out)
+		if !errors.Is(err, context.DeadlineExceeded) || out.Len() != 0 {
+			t.Fatalf("timeout %s: got %v and %d output bytes, want deadline exceeded and no output", timeout, err, out.Len())
+		}
 	}
 }
 

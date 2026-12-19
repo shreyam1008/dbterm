@@ -1,8 +1,8 @@
 class Dbterm < Formula
   desc "Keyboard-first database client with backup support"
   homepage "https://dbterm.shreyam1008.com.np/"
-  url "https://github.com/shreyam1008/dbterm/archive/refs/tags/v0.14.0.tar.gz"
-  sha256 "46cee4a7dd036fcce5cffb41b6ee1c826803d1355594970d54ced5da04358e27"
+  url "https://github.com/shreyam1008/dbterm/archive/refs/tags/v0.15.0.tar.gz"
+  sha256 "e0b4ceab9d787e50a07f409ff0217fd3b3632761aa3ccb7cfdc23609da1f253c"
   license "MIT"
   head "https://github.com/shreyam1008/dbterm.git", branch: "main"
 

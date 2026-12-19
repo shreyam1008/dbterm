@@ -21,7 +21,7 @@ their own versions and verified hashes.
 
 ---
 
-## Package-channel status (checked 13 December 2026)
+## Package-channel status (checked 19 December 2026)
 
 | Ecosystem | Status |
 | --- | --- |
@@ -31,9 +31,9 @@ their own versions and verified hashes.
 | Homebrew | Published in [`shreyam1008/homebrew-tap`](https://github.com/shreyam1008/homebrew-tap); the tap formula records the current channel version |
 | Scoop | Published in [`shreyam1008/scoop-bucket`](https://github.com/shreyam1008/scoop-bucket); the bucket manifest records the current channel version |
 | WinGet | [`Shreyam1008.dbterm` v0.14.0](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm/0.14.0) merged in [PR #505442](https://github.com/microsoft/winget-pkgs/pull/505442) on 16 December. |
-| Microsoft Store | The [US Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves v0.11.1.0. The [v0.14.0.0 x64 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/49131709548) is a build candidate; upload awaits listing access and installed-package acceptance. |
+| Microsoft Store | The [US Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves v0.11.1.0. The [v0.15.0.0 x64 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/50511129792) is a build candidate; upload awaits listing access and installed-package acceptance. |
 | AUR | Local packaging recipe only; AUR RPC returned no published `dbterm-bin` package |
-| Snap Store | Arun's classic Snap is a GitHub release artifact. No public Snap Store channel. |
+| Snap Store | Sunkoshi's classic Snap is a GitHub release artifact. No public Snap Store channel. |
 | Flatpak | Held for now; dbterm is a terminal-first client with local database drivers and no hosted GUI service |
 
 ## Snap candidate
@@ -48,7 +48,7 @@ Build and inspect a candidate locally on Ubuntu:
 
 ```sh
 snapcraft --destructive-mode
-snap install --dangerous --classic ./dbterm_0.14.0_amd64.snap
+snap install --dangerous --classic ./dbterm_0.15.0_amd64.snap
 dbterm --version
 ```
 
@@ -101,11 +101,11 @@ mkdir -p Formula
 cp /vsk/PM/dbterm/packaging/homebrew/dbterm.rb Formula/dbterm.rb
 
 # Fill in the real sha256 of the source tarball:
-curl -fsSL https://github.com/shreyam1008/dbterm/archive/refs/tags/v0.14.0.tar.gz | sha256sum
+curl -fsSL https://github.com/shreyam1008/dbterm/archive/refs/tags/v0.15.0.tar.gz | sha256sum
 # Paste result into dbterm.rb sha256 field
 
 git add Formula/dbterm.rb
-git commit -m "Update dbterm to v0.14.0"
+git commit -m "Update dbterm to v0.15.0"
 git push
 ```
 
@@ -123,8 +123,8 @@ brew install shreyam1008/tap/dbterm
 ### Get the binary sha256 values
 
 ```bash
-curl -fsSL https://github.com/shreyam1008/dbterm/releases/download/v0.14.0/dbterm-linux-amd64 | sha256sum
-curl -fsSL https://github.com/shreyam1008/dbterm/releases/download/v0.14.0/dbterm-linux-arm64 | sha256sum
+curl -fsSL https://github.com/shreyam1008/dbterm/releases/download/v0.15.0/dbterm-linux-amd64 | sha256sum
+curl -fsSL https://github.com/shreyam1008/dbterm/releases/download/v0.15.0/dbterm-linux-arm64 | sha256sum
 ```
 
 ### Publish
@@ -139,13 +139,17 @@ cd dbterm-bin
 # 4. Copy and update PKGBUILD
 cp /vsk/PM/dbterm/packaging/aur/{PKGBUILD,.SRCINFO} .
 
-# 5. Test
+# 5. Test the installed package. Compare its hash with the corresponding
+#    release binary; makepkg's default stripping can change the staged file.
 makepkg -si
+pacman -Qkk dbterm-bin
+sha256sum /usr/bin/dbterm
+/usr/bin/dbterm --version
 
 # 6. Generate .SRCINFO and push
 makepkg --printsrcinfo > .SRCINFO
 git add PKGBUILD .SRCINFO
-git commit -m "Package dbterm v0.14.0"
+git commit -m "Package dbterm v0.15.0"
 git push
 ```
 
@@ -196,7 +200,7 @@ cd scoop-bucket
 mkdir -p bucket
 cp /vsk/PM/dbterm/packaging/scoop/dbterm.json bucket/dbterm.json
 git add bucket/dbterm.json
-git commit -m "Update dbterm to v0.14.0"
+git commit -m "Update dbterm to v0.15.0"
 git push
 ```
 
@@ -230,8 +234,8 @@ certutil -hashfile dbterm-windows-arm64.exe SHA256
 5. Validate and test on Windows, substituting the release version:
 
 ```powershell
-winget validate --manifest manifests/s/Shreyam1008/dbterm/0.14.0/
-winget install --manifest manifests/s/Shreyam1008/dbterm/0.14.0/
+winget validate --manifest manifests/s/Shreyam1008/dbterm/0.15.0/
+winget install --manifest manifests/s/Shreyam1008/dbterm/0.15.0/
 ```
 
 6. Submit PR to winget-pkgs
@@ -250,7 +254,8 @@ winget install --id Shreyam1008.dbterm --exact --source winget
 - [x] `make release-core` builds all six platform binaries
 - [x] GitHub Release tag created with all binaries attached
 - [x] Homebrew formula sha256 updated
-- [x] AUR recipe and `.SRCINFO` hashes updated; native Arch installation and publication pending
+- [x] Arch x86_64 install and removal verified; both package payloads match the release
+- [ ] Test the aarch64 package on native hardware and publish `dbterm-bin` to AUR
 - [x] Scoop manifest hash updated
-- [x] WinGet installer sha256 updated
+- [ ] Publish the WinGet update after validation and installation on Windows
 - [x] `cmd/dbterm/releases.txt` updated with new version as first entry
