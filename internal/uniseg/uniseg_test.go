@@ -61,6 +61,7 @@ func TestStepAndMetricsPreserveUnicodeBoundaries(t *testing.T) {
 		"क्ष श्रेणी 日本語 👩🏽‍💻 ☀️ 🇳🇵🇯🇵 e\u0301", "한\u200bالعَرَبِيَّة",
 		"\"Hello». «World!\" ..." + strings.Repeat("\u0301", 80),
 		"Ae\u0301\xff\xfeक्ष\r\n", "· Greek α β", "1️⃣2#️⃣",
+		" ", "│", "·", "🚀", "✅", "\xff", "\u0301", "\r\n", "👩‍🚀",
 	}
 	originalWidth := EastAsianAmbiguousWidth
 	t.Cleanup(func() { EastAsianAmbiguousWidth = originalWidth })
@@ -76,6 +77,10 @@ func TestStepAndMetricsPreserveUnicodeBoundaries(t *testing.T) {
 					_, end = utf8.DecodeRuneInString(remaining)
 				}
 				want := remaining[:end]
+				cluster, suffix, width, _ := FirstGraphemeClusterInString(remaining, -1)
+				if cluster != want || suffix != remaining[end:] || width != clusterWidth(want) {
+					t.Fatalf("first cluster of %q = (%q, %q, %d), want %q", remaining, cluster, suffix, width, want)
+				}
 				wantBoundaries := boundaryInfo(remaining, want, end)
 				for range 2 {
 					cluster, rest, boundaries, _ := StepString(remaining, -1)

@@ -2,7 +2,7 @@
 
 dbterm is a keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines server discovery, relationship navigation, SQL, checkpoints, local service controls, import/export, and verified backups in one binary.
 
-This manual covers v0.14.0 Arun. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
+This manual covers v0.15.0 Sunkoshi. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
 
 The normal first session is:
 
@@ -51,7 +51,7 @@ go install ./cmd/dbterm
 ```
 
 Build from a checkout so Go can use the local Unicode layout module. `go.mod`
-specifies the preferred toolchain for reproducible builds.
+pins Go 1.27.5 for release builds. You don't need Go to run a downloaded binary.
 
 ### Homebrew tap
 
@@ -241,6 +241,26 @@ Expanded columns show `PK`, `FK`, `NN`, and data-type metadata. Names appear fir
 
 Views can be opened as row data. Functions, procedures, triggers, and extensions open read-only definition/details pages when the engine exposes them.
 
+## Run a read-only query from the shell
+
+Use an existing SQLite file or an explicit saved connection ID. Omit the SQL argument to read one statement from standard input. Put flags before the SQL. If the SQL starts with a dash (for example, a `--` comment), put `--` before the quoted argument or use stdin.
+
+```sh
+dbterm query --sqlite shop.db 'SELECT 42 AS id, NULL AS note'
+# {"columns":["id","note"],"rows":[{"id":42,"note":null}],"row_count":1,"truncated":false}
+dbterm connections list
+dbterm query --connection PROFILE_ID --limit 20 --timeout 5s < report.sql
+```
+
+`connections list` prints the ID, display name, engine and read-only setting for each local profile. `query` never selects a profile implicitly. SQLite opens with `mode=ro`; supply a filesystem path to `--sqlite`, not a URI. Use read-only credentials on servers. PostgreSQL and MySQL/MariaDB use read-only transactions. Turso and D1 also require a profile marked read-only because they cannot enforce such a transaction here. Use `--sqlite` for local libSQL files. The optional DuckDB reader is available in the terminal and backup workflows.
+
+The same conservative read policy as `F6` rejects writes and multiple statements. Try `SELECT`, `WITH … SELECT`, `VALUES`, `EXPLAIN SELECT` or a metadata read such as `PRAGMA table_info(orders)`. Invoked functions can have side effects beyond what syntax checks can detect.
+
+- **Defaults:** 100 rows and an 8-second database deadline. `--limit` accepts 1–200, `--timeout` a positive Go duration up to `30s`. One extra row detects truncation. Set `LIMIT` in SQL as well: the preview limit does not rewrite SQL, bound the engine's work or prevent a driver from buffering the response. Some drivers drain rows on close. A deadline error at that point discards the preview. Cancellation can return before a remote query stops.
+- **Limits:** 32 KiB of UTF-8 SQL, 128 columns, 64 KiB per alias or cell and 2 MiB of encoded JSON. A size or encoding error exits nonzero without emitting a partial document. Row truncation is explicit. Check `truncated` even if you requested exactly 100 rows.
+- **Fields:** `columns` records selection order. Duplicate labels get free suffixes: `a, a, a_2` becomes `a, a_3, a_2`. SQL NULL is `null`, empty text is `""`, binary is `{"base64":"…"}` and invalid UTF-8 text received from the driver is `{"text_base64":"…"}`.
+- **Numbers and dates:** native integers outside ±9,007,199,254,740,991 use `{"integer":"…"}`. Decimal values returned as text stay strings. Nonfinite floats are rejected. Driver-parsed dates and times use `{"time":"…"}` in RFC 3339 form. For the original SQLite timestamp text, use `SELECT +placed AS placed FROM orders`. For remote JSON transports, select large IDs as `CAST(id AS TEXT)` and binary or malformed text as `hex(value)` before transport. D1 numbers outside the safe integer range are rejected; arbitrary SQL cannot recover precision or bytes lost by a driver.
+
 ## Write SQL, use autocomplete, and query history
 
 In Query, `Enter` executes the entire draft and `Shift+Enter` or `Alt+Enter` inserts a newline. `Ctrl+L` selects all the SQL so you can replace it. Queries have a 30-second execution timeout. Press `Esc` or `Ctrl+C` to request cancellation; dbterm keeps the interface responsive while the driver finishes the safe cancellation path.
@@ -295,6 +315,8 @@ Table browsing uses bounded server-side pages. The fixed header stays visible wh
 ### Filter
 
 Press `/` to build typed predicates. Supported operators are `=`, `!=`, `>`, `>=`, `<`, `<=`, contains, starts-with, `IS NULL`, and `IS NOT NULL`. **Add AND** composes predicates; Apply updates the query; Remove Last and Clear All back out safely. Tab and Shift+Tab move between form fields.
+
+For a deep page sorted by a unique, indexed `id`, use the last ID you actually saw. Filter `id > 900000` and sort ascending, or use `SELECT * FROM orders WHERE id > 900000 ORDER BY id LIMIT 100`. This lets the database seek past earlier rows. Use `<` for descending order. A nonunique sort needs a tie-breaker to avoid skipping rows.
 
 Press `V` to apply or update equality for the selected column from the clipboard or the last cell copied inside dbterm. A real SQL `NULL` becomes `IS NULL`; the text `"NULL"` remains text. Table filters are remembered for the active connection and table during the session. The first `Esc` clears filters and resets to the first page; the next returns to the Dashboard.
 

@@ -1,6 +1,14 @@
 # Homepage background performance
 
-13 December 2026 · Development build after v0.13.0 Tamor
+Updated 19 December 2026 · Sunkoshi and earlier measurements
+
+## Smaller screenshots in Sunkoshi
+
+The build encodes all 36 terminal PNGs as lossless WebP and verifies their decoded RGBA pixels against the originals. Combined size: **2,532,888 → 820,644 bytes**. The hero alone went from 157,406 to 39,940 bytes. `<picture>` lets the browser choose a format in the page and lightbox. The full-size links, GitHub README and image sitemap still point to PNGs.
+
+Compared the deployed `3ada11e` build and the candidate locally in Chrome 159 on Linux at 390×844, 1440×900 and 1920×1200. Before interaction, with reduced motion, decoded subresources at network idle fell from **349,001 to 231,535 bytes** at each size (−33.7%, excludes HTML). Only the hero screenshot loaded. No SQLite module or WASM request, horizontal overflow or gallery navigation error. With JavaScript disabled the 36 links still opened PNGs. A separate motion-enabled check found zero shader clock advances under the navigation during the relationship journey and confirmed playback resumed on return.
+
+## Earlier background work
 
 With the optimized background, the homepage used **54% less Chrome CPU time and 52% less GPU render time** in a local Intel graphics test. The WebGL2 noise field keeps the same shader, colors, pattern placement, CSS gradients and motion speed while drawing fewer frames.
 

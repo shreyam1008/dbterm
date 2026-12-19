@@ -150,10 +150,7 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 			if err := recordSchemaEvent(ctx, tx, anchorID, baseline.Name, "table_dropped", "Table was removed after the anchor"); err != nil {
 				return Anchor{}, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_diff_rows
-				(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json)
-				SELECT anchor_id,table_name,key_hash,key_blob,'deleted',row_blob,NULL,'[]'
-				FROM profiler_baseline_rows WHERE anchor_id=? AND table_name=?`, anchorID, baseline.Name); err != nil {
+			if err := recordAllDeleted(ctx, tx, anchorID, baseline.Name); err != nil {
 				return Anchor{}, err
 			}
 			if progress != nil {
@@ -172,13 +169,10 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 		}
 		canPair := sameKey(baseline, current) && columnsContain(current.Columns, baseline.KeyColumns)
 		if !canPair {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO profiler_diff_rows
-				(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json)
-				SELECT anchor_id,table_name,key_hash,key_blob,'deleted',row_blob,NULL,'[]'
-				FROM profiler_baseline_rows WHERE anchor_id=? AND table_name=?`, anchorID, baseline.Name); err != nil {
+			if err := recordAllDeleted(ctx, tx, anchorID, baseline.Name); err != nil {
 				return Anchor{}, err
 			}
-			if err := scanCurrentTable(ctx, queryer, tx, anchor, current, false, tableProgress); err != nil {
+			if err := scanCurrentTable(ctx, queryer, tx, anchor, current, nil, tableProgress); err != nil {
 				return Anchor{}, err
 			}
 			continue
@@ -186,7 +180,7 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 		// Preserve the baseline identity while selecting current columns. This
 		// pairs rows across ordinary column additions/removals without guessing.
 		current.KeyColumns, current.KeyKind = baseline.KeyColumns, baseline.KeyKind
-		if err := scanCurrentTable(ctx, queryer, tx, anchor, current, true, tableProgress); err != nil {
+		if err := scanCurrentTable(ctx, queryer, tx, anchor, current, &baseline, tableProgress); err != nil {
 			return Anchor{}, fmt.Errorf("compare %s: %w", baseline.Name, err)
 		}
 	}
@@ -208,7 +202,7 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 			progress(meter.decorate(Progress{Phase: "comparing", Table: current.Name}, false))
 			tableProgress = func(event Progress) { progress(meter.decorate(event, event.Complete)) }
 		}
-		if err := scanCurrentTable(ctx, queryer, tx, anchor, current, false, tableProgress); err != nil {
+		if err := scanCurrentTable(ctx, queryer, tx, anchor, current, nil, tableProgress); err != nil {
 			return Anchor{}, err
 		}
 	}
@@ -296,7 +290,15 @@ func (s *Store) excludedTables(ctx context.Context, anchorID string) ([]string, 
 	return result, rows.Err()
 }
 
-func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, pairBaseline bool, progress ProgressFunc) error {
+func recordAllDeleted(ctx context.Context, tx *sql.Tx, id, table string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO profiler_diff_rows
+		(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json)
+		SELECT anchor_id,table_name,key_hash,key_blob,'deleted',row_blob,NULL,'[]'
+		FROM profiler_baseline_rows WHERE anchor_id=? AND table_name=?`, id, table)
+	return err
+}
+
+func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, baseline *TablePlan, progress ProgressFunc) error {
 	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
 		return err
@@ -332,6 +334,7 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 	}
 	occurrences := map[[sha256.Size]byte]int{}
 	var count, bytesRead int64
+	var index *baselineIndex
 	lastProgress := time.Time{}
 	for rows.Next() {
 		if err := ctx.Err(); err != nil {
@@ -340,19 +343,30 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		if err := anchor.scanSnapshotValues(rows, pointers, values); err != nil {
 			return err
 		}
+		// An empty source only needs a bulk copy of the baseline.
+		if count == 0 && baseline != nil {
+			index, err = loadBaselineIndex(ctx, tx, anchor.ID, plan.Name, baseline.EstimatedRows)
+			if err != nil {
+				return err
+			}
+		}
 		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
 		if err != nil {
 			return err
 		}
 		var beforeHash, beforeBlob []byte
 		lookupErr := sql.ErrNoRows
-		if pairBaseline {
+		if index != nil {
+			beforeHash, lookupErr = index.match(keyHash, keyBlob)
+		} else if baseline != nil {
 			lookupErr = lookup.QueryRowContext(ctx, anchor.ID, plan.Name, keyHash, keyBlob).Scan(&beforeHash)
 		}
 		switch {
 		case lookupErr == nil:
-			if _, err := seen.ExecContext(ctx, anchor.ID, plan.Name, keyHash, keyBlob); err != nil {
-				return err
+			if index == nil {
+				if _, err := seen.ExecContext(ctx, anchor.ID, plan.Name, keyHash, keyBlob); err != nil {
+					return err
+				}
 			}
 			if !equalBytes(beforeHash, rowHash) {
 				if err := beforeValues.QueryRowContext(ctx, anchor.ID, plan.Name, keyHash, keyBlob).Scan(&beforeBlob); err != nil {
@@ -396,7 +410,19 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if pairBaseline {
+	bulkDelete := baseline != nil
+	if count == 0 && baseline != nil {
+		if err := recordAllDeleted(ctx, tx, anchor.ID, plan.Name); err != nil {
+			return err
+		}
+		bulkDelete = false
+	} else if index != nil {
+		bulkDelete, err = index.recordDeletes(ctx, tx, seen, anchor.ID, plan.Name)
+		if err != nil {
+			return err
+		}
+	}
+	if bulkDelete {
 		_, err = tx.ExecContext(ctx, `INSERT INTO profiler_diff_rows
 			(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json)
 			SELECT b.anchor_id,b.table_name,b.key_hash,b.key_blob,'deleted',b.row_blob,NULL,'[]'

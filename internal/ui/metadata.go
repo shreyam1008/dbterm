@@ -11,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 func (a *App) showSelectedTableMetadata() {
@@ -373,16 +374,16 @@ func (a metadataSource) buildSQLiteTableMetadata(ctx context.Context, tableName 
 	}
 
 	appendSectionTitle(&out, "Foreign Keys")
-	keys, err := loadSQLiteForeignKeyRows(ctx, a.db, a.dbType, tableName, "", nil)
+	keys, err := database.SQLiteForeignKeys(ctx, a.db, []string{tableName}, "")
 	if err != nil {
 		return "", err
 	}
 	for _, key := range keys {
-		column := key.targetColumn.String
-		if !key.targetColumn.Valid {
+		column := key.TargetColumn.String
+		if !key.TargetColumn.Valid {
 			column = "unresolved primary key"
 		}
-		appendMetadataItem(&out, fmt.Sprintf("fk#%d.%d: %s -> %s(%s) on_update=%s on_delete=%s", key.id, key.seq, key.localColumn, key.targetTable, column, key.onUpdate, key.onDelete))
+		appendMetadataItem(&out, fmt.Sprintf("fk#%d.%d: %s -> %s(%s) on_update=%s on_delete=%s", key.ID, key.Seq, key.Column, key.Target, column, key.OnUpdate, key.OnDelete))
 	}
 
 	appendSectionTitle(&out, "Indexes")

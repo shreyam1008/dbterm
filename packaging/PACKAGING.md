@@ -30,7 +30,7 @@ their own versions and verified hashes.
 | Go module / pkg.go.dev | Published |
 | Homebrew | Published in [`shreyam1008/homebrew-tap`](https://github.com/shreyam1008/homebrew-tap); the tap formula records the current channel version |
 | Scoop | Published in [`shreyam1008/scoop-bucket`](https://github.com/shreyam1008/scoop-bucket); the bucket manifest records the current channel version |
-| WinGet | [`Shreyam1008.dbterm`](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm) is public. Track the v0.14.0 update in [PR #505442](https://github.com/microsoft/winget-pkgs/pull/505442) and verify the public catalog before advertising a new package version. |
+| WinGet | [`Shreyam1008.dbterm` v0.14.0](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm/0.14.0) merged in [PR #505442](https://github.com/microsoft/winget-pkgs/pull/505442) on 16 December. |
 | Microsoft Store | The [US Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves v0.11.1.0. The [v0.14.0.0 x64 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/49131709548) is a build candidate; upload awaits listing access and installed-package acceptance. |
 | AUR | Local packaging recipe only; AUR RPC returned no published `dbterm-bin` package |
 | Snap Store | Arun's classic Snap is a GitHub release artifact. No public Snap Store channel. |

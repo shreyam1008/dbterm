@@ -3,19 +3,44 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/shreyam1008/dbterm/internal/config"
 )
 
-const connectionsRecoveryUsage = "usage: sudo dbterm connections recover-sudo"
+const connectionsRecoveryUsage = "usage: dbterm connections list | sudo dbterm connections recover-sudo"
 
 func runConnectionsCommand(args []string) error {
+	if len(args) == 1 && strings.EqualFold(strings.TrimSpace(args[0]), "list") {
+		return listSavedConnections(os.Stdout)
+	}
 	if len(args) != 1 || !strings.EqualFold(strings.TrimSpace(args[0]), "recover-sudo") {
 		return fmt.Errorf(connectionsRecoveryUsage)
 	}
 	return recoverSudoConnections()
+}
+
+func listSavedConnections(output io.Writer) error {
+	store, err := config.LoadStore()
+	if err != nil {
+		return fmt.Errorf("could not load saved profiles")
+	}
+	// Explicit field list: never serialize a ConnectionConfig or a DSN.
+	type profile struct {
+		ID       string        `json:"id"`
+		Name     string        `json:"name"`
+		Type     config.DBType `json:"type"`
+		ReadOnly bool          `json:"read_only"`
+	}
+	list := make([]profile, 0, len(store.Connections))
+	for _, cfg := range store.Connections {
+		list = append(list, profile{cfg.ID, cfg.Name, cfg.Type, cfg.ReadOnly})
+	}
+	return json.NewEncoder(output).Encode(list)
 }
 
 func mergeRecoveredConnections(current, recovered []config.ConnectionConfig) ([]config.ConnectionConfig, int, error) {

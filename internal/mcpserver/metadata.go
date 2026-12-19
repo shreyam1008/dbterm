@@ -183,25 +183,29 @@ FROM information_schema.columns c WHERE c.table_schema=$1 AND c.table_name=$2 OR
 FROM information_schema.columns WHERE table_schema=? AND table_name=? ORDER BY ordinal_position`, schema, tableOnly)
 		return scanInformationSchemaColumns(rows, err)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdentifier(cfg.Type, tableOnly)))
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var result []columnInfo
-		for rows.Next() {
-			var cid, notNull, primaryKey int
-			var name, dataType string
-			var defaultValue sql.NullString
-			if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
-				return nil, err
-			}
-			result = append(result, columnInfo{Name: name, Type: dataType, Nullable: notNull == 0, Default: defaultValue.String, PrimaryKey: primaryKey > 0})
-		}
-		return result, rows.Err()
+		return sqliteColumns(ctx, db, tableOnly)
 	default:
 		return nil, fmt.Errorf("unsupported database type %q", cfg.Type)
 	}
+}
+
+func sqliteColumns(ctx context.Context, db readsql.Queryer, table string) ([]columnInfo, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA table_info("+quoteIdentifier(config.SQLite, table)+")")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []columnInfo
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return nil, err
+		}
+		result = append(result, columnInfo{Name: name, Type: dataType, Nullable: notNull == 0, Default: defaultValue.String, PrimaryKey: primaryKey > 0})
+	}
+	return result, rows.Err()
 }
 
 func scanInformationSchemaColumns(rows *sql.Rows, err error) ([]columnInfo, error) {
@@ -259,22 +263,11 @@ ORDER BY constraint_row.conname, key_position.ordinal`, schema, tableOnly)
 FROM information_schema.key_column_usage WHERE table_schema=? AND table_name=? AND referenced_table_name IS NOT NULL
 ORDER BY constraint_name, ordinal_position`, schema, tableOnly)
 	case config.SQLite, config.Turso, config.CloudflareD1:
-		rows, err = db.QueryContext(ctx, fmt.Sprintf("PRAGMA foreign_key_list(%s)", quoteIdentifier(cfg.Type, tableOnly)))
+		keys, err := database.SQLiteForeignKeys(ctx, db, []string{tableOnly}, "")
 		if err != nil {
 			return nil, err
 		}
-		defer rows.Close()
-		var result []foreignKeyInfo
-		for rows.Next() {
-			var id, seq int
-			var target, sourceCol, targetCol, onUpdate, onDelete, match string
-			if err := rows.Scan(&id, &seq, &target, &sourceCol, &targetCol, &onUpdate, &onDelete, &match); err != nil {
-				return nil, err
-			}
-			name := fmt.Sprintf("fk#%d", id)
-			result = appendFKColumn(result, name, tableOnly, target, sourceCol, targetCol)
-		}
-		return result, rows.Err()
+		return sqliteKeysByTable(keys)[tableOnly], nil
 	default:
 		return nil, fmt.Errorf("unsupported database type %q", cfg.Type)
 	}
@@ -297,6 +290,17 @@ ORDER BY constraint_name, ordinal_position`, schema, tableOnly)
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, rows.Err()
+}
+
+func sqliteKeysByTable(keys []database.SQLiteForeignKey) map[string][]foreignKeyInfo {
+	byTable := make(map[string][]foreignKeyInfo)
+	for _, key := range keys {
+		if key.TargetColumn.Valid {
+			byTable[key.Source] = appendFKColumn(byTable[key.Source], fmt.Sprintf("fk#%d", key.ID),
+				key.Source, key.Target, key.Column, key.TargetColumn.String)
+		}
+	}
+	return byTable
 }
 
 func appendFKColumn(result []foreignKeyInfo, name, sourceTable, targetTable, sourceCol, targetCol string) []foreignKeyInfo {

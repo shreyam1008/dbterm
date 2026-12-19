@@ -143,11 +143,11 @@ func packRow(payload []byte) ([]byte, error) {
 	if rowEncoderErr != nil {
 		return nil, rowEncoderErr
 	}
-	compressed := rowEncoder.EncodeAll(payload, nil)
-	if len(compressed)+1 >= len(payload)+1 {
+	compressed := rowEncoder.EncodeAll(payload, []byte{rowEncodingZstd})
+	if len(compressed) >= len(payload)+1 {
 		return append([]byte{rowEncodingRaw}, payload...), nil
 	}
-	return append([]byte{rowEncodingZstd}, compressed...), nil
+	return compressed, nil
 }
 
 func unpackRow(payload []byte) ([]byte, error) {

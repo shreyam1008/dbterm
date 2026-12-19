@@ -1,4 +1,9 @@
 import releaseManifest from "../../../cmd/dbterm/releases.txt?raw";
+import goModule from "../../../go.mod?raw";
+
+const pinnedGo = goModule.match(/^toolchain\s+go(\d+\.\d+\.\d+)\s*$/m)?.[1];
+if (!pinnedGo) throw new Error("go.mod has no pinned release toolchain");
+export const releaseGo = pinnedGo;
 
 const releaseLine = releaseManifest
   .split(/\r?\n/)

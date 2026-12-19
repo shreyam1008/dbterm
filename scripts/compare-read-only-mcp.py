@@ -60,32 +60,37 @@ def server(command, env):
                 raise
 
 
-def launch_once(command, env, sql, dbx_cli):
+def launch_once(command, env, sql):
     start = time.perf_counter_ns()
-    if dbx_cli:
-        wire = subprocess.check_output([command, "query", "sqlite", sql, "--limit", "100", "--json"],
-                                       env=env, timeout=30)
-        rows = json.loads(wire)["rows"]
+    if "query" in command:
+        argv = [sql, "--limit", "100", "--json"] if command[-1] == "sqlite" else ["--limit", "100", sql]
+        data = json.loads(subprocess.check_output([*command, *argv], env=env, timeout=30))
     else:
         with server(command, env) as call:
             result, _, _ = call(2, "tools/call", dict(name="query_read_only", arguments=dict(
                 connection_id="review-a", sql=sql, max_rows=100)))
-            rows = result["structuredContent"]["rows"]
-    return rows, (time.perf_counter_ns() - start) / 1e6
+            data = result["structuredContent"]
+    return data, (time.perf_counter_ns() - start) / 1e6
 
 
-def compare_launches(fixture, dbterm_command, dbx_cli, env):
-    # Different interfaces: this includes initialization, parsing and shutdown.
+def compare_launches(fixture, dbterm_command, dbx_cli, env, fresh_mcp):
+    # Include startup, parsing and shutdown. Use saved profiles on both sides.
     with sqlite3.connect(fixture.as_uri() + "?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
         for name, sql in QUERIES.items():
-            expected = [dict(row) for row in db.execute(sql)]
-            clients = {"dbterm MCP": dbterm_command, "DBX CLI": dbx_cli}
+            cursor = db.execute(sql)
+            columns = [column[0] for column in cursor.description]
+            expected = [dict(row) for row in cursor]
+            clients = {"DBX CLI": [dbx_cli, "query", "sqlite"]}
+            if fresh_mcp:
+                clients["dbterm MCP"] = dbterm_command
+            else:
+                clients["dbterm CLI"] = [dbterm_command[0], "query", "--connection", "review-a"]
             samples = {client: [] for client in clients}
             for index in range(16):
                 for client in (reversed(clients) if index % 2 else clients):
-                    rows, ms = launch_once(clients[client], env, sql, client == "DBX CLI")
-                    if rows != expected:
+                    data, ms = launch_once(clients[client], env, sql)
+                    if data["rows"] != expected or data["columns"] != columns:
                         raise ValueError(f"{name}: {client} returned different rows")
                     if index:
                         samples[client].append(ms)
@@ -99,7 +104,9 @@ def compare(fixture, dbterm, dbx):
         db.row_factory = sqlite3.Row
         request = 1
         for name, sql in QUERIES.items():
-            expected = [dict(row) for row in db.execute(sql)]
+            cursor = db.execute(sql)
+            columns = [column[0] for column in cursor.description]
+            expected = [dict(row) for row in cursor]
             if len(expected) != 100:
                 raise ValueError("expected the complete large-result SQLite fixture")
             clients = {
@@ -119,7 +126,7 @@ def compare(fixture, dbterm, dbx):
                         rows = [dict(zip(data["columns"], row, strict=True)) for row in data["rows"]]
                     else:
                         rows = data["rows"]
-                    if rows != expected:
+                    if rows != expected or data["columns"] != columns:
                         raise ValueError(f"{name}: {client} returned different rows")
                     if index:
                         samples[name][client].append((elapsed, size))
@@ -132,7 +139,8 @@ def main():
     parser.add_argument("dbterm", type=Path)
     parser.add_argument("dbx_mcp", type=Path)
     parser.add_argument("dbx_data_dir", type=Path, help="isolated DBX directory with a 'sqlite' fixture profile")
-    parser.add_argument("--dbx-cli", type=Path, help="also compare fresh CLI and MCP launches")
+    parser.add_argument("--dbx-cli", type=Path, help="also compare fresh native CLI launches")
+    parser.add_argument("--fresh-mcp", action="store_true", help="use fresh dbterm MCP instead, e.g. before v0.15")
     args = parser.parse_args()
     fixture = args.fixture.resolve(strict=True)
     before = checksum(fixture)
@@ -153,8 +161,8 @@ def main():
             dbx = stack.enter_context(server([args.dbx_mcp.resolve()], env))
             samples = compare(fixture, dbterm, dbx)
         if args.dbx_cli:
-            print("Fresh processes (different interfaces):")
-            compare_launches(fixture, command, args.dbx_cli.resolve(strict=True), env)
+            print("Fresh processes (different interfaces):" if args.fresh_mcp else "Fresh CLIs:")
+            compare_launches(fixture, command, args.dbx_cli.resolve(strict=True), env, args.fresh_mcp)
     if checksum(fixture) != before:
         raise RuntimeError("fixture changed during benchmark")
     print("Persistent MCP servers:")

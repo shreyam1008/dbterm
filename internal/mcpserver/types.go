@@ -134,7 +134,7 @@ type explainQueryOutput struct {
 type followRecordInput struct {
 	ConnectionID string         `json:"connection_id,omitempty" jsonschema:"saved dbterm connection ID"`
 	Table        string         `json:"table" jsonschema:"source table, optionally schema-qualified"`
-	Key          map[string]any `json:"key" jsonschema:"one or more exact-match column values identifying the source record"`
+	Key          map[string]any `json:"key" jsonschema:"exact-match column values identifying one record; supply integers beyond the safe JSON range as decimal strings"`
 	RowsPerLink  int            `json:"rows_per_link,omitempty" jsonschema:"maximum rows per relationship, up to 20"`
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 	"github.com/shreyam1008/dbterm/internal/config"
+	"github.com/shreyam1008/dbterm/internal/database"
 )
 
 const (
@@ -91,6 +92,10 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, e
 
 	truncated := false
 	rowIndex := 0
+	// Many pages repeat status descriptions or long notes down a column.
+	// Reuse just the last escaped preview, never the cell or its raw value.
+	type textPreview struct{ value, display string }
+	var previous []textPreview
 	for rows.Next() {
 		if maxRows > 0 && rowIndex >= maxRows {
 			truncated = true
@@ -108,17 +113,30 @@ func populateTableWithLimit(results *tview.Table, rows *sql.Rows, maxRows int, e
 				typ = "BLOB"
 			}
 			reference := newResultCellReference(val, typ)
-			cellValue, cellColor := reference.preview()
+			var cellValue string
+			var cellColor tcell.Color
+			s, isText := val.(string)
+			// A comparison should not have to traverse a multi-MiB document.
+			cache := isText && len(s) > maxCellPreviewRunes && len(s) <= 32<<10
+			if cache && previous != nil && previous[c].value == s {
+				cellValue, cellColor = previous[c].display, text
+			} else {
+				cellValue, cellColor = reference.preview()
+				if strings.Contains(cellValue, "[") {
+					cellValue = tview.Escape(cellValue)
+				}
+				if cache {
+					if previous == nil {
+						previous = make([]textPreview, len(values))
+					}
+					previous[c] = textPreview{s, cellValue}
+				}
+			}
 			expansion := 0
 			if !hasMultipleColumns || c > 0 {
 				expansion = 1
 			}
 
-			// tview.Escape runs a replacement regexp and copies even tag-free
-			// strings. Every color, region and escape tag starts with '['.
-			if strings.Contains(cellValue, "[") {
-				cellValue = tview.Escape(cellValue)
-			}
 			cell := tview.NewTableCell(cellValue).
 				SetTextColor(cellColor).
 				SetBackgroundColor(resultRowBackground(rowIndex + 1)).
@@ -241,16 +259,7 @@ func normalizedDatabaseType(databaseType string) string {
 }
 
 func databaseByteValueIsText(databaseType string) bool {
-	databaseType = normalizedDatabaseType(databaseType)
-	if databaseType == "" {
-		return false
-	}
-	switch databaseType {
-	case "BYTEA", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BINARY", "VARBINARY", "BIT", "GEOMETRY", "VECTOR":
-		return false
-	default:
-		return true
-	}
+	return database.BytesAreText(databaseType)
 }
 
 func formatDatabaseDate(value time.Time) string {

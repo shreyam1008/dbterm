@@ -8,7 +8,9 @@ export const tour = captures.sections.map((section) => ({
   ...section,
   screens: captures.screenshots
     .filter((screen) => screen.section === section.id)
-    .map((screen) => ({ ...screen, src: publicPath(screen.path), width, height }))
+    .map((screen) => ({
+      ...screen, src: publicPath(screen.path), webp: publicPath(screen.path).replace(/\.png$/, ".webp"), width, height
+    }))
 }));
 
 export const explorer = tour.find((s) => s.id === "browse")!.screens[0];

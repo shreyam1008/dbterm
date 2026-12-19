@@ -40,7 +40,10 @@ const pad = (i: number) => String(i + 1).padStart(2, "0");
             {section.screens.map((screen) => (
               <figure>
                 <a href={screen.src} data-screen>
-                  <img src={screen.src} alt={screen.alt} width={width} height={height} loading="lazy" decoding="async" />
+                  <picture>
+                    <source type="image/webp" srcset={screen.webp} />
+                    <img src={screen.src} alt={screen.alt} width={width} height={height} loading="lazy" decoding="async" />
+                  </picture>
                 </a>
                 <figcaption>{screen.workflow}</figcaption>
               </figure>
@@ -73,9 +76,9 @@ const pad = (i: number) => String(i + 1).padStart(2, "0");
     function display(index: number) {
       current = (index + links.length) % links.length;
       const link = links[current];
-      const image = link.querySelector("img")!.cloneNode() as HTMLImageElement;
-      image.loading = "eager";
-      viewer.querySelector(".viewer-image")!.replaceChildren(image);
+      const picture = link.querySelector("picture")!.cloneNode(true) as HTMLPictureElement;
+      picture.querySelector("img")!.loading = "eager";
+      viewer.querySelector(".viewer-image")!.replaceChildren(picture);
       original.href = link.href;
       caption.textContent = `${current + 1} / ${links.length} · ${link.nextElementSibling!.textContent}`;
     }

@@ -1,6 +1,20 @@
 package database
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
+
+// BytesAreText distinguishes driver-returned text (including DECIMAL) from
+// binary fields. SQLite storage classes take precedence over declared types.
+func BytesAreText(databaseType string) bool {
+	switch strings.ToUpper(strings.TrimSpace(databaseType)) {
+	case "", "BYTEA", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BINARY", "VARBINARY", "BIT", "GEOMETRY", "VECTOR":
+		return false
+	default:
+		return true
+	}
+}
 
 // UniqueColumnNames preserves driver labels where possible, reserving all
 // original labels so a generated JSON key cannot hide a later SQL alias.

@@ -91,15 +91,15 @@ func collectRows(rows *sql.Rows, maxRows int, lim limits) (queryOutput, error) {
 	if encoded, marshalErr := json.Marshal(columns); marshalErr == nil {
 		usedBytes = len(encoded)
 	}
+	values := make([]any, len(columns))
+	pointers := make([]any, len(columns))
+	for i := range values {
+		pointers[i] = &values[i]
+	}
 	for rows.Next() {
 		if len(result.Rows) >= maxRows {
 			result.Truncated = true
 			break
-		}
-		values := make([]any, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
 		}
 		if err := rows.Scan(pointers...); err != nil {
 			return queryOutput{}, err

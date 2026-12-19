@@ -55,9 +55,41 @@ func TestCopyRowsPreservesDuplicateAliasesNullAndUnclippedData(t *testing.T) {
 	}
 }
 
+func TestRepeatedGridPreviewsKeepEachOriginalValue(t *testing.T) {
+	db := openRelationshipSQLite(t, "")
+	prefix := "[green]\n" + strings.Repeat("x", 110)
+	unicode := "[red]東京" + strings.Repeat("e\u0301", 105)
+	values := []any{prefix + "one", prefix + "one", prefix + "two", nil, []byte(prefix + "two"), prefix + "two", unicode, unicode, unicode + "\xff"}
+	rows, err := db.Query("VALUES (?), (?), (?), (?), (?), (?), (?), (?), (?)", values...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	grid := newResultTable()
+	if n, _, err := populateTableWithLimit(grid, rows, 10, config.SQLite, tableProjection{}); err != nil || n != len(values) {
+		t.Fatalf("preview: %d, %v", n, err)
+	}
+	for i, v := range values {
+		cell := grid.GetCell(i+1, 0)
+		ref := cell.GetReference().(resultCellReference)
+		if ref.value != fullCellValue(v) || ref.isNull != (v == nil) {
+			t.Errorf("row %d: lost value %+v", i, ref)
+		}
+		if _, binary := v.([]byte); binary {
+			if !strings.HasPrefix(cell.Text, "BLOB ") {
+				t.Errorf("missing BLOB label: %q", cell.Text)
+			}
+		} else if v != nil && cell.Text != tview.Escape(resultValuePreview(v.(string), maxCellPreviewRunes)) {
+			t.Errorf("row %d: incorrect tag or control escaping: %q", i, cell.Text)
+		}
+	}
+}
+
 func TestCellMatcherUnicodeAndLongOverlappingPrefixes(t *testing.T) {
-	texts := []string{"ΣςσΩ", "ſsß", "KkK", "한글 .*[\\]", "café", "東京\nA", "aAaAb", "aaaa", "\xff", "Ǆǅǆ"}
-	for _, needle := range []string{"σΣω", "ss", "kK", ".*[\\]", "É", "\nA", "aaab", "aAaA", "�", "ǆǄ", "Q"} {
+	long := strings.Repeat("a", 63)
+	texts := []string{"ΣςσΩ", "ſsß", "KkK", "한글 .*[\\]", "café", "東京\nA", "aAaAb", "aaaa", "\xff", "Ǆǅǆ",
+		long + "Kſ", long + "🙂k", strings.Repeat("A", 1<<16) + "kS"}
+	for _, needle := range []string{"σΣω", "ss", "kK", ".*[\\]", "É", "\nA", "aaab", "aAaA", "�", "ǆǄ", "Q", long + "k", long + "ks"} {
 		m := newCellMatcher(needle)
 		reference := regexp.MustCompile("(?i)" + regexp.QuoteMeta(needle))
 		for _, s := range texts {
