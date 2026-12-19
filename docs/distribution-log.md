@@ -1,5 +1,59 @@
 # dbterm distribution and promotion log
 
+## Sunkoshi release — 19 December 2026
+
+[v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0)
+shipped from `f7c96f9` via [PR #30](https://github.com/shreyam1008/dbterm/pull/30).
+[Main CI](https://github.com/shreyam1008/dbterm/actions/runs/50510663367)
+and [publication](https://github.com/shreyam1008/dbterm/actions/runs/50510663364)
+passed. The tag, Go proxy version and `@latest` resolved to the same commit.
+[pkg.go.dev](https://pkg.go.dev/github.com/shreyam1008/dbterm@v0.15.0)
+served the new README and query command.
+
+All six Go 1.27.5 executables matched local rebuilds byte for byte. The nine
+downloads matched `checksums.txt` and all ten assets matched GitHub's digests.
+Both Debian packages contained the matching Linux binaries. The classic Snap
+had the expected name, version and confinement. It is a GitHub download.
+
+The isolated Linux amd64 installer selected Sunkoshi from `latest`. The
+downloaded CLI read a saved profile and a SQLite file, accepted stdin,
+distinguished NULL from empty text, preserved `9007199254740993`, `नेपाल`
+and binary data, and rejected a delete, a second statement and an oversized
+cell without emitting partial JSON. The backup comparison reported one
+insert, one update and two deletes, including one copy of a duplicate row.
+Both input hashes were unchanged and staging was empty. The
+[DBX comparison](reviews/terminal-explorer.md#measurements) reports the
+downloaded executable's timings and links the pre-release measurements.
+
+Both public APT signatures verified against the [pinned fingerprint](apt-signing.md).
+The four amd64 and arm64 indexes matched the signed metadata, and the served
+packages matched the release. The [site deployment](cloudflare-hosting.md#hosting-check--19-december-2026)
+preserved the repository.
+
+[Homebrew #10](https://github.com/shreyam1008/homebrew-tap/pull/10)
+passed installation tests on macOS and Linux
+[before](https://github.com/shreyam1008/homebrew-tap/actions/runs/50511234597)
+and [after merge](https://github.com/shreyam1008/homebrew-tap/actions/runs/50512126198).
+The public formula matches the tagged archive's SHA-256.
+[Scoop #19](https://github.com/shreyam1008/scoop-bucket/pull/19)
+merged after Windows checks. The [merged bucket](https://github.com/shreyam1008/scoop-bucket/actions/runs/50511544285)
+passed installation, version, update and removal checks. Both Windows hashes
+match the downloads. The local Arch recipe staged the correct executable
+and license for each architecture. Native `makepkg` and AUR publication are pending.
+
+The public [WinGet directory](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm)
+listed v0.14.0. The US Microsoft Store catalog served `0.11.1.0`.
+The [x64 MSIX build](https://github.com/shreyam1008/dbterm/actions/runs/50511129792)
+produced `0.15.0.0` with SHA-256
+`043e0653b0a231c000bcea64d79c767d484ce7378f63626b07fc9126da59ebcb`.
+The receipt, identity, `dbterm.exe` alias and embedded executable matched.
+Upload was skipped; installed-package acceptance and listing access are pending.
+
+[Portfolio #80](https://github.com/shreyam1008/buggy/pull/80) updated
+[Projects](https://shreyam1008.com.np/projects/) and both text indexes
+with the release number and backup measurements. [IndexNow](https://github.com/shreyam1008/buggy/actions/runs/50511948633)
+returned HTTP 200 for 69 changed URLs. This confirms receipt only.
+
 ## Arun release — 13 December 2026
 
 [Workbench #23](https://github.com/shreyam1008/dbterm/pull/23) and

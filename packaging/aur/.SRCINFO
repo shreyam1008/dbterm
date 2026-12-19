@@ -1,6 +1,6 @@
 pkgbase = dbterm-bin
 	pkgdesc = Keyboard-first terminal database client for PostgreSQL, MySQL, SQLite, Turso, and Cloudflare D1
-	pkgver = 0.14.0
+	pkgver = 0.15.0
 	pkgrel = 1
 	url = https://dbterm.shreyam1008.com.np/
 	arch = x86_64
@@ -9,11 +9,11 @@ pkgbase = dbterm-bin
 	provides = dbterm
 	conflicts = dbterm
 	conflicts = dbterm-git
-	source = LICENSE-0.14.0::https://raw.githubusercontent.com/shreyam1008/dbterm/v0.14.0/LICENSE
+	source = LICENSE-0.15.0::https://raw.githubusercontent.com/shreyam1008/dbterm/v0.15.0/LICENSE
 	sha256sums = a98cfa788e15cae19c08dad8d612c12f21f755d4ea2289b48e4d47ad236664f2
-	source_x86_64 = dbterm-linux-amd64::https://github.com/shreyam1008/dbterm/releases/download/v0.14.0/dbterm-linux-amd64
-	sha256sums_x86_64 = d2a6a4c20234aa25acb1adf804239ac9a9c94c1eb0b234bb1ab6361aacb37e32
-	source_aarch64 = dbterm-linux-arm64::https://github.com/shreyam1008/dbterm/releases/download/v0.14.0/dbterm-linux-arm64
-	sha256sums_aarch64 = b38562c54babf759e10ef9c58cf2a276f34a72c40189abd376a21a251bf72a1b
+	source_x86_64 = dbterm-linux-amd64::https://github.com/shreyam1008/dbterm/releases/download/v0.15.0/dbterm-linux-amd64
+	sha256sums_x86_64 = 72fe80da4ce3b20eb2315fa54e2680afed1fd77774fd11283702825733a2de66
+	source_aarch64 = dbterm-linux-arm64::https://github.com/shreyam1008/dbterm/releases/download/v0.15.0/dbterm-linux-arm64
+	sha256sums_aarch64 = a34efc6d42ec231ee4529e5e59ce512806838e07a4962588d5433320991adf96
 
 pkgname = dbterm-bin

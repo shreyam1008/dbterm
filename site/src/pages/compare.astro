@@ -145,7 +145,7 @@ const faqJsonLd = {
           </article>
           <article>
             <h3>How fast is a read from the shell?</h3>
-            <p>On a local million-row SQLite database, the first 100 ordered rows took <strong>2.67 ms</strong> with <a href={withBase("/guide/#run-a-read-only-query-from-the-shell")}>dbterm query</a> and <strong>9.12 ms</strong> with DBX CLI 0.4.154. With persistent MCP servers the medians were 1.71 and 6.67 ms. Deep reads were closer. We checked every row and column, and excluded desktop rendering.</p>
+            <p>On a local million-row SQLite database, the first 100 ordered rows took <strong>2.78 ms</strong> with <a href={withBase("/guide/#run-a-read-only-query-from-the-shell")}>dbterm query</a> v0.15.0 and <strong>8.48 ms</strong> with DBX CLI 0.4.154. With persistent MCP servers the medians were 1.73 and 7.38 ms. Deep reads were closer. We checked every row and column, and excluded desktop rendering.</p>
             <a href="https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md">Read the measurements and tradeoffs →</a>
           </article>
         </div>
