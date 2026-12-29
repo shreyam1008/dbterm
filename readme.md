@@ -50,7 +50,7 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.82 seconds in a development build and 41.6 seconds in v0.15.0. Both returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
+**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.79 seconds in v0.16.0 and 41.56 seconds in v0.15.0. Both releases returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
 
 For a single read from a shell script:
 

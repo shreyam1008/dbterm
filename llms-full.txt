@@ -60,7 +60,7 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.82 seconds in a development build and 41.6 seconds in v0.15.0. Both returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
+**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.79 seconds in v0.16.0 and 41.56 seconds in v0.15.0. Both releases returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
 
 For a single read from a shell script:
 
@@ -3002,15 +3002,17 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 
 ### December 29: from two SQLite files to a changed field
 
-Linux amd64, Intel Core Ultra 7 270K Plus, Go 1.27.5. Local files, three runs per build, medians. Background load and the filesystem cache can affect timings. The image comparison used the v0.15.0 Linux download and a stripped Trishuli development build, each pinned to the same CPU with an isolated profile and temporary directory. `dbterm backup compare --rows` includes inspection, hashing, staging, comparison, ordered JSON Lines output and cleanup.
+Linux amd64, Intel Core Ultra 7 270K Plus, Go 1.27.5. Local files, three runs per release, medians. The image comparison used the checksum-verified v0.15.0 and v0.16.0 Linux downloads, each pinned to CPU 3 with an isolated profile and temporary directory. The releases ran in separate batches. Background load and the filesystem cache can affect timings. `dbterm backup compare --rows` includes inspection, hashing, staging, comparison, ordered JSON Lines output and cleanup.
 
-| Invoices | v0.15.0 | Trishuli development | Median peak RSS, KiB |
+| Invoices | v0.15.0 | v0.16.0 | Median peak RSS, KiB |
 | ---: | ---: | ---: | ---: |
-| 1,000 | 63.6 ms | 63.0 ms | 29,308 → 20,256 |
-| 100,000 | 1.70 s | 145 ms | 190,828 → 32,728 |
-| 131,072 | 2.10 s | 163 ms | 204,160 → 32,472 |
-| 131,073 | 3.54 s | 164 ms | 177,160 → 32,404 |
-| 1,000,000 | 41.56 s | 815 ms | 251,528 → 34,204 |
+| 1,000 | 63.6 ms | 65.9 ms | 29,308 → 19,960 |
+| 100,000 | 1.70 s | 132 ms | 190,828 → 32,248 |
+| 131,072 | 2.10 s | 150 ms | 204,160 → 32,372 |
+| 131,073 | 3.54 s | 156 ms | 177,160 → 32,500 |
+| 1,000,000 | 41.56 s | 787 ms | 251,528 → 33,732 |
+
+The million-row release runs took 807, 787 and 787 ms, close to the [development median of 815 ms](https://github.com/shreyam1008/dbterm/blob/v0.16.0/docs/reviews/terminal-explorer.md#measurements). The 1,000-row case showed no speedup.
 
 Each invoice had an integer primary key `id` starting at zero, a client ID, a note and `balance_cents = id + 12564`. The second file reset balances to zero where `id % 1000 = 0`. The 100,000-row case reused the earlier fixture including its client table. At every size the ordered change objects matched byte for byte, totals and evidence agreed, the input hashes stayed fixed and staging was empty on return. Both builds still read both images. Most of the savings came from skipping local baseline writes for unchanged rows. Sparse changes and matching SQLite rowid aliases are favorable conditions; keyless data, changed layouts and large reports can cost much more.
 
@@ -3041,6 +3043,18 @@ Additional checks and design decisions:
 - VTE reopened an older report. At 80×24, a 406-change case exercised schema-only details, live filtering, arrow navigation across the 200-row boundary, changed-field jumps and reset. A primary-key migration exposed repeated old IDs in the preview; inserted rows now use their recorded identities.
 
 Verification also covered signed key extremes, malformed text, storage classes, duplicates, cancellation, encrypted comparison and a local encrypted copy/restore rehearsal. Disposable PostgreSQL 19, MySQL 8.4.11 and MariaDB 11.8.6 ran the journal suites. Local libSQL and D1 simulations covered reads and relationship navigation. Hosted latency and service limits remain unmeasured.
+
+### December 29: Trishuli and DBX
+
+Retested the [v0.16.0 release](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0) (`b560160`) against DBX CLI and MCP 0.4.154 with the same million orders, CPU affinity and three-batch protocol described below. The [harness](https://github.com/shreyam1008/dbterm/blob/v0.16.0/scripts/compare-read-only-mcp.py) checked each ordered result against SQLite. Every result matched and the database SHA-256 stayed fixed.
+
+| 100 ordered rows, median ms | dbterm CLI | DBX CLI | dbterm MCP | DBX MCP |
+| --- | ---: | ---: | ---: | ---: |
+| First page | 3.224 | 9.669 | 1.789 | 6.903 |
+| OFFSET 900000 | 46.107 | 49.168 | 42.672 | 46.667 |
+| Indexed group 33 | 3.674 | 9.531 | 2.076 | 7.519 |
+
+DBX sent fewer bytes on the first MCP page (48,368 vs 64,810). Both CLIs were slower on the first page than in the December 19 batches. These separate runs capture host load as well as program behavior. The cost of skipping 900,000 rows still dominates a deep page.
 
 ### December 19: dbterm and DBX, same interface on each side
 
