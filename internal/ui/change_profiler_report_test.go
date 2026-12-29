@@ -145,6 +145,7 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	}
 	grid.Select(200, 0)
 	backupRoundKey(a, tcell.KeyEnter, 0)
+	screen.SetSize(60, 16)
 	for _, key := range []rune{']', '[', ']'} {
 		backupRoundKey(a, tcell.KeyRune, key)
 		a.app.ForceDraw()
@@ -156,6 +157,27 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 		if row, _ := grid.GetSelection(); row != want || !ok || detail == grid || !strings.Contains(detail.GetTitle(), number) {
 			t.Fatalf("detail step %c: grid at %d, expected row %s in detail", key, row, number)
 		}
+	}
+	// A destination page can load successfully even though one of its
+	// deferred rows is unreadable. The original detail must stay open.
+	catalog, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	if _, err := catalog.Exec(`UPDATE profiler_diff_rows SET after_blob=zeroblob(16384)
+		WHERE table_name='records' AND key_hash=(SELECT key_hash FROM profiler_diff_rows
+			WHERE table_name='records' ORDER BY kind,key_hash,key_blob LIMIT 1 OFFSET 199)`); err != nil {
+		t.Fatal(err)
+	}
+	prior := a.app.GetFocus()
+	backupRoundKey(a, tcell.KeyRune, '[')
+	if !a.pages.HasPage("alert") {
+		t.Fatal("unreadable deferred row should fail after loading the page")
+	}
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	if row, _ := grid.GetSelection(); row != 1 || a.app.GetFocus() != prior || !strings.Contains(grid.GetTitle(), "201–400") {
+		t.Fatal("failed deferred detail changed the selected page, row or focus")
 	}
 	backupRoundKey(a, tcell.KeyEscape, 0)
 	if row, _ := grid.GetSelection(); row != 1 || a.app.GetFocus() != grid || !strings.Contains(grid.GetTitle(), "201–400") {

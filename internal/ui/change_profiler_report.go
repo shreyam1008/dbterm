@@ -473,7 +473,7 @@ func profilerReportName(name string, width int) string {
 func profilerReportFooterText(width int) string {
 	full := " [yellow]/[-] Find table  │  [yellow]F[-] Kind  │  [yellow]A[-] All  │  [yellow]Tab[-] Panel  │  [yellow][ / ][-] Page  │  [yellow]Home/End[-] First/last  │  [yellow]Enter[-] Row detail  │  [yellow]Esc[-] Back "
 	short := " [yellow]/[-] Table  [yellow]F[-] Kind  [yellow]A[-] All  [yellow]Tab[-] Panel  [yellow][ / ][-] Page  [yellow]Home/End[-]  [yellow]Enter[-] Detail  [yellow]Esc[-] Back "
-	minimal := "[yellow]/[-] Find [yellow]F[-] Kind [yellow]A[-] All [yellow]Tab[-] Panel [yellow][ / ][-] Page [yellow]Enter[-] Row [yellow]Esc[-] Back"
+	minimal := "[yellow]/[-] Find [yellow]F[-] Kind [yellow]A[-] All [yellow]Tab[-] [yellow][ / ][-] Page [yellow]Home/End[-] [yellow]Enter[-] Row [yellow]Esc[-]"
 	return footerTextThatFits(width, full, short, minimal, "[yellow]/[-] Find [yellow]F[-] Kind [yellow]Tab[-] [yellow][ / ][-] [yellow]Enter[-] [yellow]Esc[-]")
 }
 

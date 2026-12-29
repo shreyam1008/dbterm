@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -107,6 +108,9 @@ func (a *App) openDiffDetail(row profiler.DiffRow, left, right, title string, re
 	if step != nil {
 		jump += " · [/] row"
 	}
+	// Keep the position visible when the full row label would crowd out
+	// navigation hints on a narrow terminal.
+	compact := strings.TrimPrefix(title, string(row.Kind)+" row ")
 	grid := tview.NewGrid().AddItem(table, 1, 1, 1, 1, 0, 0, true)
 	var lastWidth int
 	grid.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
@@ -115,7 +119,8 @@ func (a *App) openDiffDetail(row profiler.DiffRow, left, right, title string, re
 		if modalW != lastWidth {
 			lastWidth = modalW
 			table.SetTitle(footerTextThatFits(modalW-2, " "+title+jump+" · Enter full cell · Esc back ",
-				" "+title+jump+" · Enter cell · Esc ", " "+title+jump+" · Enter · Esc ", " Enter cell"+jump+" · Esc ",
+				" "+title+jump+" · Enter cell · Esc ", " "+title+jump+" · Enter · Esc ",
+				" "+compact+jump+" · Enter · Esc ", " "+compact+jump+" · Esc ", " Enter cell"+jump+" · Esc ",
 				" "+title+" · Enter cell · Esc ", " Enter full cell · Esc back "))
 			labelWidth := clamp(modalW/4, 10, 20)
 			valueWidth := max(6, (modalW-labelWidth-6)/2)

@@ -136,6 +136,19 @@ func TestOrderedBaselineRollbackAndCancellation(t *testing.T) {
 	if err != nil || after.Status != StatusActive || !after.LastScannedAt.Equal(report.LastScannedAt) {
 		t.Fatalf("changed prior report: %+v, %v", after, err)
 	}
+	// A failed catalog write must abort, even when the count would later
+	// invalidate the ordered scan. A retry could hide the original error.
+	execTestSQL(t, store.db, `CREATE TRIGGER reject_change BEFORE INSERT ON profiler_diff_rows
+		WHEN NOT EXISTS (SELECT 1 FROM profiler_seen_rows) BEGIN SELECT RAISE(ABORT,'catalog write failed'); END`)
+	_, err = store.Scan(ctx, db, a.ID, true, nil)
+	if err == nil || !strings.Contains(err.Error(), "catalog write failed") {
+		t.Fatalf("expected a catalog error, got %v", err)
+	}
+	execTestSQL(t, store.db, `DROP TRIGGER reject_change`)
+	after, err = store.GetAnchor(ctx, a.ID)
+	if err != nil || after.Status != StatusActive || !after.LastScannedAt.Equal(report.LastScannedAt) {
+		t.Fatalf("catalog error replaced prior report: %+v, %v", after, err)
+	}
 	// Even a well-hashed decimal text key must never pair with an integer.
 	key, hash, err := encodeRowKey(normalizedRow([]string{"id"}, []string{"INTEGER"}, []any{"1"}), []string{"id"}, KeyPrimary, 0)
 	if err != nil {

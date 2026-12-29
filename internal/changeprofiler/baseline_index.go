@@ -36,9 +36,9 @@ type baselineIndex struct {
 	matched int
 }
 
-// Above the normal index limit, try a lossless representation of keys
-// differing only in one signed decimal value. Store the surrounding bytes
-// once. No hash truncation, pointer per row, or change to the saved format.
+// Try this layout for local SQLite rowid aliases and above the general
+// index limit. Only the signed decimal changes; the surrounding bytes are
+// shared. Each entry retains the full row hash.
 type integerEntry struct {
 	key     int64
 	rowHash [sha256.Size]byte
