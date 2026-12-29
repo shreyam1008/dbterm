@@ -38,6 +38,27 @@ republishing. A pass proves availability, not search indexing. In a browser,
 also try the SQLite demo and open, advance and dismiss a tour image. Verify
 the [signed APT repository](apt-signing.md) separately.
 
+## Gandaki hosting check — 29 December 2026
+
+The [website workflow](https://github.com/shreyam1008/dbterm/actions/runs/52482996068)
+published `ffde2ee` as `f637095`. All 166 files matched the build, the CNAME
+was intact and the signed `apt/` tree matched `c36cc1d`. Both
+[Cloudflare](https://github.com/shreyam1008/dbterm/runs/162362889580) and
+[GitHub Pages](https://github.com/shreyam1008/dbterm/actions/runs/52483168596)
+passed. An early check saw the old release on some routes. After deployment,
+the canonical URLs served the expected metadata, nine Markdown files and
+both text indexes byte for byte. `verify:live` passed for eight pages, 73
+images, the sitemap and crawler policy.
+
+Chrome 159 followed six SQLite relationships and retraced them, compared
+fields, reopened the selected cell and checked touch input. A refused
+delete left 340 orders intact. The animated background paused offscreen
+and resumed on return. The comparison and performance links fit and took
+keyboard focus at 320, 390 and 1440 px. The screenshot tour also worked
+with JavaScript off. HTTP redirected through Cloudflare to HTTPS. GitHub
+still reported `https_enforced: false` with no certificate state, so direct
+custom-domain HTTPS fallback remains unverified.
+
 ## Hosting check — 29 December 2026
 
 The [Trishuli build](https://github.com/shreyam1008/dbterm/actions/runs/52469415570)

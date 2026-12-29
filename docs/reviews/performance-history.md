@@ -37,6 +37,11 @@ Trishuli can hold 1,048,576 compact entries. One more row used to switch the who
 | 1,000,000 | 10,000 | 3.006 → 2.655 s | 1.13× | 2.945 → 2.593 s |
 | 1,048,577 | 10,485 | 27.962 → 4.120 s | 6.79× | 25.603 → 3.926 s |
 
+To check the shared results, send each `items` row from `WalkDiffRows` to Go's `json.NewEncoder(hash).Encode(row)` in order, including each trailing newline. Exclude the summary. The SHA-256 values were:
+
+- 1,000,000 rows: `6008dd461280b6e821ff0b336dfb4ceeafe09a08e475cf8ed45a8b33dc7bd77c`
+- 1,048,577 rows: `967c75e53c9fce82ad110a5be0d2cea8a2130e376369051baf71f00b185151c4`
+
 At 1,048,577 rows, process peak RSS **increased** from 234,768 to 287,480 KiB (22.5%, `/usr/bin/time`, includes opening the catalog and hashing the result). The sort also needs temporary space proportional to the keys and fingerprints. A Linux trace on a separate mixed fixture showed two unnamed `0600` temporary files. Allow room on the temporary volume and protect it like the saved reports. The Go index limit excludes SQLite caches, sort buffers, the current row and the report.
 
 ### Which tables benefit?
@@ -62,7 +67,7 @@ The [website measurements](homepage-performance.md) cover a different workload. 
 
 Linux amd64, Intel Core Ultra 7 270K Plus, Go 1.27.5, CPU 3, one benchmark CPU, local files, 29 December 2026. These are source benchmarks. Koshi `52e43bb` used a Go overlay with the common workflow and report assertions, retaining the current toolchain and module graph. Trishuli `67fd508` has the same internal Go code as v0.16.0 `b560160`. Gandaki used `1342843`'s snapshot implementation. Concurrent work and warm filesystem caches affect these local observations.
 
-Run from a clean Gandaki checkout with the two historical tags available. Choose a CPU allowed on your machine or omit `--cpu`. Put `TMPDIR` on a local volume with several GiB free for the large case.
+Run from a clean Gandaki checkout with the two historical tags available. Choose a CPU allowed on your machine or omit `--cpu`. Put `TMPDIR` on a local volume with several GiB free for the large case. The `large` command creates fresh catalogs. For the shared-baseline timings, reuse one catalog per size as described [above](#crossing-the-compact-index-limit).
 
 ```sh
 python3 scripts/compare-snapshots.py common --cpu 3
@@ -73,3 +78,9 @@ go test ./internal/changeprofiler -run '^$' -bench '^BenchmarkReportPage$' -benc
 ```
 
 The [runner](../../scripts/compare-snapshots.py) rotates the first version over three rounds without discarding a warmup, using `-test.cpu=1 -test.benchtime=1x -test.count=1 -test.benchmem`. The [fixture](../../internal/changeprofiler/performance_test.go) creates `items(id INTEGER PRIMARY KEY, text_value TEXT NOT NULL, nullable TEXT, binary_value BLOB, amount REAL)` with IDs from 1, repeating 128-byte text unless specified, NULL, three binary bytes and `id/7.0`. The sparse update sets `nullable='change-0'` where `id%100=0`. Setup and mutations are excluded; database I/O and saving the report are included. Compare like operations, check counts and keep the raw samples when investigating a regression.
+
+### Check against the published runner
+
+We repeated the three Python benchmark sets with the same Gandaki implementation. `common` and `dense` used `d500af1`; `large` used `94a7724`, merged as `ffde2ee`. The 100,000-row sparse medians were 1,314, 380 and 280 ms for Koshi, Trishuli and Gandaki.
+
+At one million rows the fresh-catalog Trishuli and Gandaki medians were 3.01 and 2.94 s. At 1,048,577 rows they were 33.82 and 3.99 s. Finishing after deleting every row remained slower for 128-byte text (69 → 80 ms), while the 4,096-byte case switched direction (77 → 69 ms). This variation is why the original results, repeat runs and shared-baseline measurements are reported separately.
