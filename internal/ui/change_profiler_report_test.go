@@ -145,8 +145,8 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	}
 	grid.Select(200, 0)
 	backupRoundKey(a, tcell.KeyEnter, 0)
-	screen.SetSize(60, 16)
-	for _, key := range []rune{']', '[', ']'} {
+	for i, key := range []rune{']', '[', ']'} {
+		screen.SetSize(40+20*i, 16)
 		backupRoundKey(a, tcell.KeyRune, key)
 		a.app.ForceDraw()
 		want, number := 1, "201/425"
