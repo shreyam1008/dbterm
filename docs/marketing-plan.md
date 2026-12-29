@@ -316,7 +316,7 @@ Record a baseline before a launch and review 7, 30, and 90 days later. Use campa
 
 - [x] Execute the custom-domain runbook in one controlled window.
 - [x] Publish the case study at `/log/building-dbterm/` and update the GitHub repository homepage.
-- [x] Submit to Awesome TUI and email the Terminal Trove curator. [Awesome TUI](https://awesometui.com/dbterm) is live. Follow up on Terminal Trove in the original thread.
+- [x] Submit to Awesome TUI and email the Terminal Trove curator. [Awesome TUI’s database directory](https://awesometui.com/database) lists dbterm. Follow up on Terminal Trove in the original thread.
 - [ ] Publish the remote PostgreSQL backup and server-first MySQL guides.
 - [x] Publish the tailored `r/tui` project post.
 - [ ] Wait for moderator approval of the submitted `r/golang` post; do not repost while pending.

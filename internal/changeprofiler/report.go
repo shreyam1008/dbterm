@@ -12,6 +12,22 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// ReportOverview reads totals, schema events and table counts from a single
+// catalog snapshot. The checkpoint list can predate another terminal's scan.
+func (s *Store) ReportOverview(ctx context.Context, id string) (Anchor, []TableSummary, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Anchor{}, nil, err
+	}
+	defer tx.Rollback()
+	anchor, err := scanAnchor(tx.QueryRowContext(ctx, selectAnchor+` WHERE id=?`, id))
+	if err != nil {
+		return Anchor{}, nil, err
+	}
+	tables, err := tableSummaries(ctx, tx, id)
+	return anchor, tables, err
+}
+
 // ReportRow holds a small preview and an exact position in one saved report.
 // Large values, including highly compressible documents, are read on Enter.
 type ReportRow struct {
@@ -22,6 +38,31 @@ type ReportRow struct {
 
 func (r ReportRow) Fingerprint() string {
 	return fmt.Sprintf("row %x", r.hash[:min(6, len(r.hash))])
+}
+
+// The table summary describes the baseline. If the primary key changed,
+// inserted rows may still have a column with its old name. Use the identity
+// saved with each insertion, just as we do for deferred previews.
+func (r ReportRow) DisplayKeys(table TableSummary) []string {
+	if !table.SchemaChanged || r.Kind != DiffInserted {
+		return table.KeyColumns
+	}
+	var key struct {
+		Row encodedRow `json:"r"`
+	}
+	if r.Key == "" || json.Unmarshal([]byte(r.Key), &key) != nil {
+		return nil
+	}
+	names := make([]string, 0, len(key.Row.Cells))
+	for _, c := range key.Row.Cells {
+		names = append(names, c.Name)
+	}
+	// A full-row identity can represent multiple identical copies. Keep
+	// their distinct fingerprints when the key covers the entire row.
+	if !r.Deferred && len(names) == len(r.After) && !slices.Equal(names, table.KeyColumns) {
+		return nil
+	}
+	return names
 }
 
 const previewBytes = 8192
@@ -58,12 +99,14 @@ func (s *Store) ReportPage(ctx context.Context, anchor Anchor, table string, kin
 	if limit <= 0 || limit > 200 || offset < 0 {
 		return nil, fmt.Errorf("invalid report page")
 	}
+	// Without the kind index SQLite can choose a primary key range scan
+	// for a filtered seek and read every intervening kind on sparse pages.
 	query := `SELECT kind,key_hash,
 		CASE WHEN length(key_blob)<=? THEN key_blob END,
 		CASE WHEN length(before_blob)<=? THEN before_blob END,
 		CASE WHEN length(after_blob)<=? THEN after_blob END,
 		CASE WHEN length(changed_columns_json)<=? THEN changed_columns_json END
-		FROM profiler_diff_rows WHERE anchor_id=? AND table_name=?
+		FROM profiler_diff_rows INDEXED BY profiler_diff_kind_idx WHERE anchor_id=? AND table_name=?
 		AND EXISTS (SELECT 1 FROM profiler_anchors WHERE id=? AND last_scanned_at=?)`
 	args := []any{previewBytes, previewBytes, previewBytes, previewBytes, anchor.ID, table, anchor.ID, formatTime(anchor.LastScannedAt)}
 	if kind != "" {

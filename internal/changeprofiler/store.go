@@ -40,11 +40,11 @@ func OpenDefaultStore() (*Store, error) {
 		return nil, err
 	}
 	if err := privatefile.EnsurePrivateDirectory(filepath.Dir(path)); err != nil {
-		return nil, fmt.Errorf("protect change profiler directory: %w", err)
+		return nil, fmt.Errorf("protect change profiler directory: %w. To relocate state, use DBTERM_STATE_DIR with a private directory", err)
 	}
 	lock := path + ".journal.lock"
 	if err := privatefile.ProtectSQLiteFiles(path, lock); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w. Keep the catalog and its sidecars together as regular files under DBTERM_STATE_DIR", err)
 	}
 	store, err := OpenStore(path)
 	if err != nil {
@@ -414,7 +414,11 @@ func (s *Store) deleteAnchorLocked(ctx context.Context, id string) error {
 }
 
 func (s *Store) TableSummaries(ctx context.Context, anchorID string) ([]TableSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT table_name, inserted_count, updated_count, deleted_count,
+	return tableSummaries(ctx, s.db, anchorID)
+}
+
+func tableSummaries(ctx context.Context, db Queryer, anchorID string) ([]TableSummary, error) {
+	rows, err := db.QueryContext(ctx, `SELECT table_name, inserted_count, updated_count, deleted_count,
 		schema_changed, key_kind, key_columns_json, risk,
 		COALESCE((SELECT group_concat(e.details,'; ' ORDER BY e.kind) FROM profiler_schema_events e
 		          WHERE e.anchor_id=t.anchor_id AND e.table_name=t.table_name),'')

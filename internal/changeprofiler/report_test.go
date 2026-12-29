@@ -1,8 +1,10 @@
 package changeprofiler
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -94,6 +96,80 @@ func TestReportSeekAndDeferredValues(t *testing.T) {
 	}
 	if _, err := store.ReportDetail(ctx, report, stale, "", 0); err == nil {
 		t.Fatal("opened a different scan")
+	}
+	if page, err := store.ReportPage(ctx, report, "docs", "", 0, 2, nil, false); err != nil || len(page) != 0 {
+		t.Fatalf("mixed two scans: %v %v", page, err)
+	}
+}
+
+func TestCompactIndexLoadAndFallback(t *testing.T) {
+	db := openTestDatabase(t)
+	execTestSQL(t, db, `CREATE TABLE fixture(hash BLOB,key BLOB,fingerprint BLOB)`)
+	const n = 145 // cross both the sample and more than one bitmap boundary
+	key := func(i any) []byte {
+		b, _, err := encodeRowKey(normalizedRow([]string{"id"}, []string{"INTEGER"}, []any{i}), []string{"id"}, KeyPrimary, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for i := 0; i < n; i++ {
+		b := key(i - 72)
+		h := sha256.Sum256(b)
+		if _, err := db.Exec(`INSERT INTO fixture VALUES(?,?,?)`, h[:], b, h[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func(ctx context.Context, count int64) (*baselineIndex, error) {
+		rows, err := db.QueryContext(ctx, `SELECT hash,key,fingerprint FROM fixture ORDER BY hash,key`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		return readBaselineIndex(ctx, rows, count, true)
+	}
+	ctx := t.Context()
+	idx, err := load(ctx, n)
+	if err != nil || idx == nil || len(idx.compact) != n || len(idx.seen) != 3 {
+		t.Fatalf("incomplete compact index: %v", err)
+	}
+	for i := n - 1; i >= 0; i-- {
+		b := key(i - 72)
+		want := sha256.Sum256(b)
+		if got, err := idx.match(want[:], b); err != nil || !slices.Equal(got, want[:]) {
+			t.Fatalf("wrong fingerprint for %d: %v", i, err)
+		}
+	}
+	if idx.matched != n {
+		t.Fatalf("matched %d keys", idx.matched)
+	}
+	for _, count := range []int64{n - 1, n + 1} {
+		if idx, err := load(ctx, count); err != nil || idx != nil {
+			t.Fatalf("accepted stale count %d: %v", count, err)
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if idx, err := load(canceled, n); idx != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: %v", err)
+	}
+	for _, value := range []any{"0", "10", "house", []byte{1}} {
+		b := key(value)
+		h := sha256.Sum256(b)
+		if _, err := db.Exec(`UPDATE fixture SET hash=?,key=? WHERE rowid=1`, h[:], b); err != nil {
+			t.Fatal(err)
+		}
+		if idx, err := load(ctx, n); err != nil || idx != nil {
+			t.Fatalf("accepted mixed key %v: %v", value, err)
+		}
+	}
+	execTestSQL(t, db, `UPDATE fixture SET key=(SELECT key FROM fixture WHERE rowid=2), hash=zeroblob(32) WHERE rowid=1`)
+	if idx, err := load(ctx, n); err != nil || idx != nil {
+		t.Fatalf("accepted inconsistent digest: %v", err)
+	}
+	execTestSQL(t, db, `UPDATE fixture SET hash=(SELECT hash FROM fixture WHERE rowid=2) WHERE rowid=1`)
+	if idx, err := load(ctx, n); err != nil || idx != nil {
+		t.Fatalf("accepted repeated digest: %v", err)
 	}
 }
 

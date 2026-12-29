@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,23 @@ func TestProfilerProtectsCatalogAndOperationLock(t *testing.T) {
 }
 
 func TestProfilerRejectsLinkedStateBeforeOpen(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		state := t.TempDir()
+		t.Setenv("DBTERM_STATE_DIR", state)
+		target := t.TempDir()
+		if err := os.Symlink(target, filepath.Join(state, "change-profiler")); err != nil {
+			t.Skip(err)
+		}
+		if store, err := profiler.OpenDefaultStore(); err == nil {
+			store.Close()
+			t.Fatal("opened linked directory")
+		} else if !strings.Contains(err.Error(), "DBTERM_STATE_DIR") {
+			t.Fatalf("missing relocation guidance: %v", err)
+		}
+		if files, err := os.ReadDir(target); err != nil || len(files) != 0 {
+			t.Fatalf("wrote through directory link: %v %v", files, err)
+		}
+	})
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal", ".journal.lock"} {
 		t.Run("catalog"+suffix, func(t *testing.T) {
 			state := t.TempDir()

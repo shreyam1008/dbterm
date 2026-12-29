@@ -112,10 +112,17 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 		}
 	}
 	selected = fresh
+	capturePlans := selected
 	if pair != nil {
 		pair.planMerge(selected)
+		capturePlans = make([]TablePlan, 0, len(selected)-len(pair.mergeKeys))
+		for _, plan := range selected {
+			if _, merge := pair.mergeKeys[plan.Name]; !merge {
+				capturePlans = append(capturePlans, plan)
+			}
+		}
 	}
-	meter := newProgressMeter(selected, false)
+	meter := newProgressMeter(capturePlans, false)
 	allPlans := append([]TablePlan(nil), request.Tables...)
 	freshByName := make(map[string]TablePlan, len(selected))
 	for _, plan := range selected {
@@ -130,12 +137,7 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 		return Anchor{}, err
 	}
 
-	for _, plan := range selected {
-		if pair != nil {
-			if _, merge := pair.mergeKeys[plan.Name]; merge {
-				continue
-			}
-		}
+	for _, plan := range capturePlans {
 		if err := ctx.Err(); err != nil {
 			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, err

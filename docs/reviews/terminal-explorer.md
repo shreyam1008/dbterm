@@ -61,7 +61,15 @@ The compact index checks the full key encoding and stores signed values alongsid
 
 `BenchmarkReportPage` compared two readers of the same local report (`-benchtime=3x -count=3 -cpu=1`). For 200 inserted rows with 256 KiB of repeated text each, full decoding took 40.3 ms and allocated 106.9 MB per page. Bounded previews took 0.44 ms and allocated 0.40 MB. At 128 bytes per row both took about 0.96 ms. These measure the store reader alone. Small compressed frames can omit a size, so a bounded decoder checks them before deferring a preview. Opening a deferred row still reads its complete values.
 
-Verification included an earlier saved report reopened in VTE, mixed fast and fallback tables, signed key extremes, malformed text, storage classes, duplicates, cancellation, encrypted comparison and a local encrypted copy/restore rehearsal. Disposable PostgreSQL 19, MySQL 8.4.11 and MariaDB 11.8.6 ran the journal suites. Local libSQL and D1 simulations covered reads and relationship navigation. Hosted latency and service limits remain unmeasured.
+Additional checks and design decisions:
+
+- A 250-table comparison mixed integer and text primary keys and returned all 750 changes in the same order as the release. Separate 20,000-row cases covered identical images, updating every row, deleting 90% or 100%, disjoint keys and adding a column. All row streams matched. Changing every key produced 40,000 output rows and left little speedup (1.21 vs 1.15 s in one run).
+- SQLite documents the [descending primary key exception](https://www.sqlite.org/lang_createtable.html#rowid) and [WITHOUT ROWID semantics](https://www.sqlite.org/withoutrowid.html). Check for a separate primary index on both sides. An `INTEGER` declaration alone is insufficient.
+- The compact index first checks 64 keys before reserving the full slice. Every entry still has to pass. `BenchmarkCompactRejectedKey` with an incompatible first key allocated about 4.2 kB per call at both declared limits (50 iterations, three runs). This measures the decision to fall back, excluding the subsequent disk scan.
+- Saved reports have a fixed ordering and an index that starts with the change kind. [SQLite row-value seeks](https://www.sqlite.org/rowvalue.html#scrolling_window_queries) let adjacent pages start at the last key. A local SQLite 3.46.1 query-plan check with 300,000 rows and one insertion per thousand showed why the filtered query specifies this index: the planner otherwise scanned through updates between insertions. An oversized key falls back to the exact offset. A fresh scan invalidates paging cursors.
+- VTE reopened an older report. At 80×24, a 406-change case exercised schema-only details, live filtering, arrow navigation across the 200-row boundary, changed-field jumps and reset. A primary-key migration exposed repeated old IDs in the preview; inserted rows now use their recorded identities.
+
+Verification also covered signed key extremes, malformed text, storage classes, duplicates, cancellation, encrypted comparison and a local encrypted copy/restore rehearsal. Disposable PostgreSQL 19, MySQL 8.4.11 and MariaDB 11.8.6 ran the journal suites. Local libSQL and D1 simulations covered reads and relationship navigation. Hosted latency and service limits remain unmeasured.
 
 ### December 19: dbterm and DBX, same interface on each side
 

@@ -48,7 +48,7 @@ func (a *App) ensureProfilerStore() error {
 func (a *App) showChangeProfiler() {
 	if err := a.ensureProfilerStore(); err != nil {
 		returnPage, _ := a.pages.GetFrontPage()
-		a.ShowAlert(fmt.Sprintf("%s Change Profiler is unavailable:\n\n%v", iconWarn, err), returnPage)
+		a.ShowAlert(fmt.Sprintf("%s Change Profiler is unavailable:\n\n%s", iconWarn, tview.Escape(err.Error())), returnPage)
 		return
 	}
 	if !a.pages.HasPage(pageChangeProfiler) {
@@ -774,7 +774,7 @@ func (a *App) confirmDeleteProfilerAnchor(anchor profiler.Anchor) {
 }
 
 func (a *App) showProfilerReport(anchor profiler.Anchor) {
-	summaries, err := a.profilerStore.TableSummaries(context.Background(), anchor.ID)
+	anchor, summaries, err := a.profilerStore.ReportOverview(context.Background(), anchor.ID)
 	if err != nil {
 		a.ShowAlert(fmt.Sprintf("%s Could not load report:\n\n%v", iconWarn, err), pageChangeProfiler)
 		return
@@ -837,7 +837,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			if screenW < 62 {
 				label = label[:1]
 			}
-			keys := visible[selectedTable].KeyColumns
+			keys := row.DisplayKeys(visible[selectedTable])
 			key := row.Fingerprint()
 			if row.Key != "" && len(keys) > 0 {
 				key = profilerReportKey(row.DiffRow, keys)
@@ -861,7 +861,31 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			}
 		}
 	}
-	loadPage := func(edge *profiler.ReportRow, back bool) {
+	loadPage := func(target int, edge *profiler.ReportRow, back bool) bool {
+		var rows []profiler.ReportRow
+		var total int64
+		var pageErr error
+		if len(visible) > 0 {
+			summary := visible[selectedTable]
+			total = profilerKindCount(summary, kind)
+			if total > 0 {
+				rows, pageErr = a.profilerStore.ReportPage(context.Background(), anchor, summary.Name, kind, target, profilerReportPageSize, edge, back)
+				want := total - int64(target)
+				if want > profilerReportPageSize {
+					want = profilerReportPageSize
+				}
+				if pageErr == nil && int64(len(rows)) != want {
+					pageErr = fmt.Errorf("report changed; reopen it from Change Profiler")
+				}
+			}
+		}
+		// A failed page turn must leave the selection, scroll and both
+		// cursor boundaries intact. A table switch must clear the old data.
+		if pageErr != nil && edge != nil {
+			a.ShowAlert(tview.Escape("Could not load changes: "+pageErr.Error()), pageProfilerReport)
+			return false
+		}
+		offset = target
 		diffRows, hasMore, explanation = nil, false, ""
 		grid.Clear().SetOffset(0, 0)
 		grid.Select(1, 0)
@@ -869,7 +893,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		container.ResizeItem(schema, 0, 0)
 		if len(visible) == 0 {
 			grid.SetCell(0, 0, tview.NewTableCell("No matching changes").SetTextColor(subtext0).SetSelectable(false))
-			return
+			return false
 		}
 		summary := visible[selectedTable]
 		if summary.SchemaChanged {
@@ -877,19 +901,13 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			schema.SetText(" Δ  S schema · " + visibleResultText(explanation, false)).ScrollToBeginning()
 			container.ResizeItem(schema, 1, 0)
 		}
-		total := profilerKindCount(summary, kind)
 		if total == 0 {
 			grid.SetCell(0, 0, tview.NewTableCell("Schema only · S details").SetTextColor(mauve).SetSelectable(false))
-			return
+			return false
 		}
-		rows, err := a.profilerStore.ReportPage(context.Background(), anchor, summary.Name, kind, offset, profilerReportPageSize, edge, back)
-		remaining := total - int64(offset)
-		if err == nil && (int64(len(rows)) > remaining || len(rows) < profilerReportPageSize && int64(len(rows)) != remaining) {
-			err = fmt.Errorf("report changed; reopen it from Change Profiler")
-		}
-		if err != nil {
-			grid.SetCell(0, 0, tview.NewTableCell(tview.Escape("Could not load changes: "+err.Error())).SetTextColor(red).SetSelectable(false))
-			return
+		if pageErr != nil {
+			grid.SetCell(0, 0, tview.NewTableCell(tview.Escape("Could not load changes: "+pageErr.Error())).SetTextColor(red).SetSelectable(false))
+			return false
 		}
 		diffRows, hasMore = rows, int64(offset+len(rows)) < total && len(rows) == profilerReportPageSize
 		title := "Row Changes"
@@ -898,6 +916,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		}
 		grid.SetTitle(fmt.Sprintf(" %s · %d–%d of %d ", title, offset+1, offset+len(rows), total))
 		render()
+		return true
 	}
 	var rebuilding bool
 	remember := func() {
@@ -913,13 +932,12 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		if len(visible) > 0 {
 			pos = positions[visible[selectedTable].Name]
 		}
-		offset = pos.offset
-		loadPage(nil, false)
+		loadPage(pos.offset, nil, false)
 		if pos.row > 0 && pos.row <= len(diffRows) {
 			grid.Select(pos.row, 0).SetOffset(pos.scroll, 0)
 		}
 	}
-	refresh := func() {
+	refresh := func(filterOnly bool) {
 		rebuilding = true
 		prev := ""
 		if len(visible) > 0 {
@@ -927,7 +945,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		}
 		list.Clear()
 		visible = visible[:0]
-		selectedTable, offset = 0, 0
+		selectedTable = 0
 		search := strings.ToLower(filter.GetText())
 		for _, summary := range summaries {
 			if !strings.Contains(strings.ToLower(summary.Name), search) || (kind != "" && profilerKindCount(summary, kind) == 0) {
@@ -957,12 +975,15 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		}
 		list.SetCurrentItem(selectedTable)
 		rebuilding = false
+		if filterOnly && len(diffRows) > 0 && len(visible) > 0 && visible[selectedTable].Name == prev {
+			return
+		}
 		restore()
 	}
 	filter.SetChangedFunc(func(string) {
 		if !rebuilding {
 			remember()
-			refresh()
+			refresh(true)
 		}
 	})
 	filter.SetDoneFunc(func(key tcell.Key) {
@@ -1006,7 +1027,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			clear(positions)
 			rebuilding = true
 			filter.SetText("")
-			refresh()
+			refresh(false)
 			return nil
 		}
 		if matchesPlainShortcut(event, 'f') {
@@ -1028,7 +1049,7 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 					break
 				}
 			}
-			refresh()
+			refresh(false)
 			return nil
 		}
 		if explanation != "" && (matchesPlainShortcut(event, 's') || event.Key() == tcell.KeyEnter && len(diffRows) == 0) {
@@ -1047,16 +1068,14 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		inRows := a.app.GetFocus() == grid && len(diffRows) > 0
 		if matchesPlainShortcut(event, ']') || inRows && event.Key() == tcell.KeyDown && at == len(diffRows) && hasMore {
 			if hasMore {
-				offset += profilerReportPageSize
-				loadPage(&diffRows[len(diffRows)-1], false)
+				loadPage(offset+profilerReportPageSize, &diffRows[len(diffRows)-1], false)
 			}
 			return nil
 		}
 		if matchesPlainShortcut(event, '[') || inRows && event.Key() == tcell.KeyUp && at == 1 && offset > 0 {
 			if offset > 0 && len(diffRows) > 0 {
-				offset = max(0, offset-profilerReportPageSize)
-				loadPage(&diffRows[0], true)
-				if event.Key() == tcell.KeyUp && len(diffRows) > 0 {
+				loaded := loadPage(max(0, offset-profilerReportPageSize), &diffRows[0], true)
+				if loaded && event.Key() == tcell.KeyUp {
 					grid.Select(len(diffRows), 0)
 				}
 			}
@@ -1070,10 +1089,13 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	}
 	grid.SetInputCapture(handleReportKey)
 	list.SetInputCapture(handleReportKey)
-	refresh()
+	refresh(false)
 	container.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
 		if width < 100 {
-			body.SetDirection(tview.FlexRow).ResizeItem(list, clamp((height-2)/4, 4, 8), 0).ResizeItem(grid, 0, 1)
+			// Each table needs two lines. Keep names and counts together,
+			// returning spare space to the grid when the list is filtered.
+			items := min(max(1, len(visible)), clamp(height/12, 1, 3))
+			body.SetDirection(tview.FlexRow).ResizeItem(list, 2+2*items, 0).ResizeItem(grid, 0, 1)
 		} else {
 			body.SetDirection(tview.FlexColumn).ResizeItem(list, 0, 2).ResizeItem(grid, 0, 5)
 		}

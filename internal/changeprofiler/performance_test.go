@@ -37,6 +37,33 @@ func BenchmarkCheckpointLarge(b *testing.B) {
 	}
 }
 
+// An incompatible first key should cost the same at either end of the
+// compact range. No need to materialize a million-row tail we never read.
+func BenchmarkCompactRejectedKey(b *testing.B) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	for _, count := range []int64{maxIndexedRows + 1, maxCompactRows} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				rows, err := db.QueryContext(ctx, `SELECT zeroblob(32), '{"r":{"c":[{"n":"id","k":"text","v":"abc"}]}}', zeroblob(32)`)
+				if err != nil {
+					b.Fatal(err)
+				}
+				index, err := readBaselineIndex(ctx, rows, count, true)
+				rows.Close()
+				if index != nil || err != nil {
+					b.Fatalf("expected fallback: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkReportPage(b *testing.B) {
 	for _, size := range []int{128, 256 << 10} {
 		b.Run(fmt.Sprintf("bytes=%d", size), func(b *testing.B) {

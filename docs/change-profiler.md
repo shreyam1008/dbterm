@@ -83,6 +83,8 @@ When both staged SQLite tables have matching column metadata and a single `INTEG
 
 The terminal saves `change-profiler/change-profiler.db` under the current user's state directory. Active baselines, saved changes, schema descriptions and optional SQL activity can contain sensitive data. The default directory is private (Unix `0700`); dbterm protects the catalog, SQLite sidecars and operation lock (Unix `0600`, Windows access control for the running identity and administrators). A symbolic link at a managed path prevents opening the default catalog. Use a trusted state directory and encrypted storage where needed. The report is readable by its owner even for an age-encrypted input. Deleting the report removes its records; SQLite and the filesystem may retain old bytes. The CLI instead uses a private temporary report and removes it on normal exit.
 
+**Upgrading a linked catalog:** v0.16.0 refuses a symlink at `change-profiler/`, the catalog, a sidecar or the operation lock. Finish active journals first. Close all dbterm processes and stop the backup agent before relocating state. Back up the directory, keep the database and its sidecars together as regular files in a real `change-profiler/` directory, and point `DBTERM_STATE_DIR` at its private parent if needed. That setting also affects backup state. Check the saved reports and backup plans before restarting the agent or removing the original data.
+
 ## Browsing the report
 
 After a scan, follow one change across tables:
@@ -92,7 +94,7 @@ After a scan, follow one change across tables:
 3. `Enter` opens an update at its first changed field. `N` and `P` jump to the next and previous changed fields. NULL, empty text and absent columns have distinct labels.
 4. `Enter` on a value opens the paged viewer. `C` copies that complete value. `Esc` backs out one step. Rows with large images or keys load in full only when opened; allow enough memory for one complete row.
 
-Schema explanations cover detected table, column and identity changes. Indexes, triggers, functions and permissions need a separate catalog review.
+Schema explanations cover detected table, column and identity changes. Indexes, triggers, functions and permissions need a separate catalog review. If a key changes, expect deletions under the old identity and insertions under the new one. If another session replaces a report while you page, `Esc` back to the checkpoint list and reopen the report to see the latest scan.
 
 ## Future native-log adapters
 

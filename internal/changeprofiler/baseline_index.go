@@ -90,9 +90,15 @@ func loadBaselineIndex(ctx context.Context, tx *sql.Tx, id, table string, count 
 		return nil, err
 	}
 	defer rows.Close()
+	return readBaselineIndex(ctx, rows, count, count > maxIndexedRows)
+}
+
+func readBaselineIndex(ctx context.Context, rows *sql.Rows, count int64, compact bool) (*baselineIndex, error) {
 	idx := &baselineIndex{}
-	if count > maxIndexedRows {
-		idx.compact = make([]integerEntry, 0, count)
+	if compact {
+		// Check a small prefix before reserving up to 40 MiB. Most text
+		// and composite identities fail within the first two entries.
+		idx.compact = make([]integerEntry, 0, min(64, count))
 	} else {
 		idx.entries = make([]baselineEntry, 0, count)
 	}
@@ -118,6 +124,11 @@ func loadBaselineIndex(ctx context.Context, tx *sql.Tx, id, table string, count 
 		loaded++
 		previous = hash
 		if idx.compact != nil {
+			if len(idx.compact) == cap(idx.compact) {
+				entries := make([]integerEntry, len(idx.compact), count)
+				copy(entries, idx.compact)
+				idx.compact = entries
+			}
 			if !idx.addInteger(keyHash, key, rowHash) {
 				return nil, nil
 			}

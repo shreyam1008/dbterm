@@ -42,7 +42,7 @@ func (c *pairCursor) next(anchor Anchor, keyColumn int) error {
 	}
 	key, ok := c.values[keyColumn].(int64)
 	if !ok || (c.count != 0 && key <= c.key) {
-		return fmt.Errorf("expected strictly increasing SQLite integer primary keys")
+		return fmt.Errorf("unexpected SQLite integer primary key or ordering; check the integrity of both backup images")
 	}
 	c.key = key
 	c.count++
