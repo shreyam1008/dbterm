@@ -4,7 +4,7 @@
 
 dbterm is a keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines server discovery, relationship navigation, SQL, checkpoints, local service controls, import/export, and verified backups in one binary.
 
-This manual covers v0.16.0 Trishuli. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
+This manual covers v0.17.0 Gandaki. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
 
 The normal first session is:
 
@@ -373,7 +373,9 @@ Guarded profiles offer snapshot capture only. To compare backups without connect
 
 **Reading a report.** The top line counts the whole operation. Type `/orders` and press `Enter` to find tables containing “orders”. `F` cycles through available row kinds across matching tables: updates, inserts, deletions and all rows. `A` clears both filters. `S` opens the full schema explanation for a table marked Δ. In the checkpoint list those same `F` and `S` keys finish and scan.
 
-`Tab` switches between tables and rows. Use the arrows to move one row, including across page boundaries, or `[` and `]` for 200 changes at a time. Switching tables remembers the selected row in each one. On narrow terminals the table list sits above the rows. `Enter` opens the row at its first changed field. `N` and `P` jump between changed fields. SQL NULL, empty text and absent columns have distinct labels. Open a value with `Enter`, page with `[` and `]`, and press `C` to copy the complete value. `Esc` goes back one level.
+`Tab` switches between tables and rows. In the row grid, use the arrows to cross page boundaries, `[` and `]` to turn pages of 200 changes, or `Home` and `End` to jump to the first and last matching change. Each table and change kind remembers its own selection. On narrow terminals the table list sits above the rows.
+
+`Enter` opens the row at its first changed field. In detail, `N` and `P` jump between changed fields, and `[` and `]` step between rows. SQL NULL, empty text and absent columns have distinct labels. Open a value with `Enter`, page through its contents with `[` and `]`, and press `C` to copy the complete value. `Esc` goes back one level.
 
 Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](https://dbterm.shreyam1008.com.np/change-profiler.md).
 

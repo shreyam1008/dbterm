@@ -15,7 +15,7 @@ Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/mai
 
 ## Browse a database
 
-Start with [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
+Start with [v0.17.0 Gandaki](https://github.com/shreyam1008/dbterm/releases/tag/v0.17.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
 
 **[Try a foreign-key chain in your browser](https://dbterm.shreyam1008.com.np/#playground).** Start on order 1041’s `customer_id`. Press `F` then `Enter` to meet Asha Rana. Repeat on her ID to see her 23 orders. On an order ID, press `F` and choose `shipments`. `Backspace` retraces each hop. [Follow all six hops to the supplier](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/sqlite-playground.md), or try comparing rows, inspecting JSON and explaining a query.
 
@@ -50,7 +50,7 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.79 seconds in v0.16.0 and 41.56 seconds in v0.15.0. Both releases returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
+**New in Gandaki:** jump to the first or last change with `Home` or `End`. Open a row and press `[` or `]` to review adjacent changes without leaving detail. Each table and change filter remembers your place. Large SQLite snapshots can compare integer keys in order beyond the in-memory index limit. See the [performance history since v0.12](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/performance-history.md) and [explorer comparison](https://dbterm.shreyam1008.com.np/comparison.md).
 
 For a single read from a shell script:
 
@@ -230,7 +230,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 
 ### Follow a dispatch across tables
 
-`Alt+W · F · Tab · Enter` — Finish the checkpoint to see which orders and shipments changed. Open order 1041 and press N or P to jump between its status, total and units. S in the report explains schema changes.
+`Alt+W · F · Tab · Enter` — Finish the checkpoint to see which orders and shipments changed. Open order 1041 and press N or P to jump between its status, total and units. Use [ and ] to step between rows in detail. S in the report explains schema changes.
 
 | See the four changes across two tables. | Inspect the three fields changed on order 1041. |
 | --- | --- |
@@ -254,7 +254,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 
 ### Reopen the evidence behind a change
 
-`Alt+W · Enter · Tab` — Match the two files by SHA-256 digest. Reopen the report, type /orders and press Enter. F cycles through updates, inserts and deletions. A clears the filters. For automation, dbterm backup compare --rows streams JSON Lines.
+`Alt+W · Enter · Tab` — Match the files by SHA-256 digest. Type /orders and press Enter. F cycles through updates, inserts and deletions. Tab into the rows, then use Home or End to reach the first or last match. Each filter remembers your place.
 
 | Identify both inputs in the saved report. | Follow each change by order ID. |
 | --- | --- |

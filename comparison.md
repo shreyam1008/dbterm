@@ -2,7 +2,7 @@
 
 29 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
 
-The feature table covers [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0). The December 19 DBX comparison used the v0.15.0 release download. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
+The feature table covers [v0.17.0 Gandaki](https://github.com/shreyam1008/dbterm/releases/tag/v0.17.0). The December 29 backup and DBX comparisons used Trishuli. The December 19 DBX comparison used the v0.15.0 release download. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
 
 For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
 
@@ -28,6 +28,10 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 **Open gaps:** full Vim editing, SQL formatting and diagnostics, opening SQL files in a buffer, a broader driver ecosystem, integrated SSH tunnels, analytical file preview, diagrams, multiple simultaneous result sets and full arbitrary-query exports. Loading another saved query must not discard draft state. Exporting the displayed page must not silently replay arbitrary editor SQL. Additional database adapters need real-engine coverage for metadata, precise values, backup, verification, checkpoint identity and recovery before promotion.
 
 ## Measurements
+
+### Gandaki: live checkpoints
+
+On a 100,000-row local SQLite table with 1,000 updates, scanning a checkpoint took 1,434 ms in Koshi, 365 ms in Trishuli and 276 ms in Gandaki. Above the 1,048,576-entry compact index limit, Gandaki can sort saved SQLite integer keys locally and compare them in order. See the [performance history since v0.12](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/performance-history.md) for reproduction steps, memory costs and cases that got slower.
 
 ### December 29: from two SQLite files to a changed field
 
@@ -59,7 +63,7 @@ For live snapshots, `BenchmarkCheckpointWorkflow` and `BenchmarkCheckpointLarge`
 | 131,073, 1% updated | 1.70 s | 413 ms |
 | 1,000,000, 1% updated | 20.90 s | 3.05 s |
 
-The compact index checks the full key encoding and stores signed values alongside full row hashes and a match bitmap. It handles up to 1,048,576 entries. One boundary run took 3.19 s there and 23.57 s one row above it. Larger or incompatible tables retain exact on-disk matching. Small scans and capture showed little benefit. We kept the catalog format and declined to expand the in-memory index without a ceiling.
+Trishuli's compact index checks the full key encoding and stores signed values alongside full row hashes and a match bitmap. It handles up to 1,048,576 entries. One boundary run took 3.19 s there and 23.57 s one row above it. Trishuli used exact on-disk lookups for larger or incompatible tables. Small scans and capture showed little benefit. We kept the catalog format and declined to expand the in-memory index without a ceiling.
 
 `BenchmarkReportPage` compared two readers of the same local report (`-benchtime=3x -count=3 -cpu=1`). For 200 inserted rows with 256 KiB of repeated text each, full decoding took 40.3 ms and allocated 106.9 MB per page. Bounded previews took 0.44 ms and allocated 0.40 MB. At 128 bytes per row both took about 0.96 ms. These measure the store reader alone. Small compressed frames can omit a size, so a bounded decoder checks them before deferring a preview. Opening a deferred row still reads its complete values.
 
