@@ -48,21 +48,21 @@
       "channel": "APT repository",
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/apt/dists/stable/Release",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "verifiedAt": "2026-12-29"
     },
     {
       "channel": "Homebrew tap",
       "status": "live",
       "url": "https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "verifiedAt": "2026-12-29"
     },
     {
       "channel": "Scoop bucket",
       "status": "live",
       "url": "https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "verifiedAt": "2026-12-29"
     },
     {
