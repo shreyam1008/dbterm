@@ -57,7 +57,7 @@ Choose **Snapshot comparison (full reads)** for read-only connections, unsupport
 
 PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a transaction, and D1 is best-effort. Capture and every comparison still read all selected rows. Progress shows phase, table, rows, bytes, elapsed time and estimates when available. SQLite estimates use existing statistics or indexed rowid ranges rather than a preliminary full `COUNT(*)`.
 
-Sunkoshi can keep one table's sorted baseline keys and fingerprints in memory during comparison. The index stops at 131,072 entries, 8 MiB of key data or 4,096 bytes for one key. Larger inputs use the existing on-disk lookup. Neither path samples rows. A canceled comparison keeps the last successful report and the original baseline for retry.
+dbterm indexes one table at a time. The general index stops at 131,072 entries, 8 MiB of key data or 4,096 bytes for one key. From 131,073 through 1,048,576 rows, Trishuli tries a compact representation when all encoded identities share the same bytes except for a signed decimal integer. The index uses up to 40 MiB for keys and full row fingerprints plus 128 KiB for matches. This excludes the database caches, row buffers and report. If any key fails the exact round trip or the table exceeds the limits, dbterm uses on-disk lookup. This can cost considerably more time. Every path reads all selected rows. A canceled comparison keeps the last successful report and the original baseline for retry.
 
 **SQLite, Turso and D1 value identity.** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds. Generated Turso and D1 reads protect large integers and text before JSON transport. The SQL editor uses native driver results, so a query there can still round a D1 integer or convert a timestamp.
 
@@ -77,9 +77,22 @@ An older SQLite anchor that used a nullable declared primary key is marked faile
 
 Implicit SQLite rowids may change during backup. These comparisons therefore use full-row matching with duplicate counts when a stable key is unavailable. Memory use can grow with the number of distinct keyless rows. See [backup comparison](https://dbterm.shreyam1008.com.np/backup/#compare-images) for the CLI and file requirements.
 
+When both staged SQLite tables have matching column metadata and a single `INTEGER PRIMARY KEY` alias for the rowid, dbterm walks their keys in order and saves only the differences. This avoids another full local copy of those tables. The merge checks signed key order and compares actual storage classes and values. Other tables in the same pair, including separate primary indexes and `WITHOUT ROWID` tables, use the ordinary baseline comparison. See [local measurements](https://dbterm.shreyam1008.com.np/comparison.md).
+
+## Local storage
+
+The terminal saves `change-profiler/change-profiler.db` under the current user's state directory. Active baselines, saved changes, schema descriptions and optional SQL activity can contain sensitive data. The default directory is private (Unix `0700`); dbterm protects the catalog, SQLite sidecars and operation lock (Unix `0600`, Windows access control for the running identity and administrators). A symbolic link at a managed path prevents opening the default catalog. Use a trusted state directory and encrypted storage where needed. The report is readable by its owner even for an age-encrypted input. Deleting the report removes its records; SQLite and the filesystem may retain old bytes. The CLI instead uses a private temporary report and removes it on normal exit.
+
 ## Browsing the report
 
-Reports page through 200 changes at a time with `[` and `]`. `Tab` switches table/row focus; `Enter` opens row details, and `Enter` on a value opens a bounded viewer. `C` copies that complete value. NULL, empty text and absent columns have distinct labels. See the [synthetic-data review](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/scalability-and-tui.md) for test scope, timings and remaining rendering limitations.
+After a scan, follow one change across tables:
+
+1. Check the totals at the top: `+` inserted, `~` updated, `-` deleted, `Δ` schema events. Type `/orders` then press `Enter` to narrow the table list. `F` cycles through available row kinds and `A` clears the filters. The top totals stay global. `S` opens the full schema explanation, including changes with no affected rows.
+2. Press `Tab` to move between tables and rows. Use the arrows to cross pages one row at a time or `[` and `]` to move 200 rows. Switch back to a table to resume at its selected row. Changing the kind resets the position.
+3. `Enter` opens an update at its first changed field. `N` and `P` jump to the next and previous changed fields. NULL, empty text and absent columns have distinct labels.
+4. `Enter` on a value opens the paged viewer. `C` copies that complete value. `Esc` backs out one step. Rows with large images or keys load in full only when opened; allow enough memory for one complete row.
+
+Schema explanations cover detected table, column and identity changes. Indexes, triggers, functions and permissions need a separate catalog review.
 
 ## Future native-log adapters
 

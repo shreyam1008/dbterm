@@ -1,8 +1,8 @@
 # Choosing a terminal database explorer: dbterm, Harlequin, LazySQL, rainfrog and DBX
 
-19 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
+29 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
 
-The comparison describes [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0). The December 19 DBX comparison uses the release download; the development benchmarks below it track the changes leading up to release. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
+The feature table covers [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0). The December 19 DBX comparison used the v0.15.0 release download. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
 
 For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
 
@@ -10,7 +10,7 @@ For investigating a deploy, dbterm's strongest combination is a read-only Result
 
 This is a comparison of documented workflows, not an exhaustive list of plugins. “Not identified” means we did not find an equivalent in the cited materials. A query export, a scheduled full backup, a structural schema diff and a row-level net-change report answer different questions. No points for editing records: the dbterm grid is deliberately read-only.
 
-| Task | dbterm 0.15.0 | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
+| Task | dbterm 0.16.0 | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
 | --- | --- | --- | --- | --- | --- |
 | Interface | Terminal, CLI, local MCP | Terminal SQL IDE | Terminal, Vim bindings | Rust TUI, modal editing and mouse | Desktop/web, CLI, MCP |
 | Scripted reads | One read-only query from an argument or stdin, bounded JSON, local MCP | SQL file and command-line entry points | Terminal workflows | Terminal workflows | Native CLI with JSON results, MCP |
@@ -28,6 +28,40 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 **Open gaps:** full Vim editing, SQL formatting and diagnostics, opening SQL files in a buffer, a broader driver ecosystem, integrated SSH tunnels, analytical file preview, diagrams, multiple simultaneous result sets and full arbitrary-query exports. Loading another saved query must not discard draft state. Exporting the displayed page must not silently replay arbitrary editor SQL. Additional database adapters need real-engine coverage for metadata, precise values, backup, verification, checkpoint identity and recovery before promotion.
 
 ## Measurements
+
+### December 29: from two SQLite files to a changed field
+
+Linux amd64, Intel Core Ultra 7 270K Plus, Go 1.27.5. Local files, three runs per build, medians. Background load and the filesystem cache can affect timings. The image comparison used the v0.15.0 Linux download and a stripped Trishuli development build, each pinned to the same CPU with an isolated profile and temporary directory. `dbterm backup compare --rows` includes inspection, hashing, staging, comparison, ordered JSON Lines output and cleanup.
+
+| Invoices | v0.15.0 | Trishuli development | Median peak RSS, KiB |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 63.6 ms | 63.0 ms | 29,308 → 20,256 |
+| 100,000 | 1.70 s | 145 ms | 190,828 → 32,728 |
+| 131,072 | 2.10 s | 163 ms | 204,160 → 32,472 |
+| 131,073 | 3.54 s | 164 ms | 177,160 → 32,404 |
+| 1,000,000 | 41.56 s | 815 ms | 251,528 → 34,204 |
+
+Each invoice had an integer primary key `id` starting at zero, a client ID, a note and `balance_cents = id + 12564`. The second file reset balances to zero where `id % 1000 = 0`. The 100,000-row case reused the earlier fixture including its client table. At every size the ordered change objects matched byte for byte, totals and evidence agreed, the input hashes stayed fixed and staging was empty on return. Both builds still read both images. Most of the savings came from skipping local baseline writes for unchanged rows. Sparse changes and matching SQLite rowid aliases are favorable conditions; keyless data, changed layouts and large reports can cost much more.
+
+For live snapshots, `BenchmarkCheckpointWorkflow` and `BenchmarkCheckpointLarge` use a disk-backed SQLite table with a 128-byte payload, nullable text, BLOB and real value. Baseline `37af9a4` versus Trishuli development, `-cpu=1 -benchtime=1x -count=3`. The larger sizes used the same benchmark helper in each build. Times exclude fixture setup and mutation.
+
+| Operation | Baseline | Trishuli development |
+| --- | ---: | ---: |
+| 1,000 rows, 1% updated | 3.33 ms | 3.44 ms |
+| 10,000, all updated | 316 ms | 239 ms |
+| 10,000, finish after deleting all | 59.9 ms | 51.2 ms |
+| 100,000, capture | 1.00 s | 1.05 s |
+| 100,000, unchanged | 313 ms | 325 ms |
+| 100,000, 1% updated | 345 ms | 346 ms |
+| 131,072, 1% updated | 523 ms | 454 ms |
+| 131,073, 1% updated | 1.70 s | 413 ms |
+| 1,000,000, 1% updated | 20.90 s | 3.05 s |
+
+The compact index checks the full key encoding and stores signed values alongside full row hashes and a match bitmap. It handles up to 1,048,576 entries. One boundary run took 3.19 s there and 23.57 s one row above it. Larger or incompatible tables retain exact on-disk matching. Small scans and capture showed little benefit. We kept the catalog format and declined to expand the in-memory index without a ceiling.
+
+`BenchmarkReportPage` compared two readers of the same local report (`-benchtime=3x -count=3 -cpu=1`). For 200 inserted rows with 256 KiB of repeated text each, full decoding took 40.3 ms and allocated 106.9 MB per page. Bounded previews took 0.44 ms and allocated 0.40 MB. At 128 bytes per row both took about 0.96 ms. These measure the store reader alone. Small compressed frames can omit a size, so a bounded decoder checks them before deferring a preview. Opening a deferred row still reads its complete values.
+
+Verification included an earlier saved report reopened in VTE, mixed fast and fallback tables, signed key extremes, malformed text, storage classes, duplicates, cancellation, encrypted comparison and a local encrypted copy/restore rehearsal. Disposable PostgreSQL 19, MySQL 8.4.11 and MariaDB 11.8.6 ran the journal suites. Local libSQL and D1 simulations covered reads and relationship navigation. Hosted latency and service limits remain unmeasured.
 
 ### December 19: dbterm and DBX, same interface on each side
 

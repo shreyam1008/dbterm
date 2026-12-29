@@ -63,7 +63,7 @@ const articleJsonLd = {
   headline: title,
   description,
   datePublished: "2026-08-04",
-  dateModified: "2026-12-19",
+  dateModified: "2026-12-29",
   mainEntityOfPage: canonicalUrl,
   author: { "@type": "Person", name: "Shreyam Adhikari", url: "https://shreyam1008.com.np/" },
   about: [...products, ...terminalAlternatives.map((tool) => tool.name)].map((name) => ({ "@type": "SoftwareApplication", name, applicationCategory: "DeveloperApplication" })),
@@ -110,7 +110,7 @@ const faqJsonLd = {
       <div class="site-container">
         <div class="section-heading">
           <h2 id="alternatives-title">Start with the job.</h2>
-          <p>Documentation reviewed 13 December 2026. DBX benchmarks updated <time datetime={articleJsonLd.dateModified}>19 December 2026</time>.</p>
+          <p>Documentation reviewed 13 December 2026. DBX benchmarks from 19 December. Backup measurements updated <time datetime={articleJsonLd.dateModified}>29 December 2026</time>.</p>
         </div>
         <div class="alternative-list">
           <a href={withBase("/features/#quick-tour")}>
@@ -138,6 +138,11 @@ const faqJsonLd = {
         </div>
         <p class="review-note">Highlights from Harlequin 2.18.0, LazySQL 0.7.0, rainfrog 0.4.7 and DBX documentation. An export is different from a recovery workflow. <a href={withBase("/comparison.md")}>Sources, versions and remaining gaps</a>.</p>
         <div class="mt-9 grid gap-8 md:grid-cols-2">
+          <article>
+            <h3>How fast can I compare two SQLite backups?</h3>
+            <p>On one million local invoices, dbterm v0.15.0 took 41.6 seconds. A Trishuli development build took 0.82 seconds. Both returned the same 1,000 changed balances. The tables had matching integer primary keys, so Trishuli could read them in order.</p>
+            <a href={withBase("/backup/#compare-images")}>Compare two images →</a>
+          </article>
           <article>
             <h3>How much data fits on screen?</h3>
             <p>In our 120×34 VTE test on the same million-row SQLite fixture, the dbterm development build showed <strong>24 records</strong> at once, v0.13.0 showed 11 and LazySQL 0.7.0 showed 9. At 80×24 the counts were 12, 4 and 4. These are default layouts on one fixture.</p>

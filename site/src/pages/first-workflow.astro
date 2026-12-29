@@ -15,7 +15,7 @@ const article = {
   description,
   mainEntityOfPage: new URL(Astro.url.pathname, Astro.site).href,
   datePublished: published,
-  dateModified: '2026-12-13',
+  dateModified: '2026-12-29',
   author: { '@type': 'Person', name: 'Shreyam Adhikari', url: 'https://shreyam1008.com.np/' },
   image: new URL(poster, Astro.site).href,
   video: {
@@ -53,7 +53,7 @@ const article = {
   <article id="walkthrough" class="site-container docs-content mb-20 max-w-4xl" aria-label="dbterm practical walkthrough">
     <Content />
     <footer class="mt-8 border-t border-[var(--line)] pt-5 text-sm text-[var(--ink-soft)]">
-      By <a href={article.author.url}>{article.author.name}</a> · Published <time datetime={published}>7 September 2026</time> · Updated <time datetime={article.dateModified}>13 December 2026</time>
+      By <a href={article.author.url}>{article.author.name}</a> · Published <time datetime={published}>7 September 2026</time> · Updated <time datetime={article.dateModified}>29 December 2026</time>
     </footer>
   </article>
   <script is:inline>
