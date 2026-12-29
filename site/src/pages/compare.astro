@@ -140,7 +140,7 @@ const faqJsonLd = {
         <div class="mt-9 grid gap-8 md:grid-cols-2">
           <article>
             <h3>How fast can I compare two SQLite backups?</h3>
-            <p>On one million local invoices, dbterm v0.15.0 took 41.6 seconds. A Trishuli development build took 0.82 seconds. Both returned the same 1,000 changed balances. The tables had matching integer primary keys, so Trishuli could read them in order.</p>
+            <p>On one million local invoices, dbterm v0.16.0 took 0.79 seconds, down from 41.56 seconds in v0.15.0. Both returned the same 1,000 changed balances. The tables had matching SQLite integer primary keys, so Trishuli could read them in order.</p>
             <a href={withBase("/backup/#compare-images")}>Compare two images →</a>
           </article>
           <article>
@@ -150,7 +150,7 @@ const faqJsonLd = {
           </article>
           <article>
             <h3>How fast is a read from the shell?</h3>
-            <p>On a local million-row SQLite database, the first 100 ordered rows took <strong>2.78 ms</strong> with <a href={withBase("/guide/#run-a-read-only-query-from-the-shell")}>dbterm query</a> v0.15.0 and <strong>8.48 ms</strong> with DBX CLI 0.4.154. With persistent MCP servers the medians were 1.73 and 7.38 ms. Deep reads were closer. We checked every row and column, and excluded desktop rendering.</p>
+            <p>On a local million-row SQLite database, the first 100 ordered rows took <strong>3.22 ms</strong> with <a href={withBase("/guide/#run-a-read-only-query-from-the-shell")}>dbterm query</a> v0.16.0 and <strong>9.67 ms</strong> with DBX CLI 0.4.154. With persistent MCP servers the medians were 1.79 and 6.90 ms. Deep reads were closer. We checked every row and column, and excluded desktop rendering.</p>
             <a href="https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md">Read the measurements and tradeoffs →</a>
           </article>
         </div>

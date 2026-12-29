@@ -182,7 +182,7 @@ Treat these as editable drafts. Tailor each post to the community and answer que
 
 ### SaaSHub listing update — 13 December 2026
 
-Submitted for moderation against [v0.13.0](https://github.com/shreyam1008/dbterm/tree/v0.13.0#what-ships-today):
+Submitted for moderation against [v0.13.0](https://github.com/shreyam1008/dbterm/tree/v0.13.0#what-ships-today). On 29 December the [existing public listing](https://www.saashub.com/dbterm) showed the updated text and both project links:
 
 > Terminal database explorer and SQL client with row-level change tracking and scheduled backups.
 >

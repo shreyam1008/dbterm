@@ -38,6 +38,29 @@ republishing. A pass proves availability, not search indexing. In a browser,
 also try the SQLite demo and open, advance and dismiss a tour image. Verify
 the [signed APT repository](apt-signing.md) separately.
 
+## Hosting check — 29 December 2026
+
+The [Trishuli build](https://github.com/shreyam1008/dbterm/actions/runs/52469415570)
+published `b560160` as `a194907`. All 166 site files matched the local build,
+along with the expected custom domain. The `apt/` tree matched the preceding
+`5455292` publication. The combined deployment superseded the APT-only Pages
+run. Both [Cloudflare](https://github.com/shreyam1008/dbterm/runs/162317519104)
+and [GitHub Pages](https://github.com/shreyam1008/dbterm/actions/runs/52469514755)
+completed successfully.
+
+`verify:live` checked eight HTML pages, 73 images, the sitemap, crawler
+policy, product metadata and Markdown negotiation. All nine Markdown files,
+`product.json`, `llms.txt` and `llms-full.txt` matched the build byte for byte.
+Chrome 159 loaded SQLite on demand, followed six relationships and restored
+the original selection on return. A rejected delete left all 340 orders in
+place. The animation paused behind the header and resumed on return.
+Gallery navigation, image decoding and focus restoration passed at 1440,
+390 and 320 px. The screenshot tour also worked with JavaScript disabled.
+
+HTTP redirected to HTTPS through Cloudflare. GitHub's API continued to
+report `https_enforced: false` without a certificate state. Direct GitHub
+custom-domain HTTPS fallback remains unverified.
+
 ## Hosting check — 19 December 2026
 
 The [Sunkoshi build](https://github.com/shreyam1008/dbterm/actions/runs/50511129793)

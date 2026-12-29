@@ -1,5 +1,70 @@
 # dbterm distribution and promotion log
 
+## Trishuli release — 29 December 2026
+
+[v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0)
+shipped from `b560160` via [PR #33](https://github.com/shreyam1008/dbterm/pull/33).
+[Main CI](https://github.com/shreyam1008/dbterm/actions/runs/52468242374)
+and [release](https://github.com/shreyam1008/dbterm/actions/runs/52468242507)
+passed. The tag, Go proxy `@latest` and `go mod download` resolved to
+the merge commit. [pkg.go.dev](https://pkg.go.dev/github.com/shreyam1008/dbterm@v0.16.0)
+served the Trishuli README after a short indexing delay.
+
+All ten assets matched GitHub's SHA-256 digests. The nine payloads matched
+`checksums.txt`. All six Go 1.27.5 executables matched independent builds
+byte for byte, and both Debian packages contained the matching Linux binaries.
+The tagged archive matched all 614 tracked files. The GitHub classic Snap
+contained the tagged license, README and an executable identical to a rebuild
+using its recipe. The recipe sets the release version without a commit, so
+the Snap reports `Build dev`. Snap Store publication remains deferred.
+
+The Linux installer selected v0.16.0 from `latest`. In a real VTE terminal,
+the download completed the [practice workflow](first-workflow.md), verified
+the backup manifest, removed the journal objects and reopened the saved
+comparison. The CLI rejected a write, multiple statements and an oversized
+cell, and preserved typed values and duplicate counts. On two local SQLite
+backups of a million invoices with integer primary keys, both releases
+returned the same 1,000 ordered changes. Median time fell from 41.56 s to
+0.79 s. [Measurements](reviews/terminal-explorer.md#measurements) include the
+small-table results, fallback thresholds and rerun against DBX.
+
+Both [APT signatures](apt-signing.md) verified. All four signed package
+indexes and both Debian downloads matched. An isolated APT client using
+`signed-by` selected and downloaded v0.16.0 on both amd64 and arm64. The
+amd64 install was simulated. The [site deployment](cloudflare-hosting.md#hosting-check--29-december-2026)
+preserved the complete APT tree.
+
+[Homebrew #11](https://github.com/shreyam1008/homebrew-tap/pull/11) passed
+macOS and Linux installation checks
+[before](https://github.com/shreyam1008/homebrew-tap/actions/runs/52469605304)
+and [after merge](https://github.com/shreyam1008/homebrew-tap/actions/runs/52470091464).
+The public formula's hash matches the tagged source archive.
+[Scoop #20](https://github.com/shreyam1008/scoop-bucket/pull/20) passed
+Windows checks [before](https://github.com/shreyam1008/scoop-bucket/actions/runs/52469670996)
+and [after merge](https://github.com/shreyam1008/scoop-bucket/actions/runs/52470025699).
+Both hashes in the public bucket match the Windows downloads.
+
+On isolated Arch Linux x86_64, `makepkg` 7.1.0 reproduced `.SRCINFO`.
+Both packages preserved the release executable and license. On x86_64,
+`pacman -Qkk` found zero altered files. The installed CLI reported `b560160`,
+returned `42` from SQLite and uninstalled cleanly. The aarch64 package was
+cross-packaged and inspected only. AUR RPC returned no `dbterm-bin` entry.
+
+The [WinGet directory](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm)
+still listed v0.14.0. The three local v0.16.0 manifest candidates passed
+Microsoft's 1.28.0 schemas and both Windows hashes matched. Native validation
+and installation remain pending. The [US Store](microsoft-store.md) served
+v0.11.1.0. The [x64 package build](https://github.com/shreyam1008/dbterm/actions/runs/52469415454)
+produced `0.16.0.0`, SHA-256
+`1613a79ef4ad4302429ca07c76ec34e7b109f10cce6dd136efe9ccb74dcac856`.
+The receipt, identity, execution alias and embedded executable matched. The
+upload job was skipped. Listing access and installed-package acceptance remain pending.
+
+[Portfolio #84](https://github.com/shreyam1008/buggy/pull/84) adds direct
+links to the report guide, shell examples, SQLite playground and measurements
+from the dbterm project. The [directory checks](#directory-and-catalogue-submissions)
+confirmed the revised SaaSHub description and the working Awesome TUI category.
+
 ## Sunkoshi release — 19 December 2026
 
 [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0)
@@ -273,10 +338,10 @@ and [Store CLI](https://learn.microsoft.com/en-us/windows/apps/publish/msstore-d
 | Awesome TUI | **Listed** | <https://awesometui.com/database> | On December 29 the category linked to the product and repository. The [catalog](https://github.com/alvinunreal/awesometui/blob/main/data/projects.json) listed v0.15.0 and `has_detail_page: false`. The former `/dbterm` URL returned 404. Keep the category link and the existing entry. |
 | Awesome TUIs | **Listed; refresh submitted** | [Upstream README](https://github.com/rothgar/awesome-tuis#readme) | [Original entry](https://github.com/rothgar/awesome-tuis/pull/875) merged 13 September 2026. [#1096](https://github.com/rothgar/awesome-tuis/pull/1096) updates its description with MariaDB, change tracking and scheduled backups. Check the upstream README after merge. |
 | Awesome Stars | **Browser-visible mirror; HTTP 404** | <https://subev.github.io/awesome-stars/awesome/rothgar/awesome-tuis/> | The browser renders the Awesome TUIs list and repository link, but a direct GET returns 404 without that link in the HTML. Count the upstream listing once. |
-| Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | Previously emailed. On December 13 `/dbterm/` returned 404 and neither the category nor the [3,774-URL sitemap](https://terminaltrove.com/sitemap-0.xml) listed dbterm. Follow up in the original thread once the tour is public. |
+| Terminal Trove | **Submitted, public URL unavailable** | <https://terminaltrove.com/categories/database/> | On December 29 `/dbterm/` returned 404. Neither the category nor the [3,798-URL sitemap](https://terminaltrove.com/sitemap-0.xml) listed dbterm. Share the live tour in the original email thread. |
 | AlternativeTo | **Live** | <https://alternativeto.net/software/dbterm/about/> | Three screenshots, website and repository links verified. [DBeaver is listed](https://alternativeto.net/software/dbterm/). Further edits and suggestions require an authenticated account. |
 | Alternative.me | **Submitted, public URL unavailable** | [Existing submissions](https://alternative.me/account/submissions) | Separate from AlternativeTo. The September 8 submission was recorded as pending. On December 13 `/dbterm/` returned 404 and the account queue redirected to sign-in. Check the existing record before following up. |
-| SaaSHub | **Live; edit pending** | <https://www.saashub.com/dbterm> | December 13: submitted a description update to the existing record. The site confirmed moderation is pending. Recheck the public tagline and description after approval. |
+| SaaSHub | **Live; edit published** | <https://www.saashub.com/dbterm> | The December 29 public page showed the [updated tagline and description](marketing-plan.md#saashub-listing-update--13-december-2026), including the read-only Results grid and checkpoint limits. Both product and repository links were present. |
 
 See the [listing copy](marketing-plan.md#ready-to-use-launch-copy) for the released-feature wording.
 
