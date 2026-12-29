@@ -4,7 +4,7 @@
 
 dbterm is a keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines server discovery, relationship navigation, SQL, checkpoints, local service controls, import/export, and verified backups in one binary.
 
-This manual covers v0.15.0 Sunkoshi. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
+This manual covers v0.16.0 Trishuli. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
 
 The normal first session is:
 
@@ -368,10 +368,12 @@ Guarded profiles offer snapshot capture only. To compare backups without connect
 1. Press `N`, name the checkpoint, choose its capture mode, and review the table plan.
 2. Use Space to toggle one table or `A` to explicitly include/exclude the whole database.
 3. For journal mode, confirm installation of private source tables/triggers. Perform your operation, then press `F` to stop and build the net diff. Snapshot mode captures a baseline and supports `S` to scan repeatedly or `F` to finish.
-4. Press `Enter` on a report to inspect changed tables, inserted/updated/deleted rows, schema changes, columns, and complete before/after values.
+4. A successful scan opens its report. Press `Esc` for the checkpoint list and `Enter` to reopen a saved report.
 5. `E` renames and `D` deletes a checkpoint/report. A retained source journal must be removed successfully on the original connection before its local recovery metadata can be deleted.
 
-Reports load 200 changes at a time. Use `[` and `]` for previous/next pages, and `Tab` or `Shift+Tab` to switch between the table list and row grid. The title shows the displayed range and total. On narrow terminals the table list sits above the rows. `Enter` opens a row's before/after details; `Enter` on a value opens a bounded viewer with the same page keys and `C` to copy the complete value. `Esc` returns to the previous panel. SQL NULL, empty text, and absent columns have distinct labels in row details.
+**Reading a report.** The top line counts the whole operation. Type `/orders` and press `Enter` to find tables containing “orders”. `F` cycles through available row kinds across matching tables: updates, inserts, deletions and all rows. `A` clears both filters. `S` opens the full schema explanation for a table marked Δ. In the checkpoint list those same `F` and `S` keys finish and scan.
+
+`Tab` switches between tables and rows. Use the arrows to move one row, including across page boundaries, or `[` and `]` for 200 changes at a time. Switching tables remembers the selected row in each one. On narrow terminals the table list sits above the rows. `Enter` opens the row at its first changed field. `N` and `P` jump between changed fields. SQL NULL, empty text and absent columns have distinct labels. Open a value with `Enter`, page with `[` and `]`, and press `C` to copy the complete value. `Esc` goes back one level.
 
 Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](https://dbterm.shreyam1008.com.np/change-profiler.md).
 

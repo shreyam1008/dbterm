@@ -1,6 +1,6 @@
 # dbterm — complete product and operating documentation
 
-> Canonical full-text context for dbterm v0.15.0 “Sunkoshi”, generated from the repository's human manuals. dbterm is a keyboard-first local database workbench and native backup agent created by Shreyam Adhikari (shreyam1008).
+> Canonical full-text context for dbterm v0.16.0 “Trishuli”, generated from the repository's human manuals. dbterm is a keyboard-first local database workbench and native backup agent created by Shreyam Adhikari (shreyam1008).
 
 Canonical website: https://dbterm.shreyam1008.com.np/
 Source: https://github.com/shreyam1008/dbterm
@@ -25,7 +25,7 @@ Install from GitHub, [signed APT](https://github.com/shreyam1008/dbterm/blob/mai
 
 ## Browse a database
 
-Start with [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
+Start with [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
 
 **[Try a foreign-key chain in your browser](https://dbterm.shreyam1008.com.np/#playground).** Start on order 1041’s `customer_id`. Press `F` then `Enter` to meet Asha Rana. Repeat on her ID to see her 23 orders. On an order ID, press `F` and choose `shipments`. `Backspace` retraces each hop. [Follow all six hops to the supplier](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/sqlite-playground.md), or try comparing rows, inspecting JSON and explaining a query.
 
@@ -60,7 +60,9 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**New in Sunkoshi:** read a database from a shell script, get faster SQL suggestions and search full cell values faster. In a local test, comparing two 100,000-invoice SQLite backups took 1.60 seconds instead of 2.61. Both runs found the same 100 changed balances. See the [benchmarks and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
+**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.82 seconds in a development build and 41.6 seconds in v0.15.0. Both returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements).
+
+For a single read from a shell script:
 
 ```sh
 dbterm query --sqlite shop.db 'SELECT id, state FROM orders ORDER BY id LIMIT 10'
@@ -236,9 +238,9 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Change Profiler naming a snapshot comparison Morning dispatch](https://dbterm.shreyam1008.com.np/screenshots/name-snapshot-checkpoint.png)](https://dbterm.shreyam1008.com.np/screenshots/name-snapshot-checkpoint.png) | [![Checkpoint review listing ten selected tables, their key types and risk status](https://dbterm.shreyam1008.com.np/screenshots/checkpoint-table-review.png)](https://dbterm.shreyam1008.com.np/screenshots/checkpoint-table-review.png) |
 
-### See what changed between checkpoints
+### Follow a dispatch across tables
 
-`Alt+W · F · Enter` — After the dispatch process finishes, stop capture. Read totals by table, then open the before and after values. The report shows net changes between observations, not who made them.
+`Alt+W · F · Tab · Enter` — Finish the checkpoint to see which orders and shipments changed. Open order 1041 and press N or P to jump between its status, total and units. S in the report explains schema changes.
 
 | See the four changes across two tables. | Inspect the three fields changed on order 1041. |
 | --- | --- |
@@ -254,7 +256,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 
 ### Compare two SQLite backups without restoring
 
-`Alt+W · B` — Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.
+`Alt+W · B` — Choose two standalone images of the same engine. dbterm reads private copies and saves a local report. Matching SQLite integer primary keys can be compared in order without storing a second baseline. Keyless rows match by value and count.
 
 | Select the earlier and later images. | See stock changes within a 21-row report. |
 | --- | --- |
@@ -262,11 +264,11 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 
 ### Reopen the evidence behind a change
 
-`Alt+W · Enter · Tab` — Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.
+`Alt+W · Enter · Tab` — Match the two files by SHA-256 digest. Reopen the report, type /orders and press Enter. F cycles through updates, inserts and deletions. A clears the filters. For automation, dbterm backup compare --rows streams JSON Lines.
 
 | Identify both inputs in the saved report. | Follow each change by order ID. |
 | --- | --- |
-| [![Completed backup comparison showing both source file SHA-256 digests and net change counts](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png) | [![Orders report listing inserted, updated and deleted IDs and the changed column names](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png) |
+| [![Completed backup comparison showing both source file SHA-256 digests and net change counts](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-report-sha256.png) | [![Orders report showing destinations for added and removed orders and the change from Packing to Shipped on order 1041](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png)](https://dbterm.shreyam1008.com.np/screenshots/backup-order-changes.png) |
 
 ### Check a Cloudflare D1 export in SQLite
 
@@ -428,6 +430,8 @@ Autocomplete runs entirely inside dbterm. Typing a prefix such as `sel` opens ra
 The Tables sidebar reuses that local catalog as a searchable schema tree. Right expands a table and then enters its first column; Left returns to the parent and then collapses it. Only one table is expanded at a time. Column names appear immediately; key/nullability badges and types are loaded asynchronously for the expanded table. Sidebar type-ahead searches tables, views, and other database objects without mixing in columns; Up/Down cycles through matching objects and Enter opens the highlighted match. The command palette still searches collapsed columns, and choosing a palette column expands it in the sidebar, opens its table, and selects the corresponding Results header. On wide layouts, drag the Tables panel's right border to resize the sidebar.
 
 ## Change Profiler
+
+In a report, press `/` to find a table, `F` to cycle through updates, inserts and deletions, or `A` to clear both filters. Press `S` to read a schema change. `Tab` moves to the rows. Open an update with `Enter` and jump between changed fields with `N` and `P`. Returning to a table restores your place.
 
 Press `Alt+W`, then `N`, to start a named checkpoint. **Incremental journal** records committed row changes without copying existing tables; press `F` to stop and see the net diff. It installs private source tables/triggers after confirmation. PostgreSQL/MySQL require the connection to stay open and hold schema/metadata guards until Stop; SQLite recording survives closing dbterm. Reports page through changes and open exact before/after values in bounded viewers.
 
@@ -701,7 +705,7 @@ dbterm is MIT licensed.
 
 dbterm is a keyboard-first terminal database explorer and SQL client for PostgreSQL, MySQL/MariaDB, SQLite, Turso/LibSQL, and Cloudflare D1. It combines server discovery, relationship navigation, SQL, checkpoints, local service controls, import/export, and verified backups in one binary.
 
-This manual covers v0.15.0 Sunkoshi. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
+This manual covers v0.16.0 Trishuli. The DuckDB preview requires a separate Linux build. The [visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) shows real sessions. The Results grid is read-only; the separate SQL editor and maintenance tools can write to writable targets.
 
 The normal first session is:
 
@@ -1065,10 +1069,12 @@ Guarded profiles offer snapshot capture only. To compare backups without connect
 1. Press `N`, name the checkpoint, choose its capture mode, and review the table plan.
 2. Use Space to toggle one table or `A` to explicitly include/exclude the whole database.
 3. For journal mode, confirm installation of private source tables/triggers. Perform your operation, then press `F` to stop and build the net diff. Snapshot mode captures a baseline and supports `S` to scan repeatedly or `F` to finish.
-4. Press `Enter` on a report to inspect changed tables, inserted/updated/deleted rows, schema changes, columns, and complete before/after values.
+4. A successful scan opens its report. Press `Esc` for the checkpoint list and `Enter` to reopen a saved report.
 5. `E` renames and `D` deletes a checkpoint/report. A retained source journal must be removed successfully on the original connection before its local recovery metadata can be deleted.
 
-Reports load 200 changes at a time. Use `[` and `]` for previous/next pages, and `Tab` or `Shift+Tab` to switch between the table list and row grid. The title shows the displayed range and total. On narrow terminals the table list sits above the rows. `Enter` opens a row's before/after details; `Enter` on a value opens a bounded viewer with the same page keys and `C` to copy the complete value. `Esc` returns to the previous panel. SQL NULL, empty text, and absent columns have distinct labels in row details.
+**Reading a report.** The top line counts the whole operation. Type `/orders` and press `Enter` to find tables containing “orders”. `F` cycles through available row kinds across matching tables: updates, inserts, deletions and all rows. `A` clears both filters. `S` opens the full schema explanation for a table marked Δ. In the checkpoint list those same `F` and `S` keys finish and scan.
+
+`Tab` switches between tables and rows. Use the arrows to move one row, including across page boundaries, or `[` and `]` for 200 changes at a time. Switching tables remembers the selected row in each one. On narrow terminals the table list sits above the rows. `Enter` opens the row at its first changed field. `N` and `P` jump between changed fields. SQL NULL, empty text and absent columns have distinct labels. Open a value with `Enter`, page with `[` and `]`, and press `C` to copy the complete value. `Esc` goes back one level.
 
 Journal mode needs stable keys and source-object permissions. It captures external writers too, excludes rollbacks, and cancels changes that leave a row unchanged at Stop. Storage depends on recorded writes and row-image sizes; keep checkpoints short. PostgreSQL/MySQL require the connection to stay open and block DDL/`TRUNCATE`; PostgreSQL also blocks autovacuum/ANALYZE on tracked tables and may require repeatable-read/serializable writers to retry at Start/Stop. A lost guard prevents a complete report. SQLite recording can continue while dbterm is closed, but schema changes invalidate coverage. `F` retries a failed Stop/cleanup; `D` discards a journal. See the [engine and recovery details](https://dbterm.shreyam1008.com.np/change-profiler.md).
 
@@ -1689,7 +1695,10 @@ dbterm backup compare --rows --identity ./key.txt before.sqlite3.zst.age after.s
 
 The CLI uses a temporary catalog. `--json` returns totals, source evidence and table summaries (`"tables":[]` when unchanged). `--rows` writes that summary first, then one JSON object per changed row, with typed before/after values. Read `kind`, `type` and `null` alongside `text`: the text `0x61` could represent a string or a binary byte. Check the exit status before accepting the stream as complete. A consumer closing the pipe early causes a nonzero exit and the CLI cleans up its private report. Files are identified by SHA-256 of the input artifacts. Hashes establish which files were read, not who created them.
 
+When `schema_changed` is true, `schema_details` gives the recorded explanation when available, including on a table with no row changes. In a terminal report, type `/` to find a table, `F` to cycle through row kinds, `A` to clear the filters and `S` for the schema explanation. [Read the storage notes](https://dbterm.shreyam1008.com.np/change-profiler.md) before comparing sensitive data.
+
 - Use sealed, **standalone** images. SQLite sidecars or a DuckDB `.wal` can indicate missing data. Close the source cleanly or create a proper backup instead of removing sidecars. Mixed engines and SQL dumps are rejected.
+- For matching SQLite tables with an `INTEGER PRIMARY KEY` alias for the rowid, dbterm compares both staged copies in key order. It retains changed rows without building a full baseline for those tables. Other keys and different layouts can still need space for the whole baseline.
 - Compression, age and database images inside dbterm bundles use the existing inspection and private staging paths. Application files are not part of the diff. Each decoded layer defaults to a 1 GiB limit; set `--max-decoded-gib N` for larger inputs. Allow local space for both staged images, a full baseline, report and temporary indexes. Saved reports hold changed values in plaintext even if inputs were encrypted.
 - Every table is read. Stable keys pair rows; keyless rows match by complete value and duplicate count because `VACUUM INTO` can renumber implicit rowids. A keyless edit appears as a deletion and an insertion. Table and column changes are separate from changes to rows. This is not a complete catalog diff of permissions, indexes, functions or triggers.
 - For PostgreSQL, MySQL/MariaDB, Turso and D1, start a **live snapshot checkpoint** before the operation. A backup comparison never executes a dump. Verify recoverability separately by restoring a trusted backup into an isolated compatible target.
@@ -2908,7 +2917,7 @@ Choose **Snapshot comparison (full reads)** for read-only connections, unsupport
 
 PostgreSQL/MySQL use a consistent repeatable-read snapshot, SQLite/Turso use a transaction, and D1 is best-effort. Capture and every comparison still read all selected rows. Progress shows phase, table, rows, bytes, elapsed time and estimates when available. SQLite estimates use existing statistics or indexed rowid ranges rather than a preliminary full `COUNT(*)`.
 
-Sunkoshi can keep one table's sorted baseline keys and fingerprints in memory during comparison. The index stops at 131,072 entries, 8 MiB of key data or 4,096 bytes for one key. Larger inputs use the existing on-disk lookup. Neither path samples rows. A canceled comparison keeps the last successful report and the original baseline for retry.
+dbterm indexes one table at a time. The general index stops at 131,072 entries, 8 MiB of key data or 4,096 bytes for one key. From 131,073 through 1,048,576 rows, Trishuli tries a compact representation when all encoded identities share the same bytes except for a signed decimal integer. The index uses up to 40 MiB for keys and full row fingerprints plus 128 KiB for matches. This excludes the database caches, row buffers and report. If any key fails the exact round trip or the table exceeds the limits, dbterm uses on-disk lookup. This can cost considerably more time. Every path reads all selected rows. A canceled comparison keeps the last successful report and the original baseline for retry.
 
 **SQLite, Turso and D1 value identity.** New snapshots preserve the actual storage class, even for a BLOB in a `TEXT` column. The integer `1`, text `'1'` and BLOB `X'31'` are different keys. Timestamp text keeps its original spelling. In the report, binary data and malformed UTF-8 text use hex, with separate `bytes` and `text-bytes` kinds. Generated Turso and D1 reads protect large integers and text before JSON transport. The SQL editor uses native driver results, so a query there can still round a D1 integer or convert a timestamp.
 
@@ -2928,9 +2937,24 @@ An older SQLite anchor that used a nullable declared primary key is marked faile
 
 Implicit SQLite rowids may change during backup. These comparisons therefore use full-row matching with duplicate counts when a stable key is unavailable. Memory use can grow with the number of distinct keyless rows. See [backup comparison](https://dbterm.shreyam1008.com.np/backup/#compare-images) for the CLI and file requirements.
 
+When both staged SQLite tables have matching column metadata and a single `INTEGER PRIMARY KEY` alias for the rowid, dbterm walks their keys in order and saves only the differences. This avoids another full local copy of those tables. The merge checks signed key order and compares actual storage classes and values. Other tables in the same pair, including separate primary indexes and `WITHOUT ROWID` tables, use the ordinary baseline comparison. See [local measurements](https://dbterm.shreyam1008.com.np/comparison.md).
+
+## Local storage
+
+The terminal saves `change-profiler/change-profiler.db` under the current user's state directory. Active baselines, saved changes, schema descriptions and optional SQL activity can contain sensitive data. The default directory is private (Unix `0700`); dbterm protects the catalog, SQLite sidecars and operation lock (Unix `0600`, Windows access control for the running identity and administrators). A symbolic link at a managed path prevents opening the default catalog. Use a trusted state directory and encrypted storage where needed. The report is readable by its owner even for an age-encrypted input. Deleting the report removes its records; SQLite and the filesystem may retain old bytes. The CLI instead uses a private temporary report and removes it on normal exit.
+
+**Upgrading a linked catalog:** v0.16.0 refuses a symlink at `change-profiler/`, the catalog, a sidecar or the operation lock. Finish active journals first. Close all dbterm processes and stop the backup agent before relocating state. Back up the directory, keep the database and its sidecars together as regular files in a real `change-profiler/` directory, and point `DBTERM_STATE_DIR` at its private parent if needed. That setting also affects backup state. Check the saved reports and backup plans before restarting the agent or removing the original data.
+
 ## Browsing the report
 
-Reports page through 200 changes at a time with `[` and `]`. `Tab` switches table/row focus; `Enter` opens row details, and `Enter` on a value opens a bounded viewer. `C` copies that complete value. NULL, empty text and absent columns have distinct labels. See the [synthetic-data review](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/scalability-and-tui.md) for test scope, timings and remaining rendering limitations.
+After a scan, follow one change across tables:
+
+1. Check the totals at the top: `+` inserted, `~` updated, `-` deleted, `Δ` schema events. Type `/orders` then press `Enter` to narrow the table list. `F` cycles through available row kinds and `A` clears the filters. The top totals stay global. `S` opens the full schema explanation, including changes with no affected rows.
+2. Press `Tab` to move between tables and rows. Use the arrows to cross pages one row at a time or `[` and `]` to move 200 rows. Switch back to a table to resume at its selected row. Changing the kind resets the position.
+3. `Enter` opens an update at its first changed field. `N` and `P` jump to the next and previous changed fields. NULL, empty text and absent columns have distinct labels.
+4. `Enter` on a value opens the paged viewer. `C` copies that complete value. `Esc` backs out one step. Rows with large images or keys load in full only when opened; allow enough memory for one complete row.
+
+Schema explanations cover detected table, column and identity changes. Indexes, triggers, functions and permissions need a separate catalog review. If a key changes, expect deletions under the old identity and insertions under the new one. If another session replaces a report while you page, `Esc` back to the checkpoint list and reopen the report to see the latest scan.
 
 ## Future native-log adapters
 
@@ -2947,9 +2971,9 @@ Snapshot comparison remains the compatibility fallback and a correctness oracle 
 
 # Choosing a terminal database explorer: dbterm, Harlequin, LazySQL, rainfrog and DBX
 
-19 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
+29 December 2026 · [Visual guide](https://dbterm.shreyam1008.com.np/features/#quick-tour) · [Earlier workbench measurements](https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md)
 
-The comparison describes [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0). The December 19 DBX comparison uses the release download; the development benchmarks below it track the changes leading up to release. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
+The feature table covers [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0). The December 19 DBX comparison used the v0.15.0 release download. The December 13 results cover Arun development builds compared with [v0.13.0 Tamor](https://github.com/shreyam1008/dbterm/releases/tag/v0.13.0). DuckDB remains an optional Linux source build.
 
 For investigating a deploy, dbterm's strongest combination is a read-only Results grid, relationship navigation, a named before/after report and independent recovery copies. For a terminal SQL IDE with lots of adapters, start with Harlequin. LazySQL and rainfrog are strong choices for Vim users. For a graphical client with a CLI, MCP, many non-SQL stores and SQL file tools, try DBX.
 
@@ -2957,7 +2981,7 @@ For investigating a deploy, dbterm's strongest combination is a read-only Result
 
 This is a comparison of documented workflows, not an exhaustive list of plugins. “Not identified” means we did not find an equivalent in the cited materials. A query export, a scheduled full backup, a structural schema diff and a row-level net-change report answer different questions. No points for editing records: the dbterm grid is deliberately read-only.
 
-| Task | dbterm 0.15.0 | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
+| Task | dbterm 0.16.0 | Harlequin 2.18.0 | LazySQL 0.7.0 | rainfrog 0.4.7 | DBX |
 | --- | --- | --- | --- | --- | --- |
 | Interface | Terminal, CLI, local MCP | Terminal SQL IDE | Terminal, Vim bindings | Rust TUI, modal editing and mouse | Desktop/web, CLI, MCP |
 | Scripted reads | One read-only query from an argument or stdin, bounded JSON, local MCP | SQL file and command-line entry points | Terminal workflows | Terminal workflows | Native CLI with JSON results, MCP |
@@ -2975,6 +2999,48 @@ This is a comparison of documented workflows, not an exhaustive list of plugins.
 **Open gaps:** full Vim editing, SQL formatting and diagnostics, opening SQL files in a buffer, a broader driver ecosystem, integrated SSH tunnels, analytical file preview, diagrams, multiple simultaneous result sets and full arbitrary-query exports. Loading another saved query must not discard draft state. Exporting the displayed page must not silently replay arbitrary editor SQL. Additional database adapters need real-engine coverage for metadata, precise values, backup, verification, checkpoint identity and recovery before promotion.
 
 ## Measurements
+
+### December 29: from two SQLite files to a changed field
+
+Linux amd64, Intel Core Ultra 7 270K Plus, Go 1.27.5. Local files, three runs per build, medians. Background load and the filesystem cache can affect timings. The image comparison used the v0.15.0 Linux download and a stripped Trishuli development build, each pinned to the same CPU with an isolated profile and temporary directory. `dbterm backup compare --rows` includes inspection, hashing, staging, comparison, ordered JSON Lines output and cleanup.
+
+| Invoices | v0.15.0 | Trishuli development | Median peak RSS, KiB |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 63.6 ms | 63.0 ms | 29,308 → 20,256 |
+| 100,000 | 1.70 s | 145 ms | 190,828 → 32,728 |
+| 131,072 | 2.10 s | 163 ms | 204,160 → 32,472 |
+| 131,073 | 3.54 s | 164 ms | 177,160 → 32,404 |
+| 1,000,000 | 41.56 s | 815 ms | 251,528 → 34,204 |
+
+Each invoice had an integer primary key `id` starting at zero, a client ID, a note and `balance_cents = id + 12564`. The second file reset balances to zero where `id % 1000 = 0`. The 100,000-row case reused the earlier fixture including its client table. At every size the ordered change objects matched byte for byte, totals and evidence agreed, the input hashes stayed fixed and staging was empty on return. Both builds still read both images. Most of the savings came from skipping local baseline writes for unchanged rows. Sparse changes and matching SQLite rowid aliases are favorable conditions; keyless data, changed layouts and large reports can cost much more.
+
+For live snapshots, `BenchmarkCheckpointWorkflow` and `BenchmarkCheckpointLarge` use a disk-backed SQLite table with a 128-byte payload, nullable text, BLOB and real value. Baseline `37af9a4` versus Trishuli development, `-cpu=1 -benchtime=1x -count=3`. The larger sizes used the same benchmark helper in each build. Times exclude fixture setup and mutation.
+
+| Operation | Baseline | Trishuli development |
+| --- | ---: | ---: |
+| 1,000 rows, 1% updated | 3.33 ms | 3.44 ms |
+| 10,000, all updated | 316 ms | 239 ms |
+| 10,000, finish after deleting all | 59.9 ms | 51.2 ms |
+| 100,000, capture | 1.00 s | 1.05 s |
+| 100,000, unchanged | 313 ms | 325 ms |
+| 100,000, 1% updated | 345 ms | 346 ms |
+| 131,072, 1% updated | 523 ms | 454 ms |
+| 131,073, 1% updated | 1.70 s | 413 ms |
+| 1,000,000, 1% updated | 20.90 s | 3.05 s |
+
+The compact index checks the full key encoding and stores signed values alongside full row hashes and a match bitmap. It handles up to 1,048,576 entries. One boundary run took 3.19 s there and 23.57 s one row above it. Larger or incompatible tables retain exact on-disk matching. Small scans and capture showed little benefit. We kept the catalog format and declined to expand the in-memory index without a ceiling.
+
+`BenchmarkReportPage` compared two readers of the same local report (`-benchtime=3x -count=3 -cpu=1`). For 200 inserted rows with 256 KiB of repeated text each, full decoding took 40.3 ms and allocated 106.9 MB per page. Bounded previews took 0.44 ms and allocated 0.40 MB. At 128 bytes per row both took about 0.96 ms. These measure the store reader alone. Small compressed frames can omit a size, so a bounded decoder checks them before deferring a preview. Opening a deferred row still reads its complete values.
+
+Additional checks and design decisions:
+
+- A 250-table comparison mixed integer and text primary keys and returned all 750 changes in the same order as the release. Separate 20,000-row cases covered identical images, updating every row, deleting 90% or 100%, disjoint keys and adding a column. All row streams matched. Changing every key produced 40,000 output rows and left little speedup (1.21 vs 1.15 s in one run).
+- SQLite documents the [descending primary key exception](https://www.sqlite.org/lang_createtable.html#rowid) and [WITHOUT ROWID semantics](https://www.sqlite.org/withoutrowid.html). Check for a separate primary index on both sides. An `INTEGER` declaration alone is insufficient.
+- The compact index first checks 64 keys before reserving the full slice. Every entry still has to pass. `BenchmarkCompactRejectedKey` with an incompatible first key allocated about 4.2 kB per call at both declared limits (50 iterations, three runs). This measures the decision to fall back, excluding the subsequent disk scan.
+- Saved reports have a fixed ordering and an index that starts with the change kind. [SQLite row-value seeks](https://www.sqlite.org/rowvalue.html#scrolling_window_queries) let adjacent pages start at the last key. A local SQLite 3.46.1 query-plan check with 300,000 rows and one insertion per thousand showed why the filtered query specifies this index: the planner otherwise scanned through updates between insertions. An oversized key falls back to the exact offset. A fresh scan invalidates paging cursors.
+- VTE reopened an older report. At 80×24, a 406-change case exercised schema-only details, live filtering, arrow navigation across the 200-row boundary, changed-field jumps and reset. A primary-key migration exposed repeated old IDs in the preview; inserted rows now use their recorded identities.
+
+Verification also covered signed key extremes, malformed text, storage classes, duplicates, cancellation, encrypted comparison and a local encrypted copy/restore rehearsal. Disposable PostgreSQL 19, MySQL 8.4.11 and MariaDB 11.8.6 ran the journal suites. Local libSQL and D1 simulations covered reads and relationship navigation. Hosted latency and service limits remain unmeasured.
 
 ### December 19: dbterm and DBX, same interface on each side
 
@@ -3237,6 +3303,7 @@ dbterm handles database credentials and backup artifacts locally. Before sharing
 # 5) If that tag already exists, the workflow skips release creation safely.
 #
 # Newest entry first:
+0.16.0|Trishuli|See what changed across tables as soon as a scan finishes. Press `/` to find a table, `F` to filter by change, `S` for schema details and `N` or `P` to jump between changed fields. Large values load on demand. Compare matching SQLite integer-key backups in a single ordered pass and speed up large checkpoint scans with a compact index. Tighten file access for saved reports and temporary comparisons.
 0.15.0|Sunkoshi|Run one read-only query as JSON with `dbterm query --sqlite shop.db "SELECT * FROM orders LIMIT 10"` or use a saved ID from `dbterm connections list`. Search loaded values, complete SQL names and redraw wide grids faster. Discover incoming SQLite relationships in batches, including implicit parent keys. Compare checkpoints and SQLite backups faster with a bounded index and an exact on-disk fallback.
 0.14.0|Arun|Browse more rows in a read-only grid, search full cell values, compare two rows and copy JSON, CSV or Markdown. Keep eight SQL drafts per target, run selected reads, inspect query plans and save favorites. New SQLite profiles open files read-only by default. Compare two SQLite backups without restoring them in Change Profiler (Alt+W then B) or with `dbterm backup compare --rows before.sqlite3 after.sqlite3`. Improves Turso and D1 checkpoints, D1 recovery checks and MariaDB tooling. Experimental DuckDB support requires an optional Linux source build.
 0.13.0|Tamor|Compare large PostgreSQL, MySQL, and SQLite databases with Change Profiler. Incremental checkpoints keep the first and latest row images per touched key, then stream exact net changes into a saved report without scanning untouched rows. Improves SQLite REPLACE coverage and keeps existing checkpoints recoverable.
