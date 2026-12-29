@@ -63,6 +63,12 @@ func TestReportSeekAndDeferredValues(t *testing.T) {
 				if err != nil || len(page) != min(limit, len(want)-start) {
 					t.Fatalf("%s/%s: page %d: %v", table, filter, start, err)
 				}
+				if start+len(page) == len(want) {
+					tail, err := store.ReportTail(ctx, report, table, filter, len(page))
+					if err != nil || !reflect.DeepEqual(page, tail) {
+						t.Fatalf("%s/%s: different tail at %d: %v", table, filter, start, err)
+					}
+				}
 				for i, r := range page {
 					if table == "labels" && (r.Key != "" || !r.Deferred) {
 						t.Fatal("retained oversized identity")

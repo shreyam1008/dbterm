@@ -88,13 +88,13 @@ export function compare(root: HTMLElement, db: SampleDatabase, result: Result, a
   const header = table.createTHead().insertRow();
   for (const label of ["Column", `Row ${offset + a + 1}`, `Row ${offset + b + 1}`]) header.append(element("th", label));
   const rows = table.createTBody();
-  let differences = 0;
+  const differences: number[] = [];
   const cells: HTMLButtonElement[] = [];
   result.columns.forEach((column, i) => {
     const row = rows.insertRow();
     const changed = !equal(result.rows[a][i], result.rows[b][i]);
     if (changed) {
-      differences++;
+      differences.push(i);
       row.dataset.changed = "";
     }
     row.append(element("th", `${changed ? "≠" : "="} ${column}`));
@@ -104,8 +104,34 @@ export function compare(root: HTMLElement, db: SampleDatabase, result: Result, a
       cells.push(cell);
     }
   });
-  heading.textContent = `Compare · ${differences}/${result.columns.length} different`;
+  heading.textContent = `Compare · ${differences.length}/${result.columns.length} different`;
   footer.textContent = "↑ ↓ ← → Choose · Enter Inspect full value · Esc Back";
+  if (differences.length) {
+    let side = 0;
+    let field = differences[0];
+    table.addEventListener("focusin", (event) => {
+      const i = cells.indexOf(event.target as HTMLButtonElement);
+      if (i < 0) return;
+      side = i % 2;
+      field = Math.floor(i / 2);
+    });
+    const jump = (forward: boolean) => {
+      const target = forward
+        ? differences.find(i => i > field) ?? differences[0]
+        : differences.findLast(i => i < field) ?? differences[differences.length - 1];
+      cells[2 * target + side].focus();
+    };
+    if (differences.length > 1) {
+      footer.prepend(button("P  Prev change", () => jump(false)), button("N  Next change", () => jump(true)));
+    }
+    dialog.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== "n" && key !== "p") return;
+      event.preventDefault();
+      jump(key === "n");
+    });
+  }
   table.addEventListener("keydown", (event) => {
     const i = cells.indexOf(event.target as HTMLButtonElement);
     if (i < 0) return;
@@ -114,7 +140,7 @@ export function compare(root: HTMLElement, db: SampleDatabase, result: Result, a
     event.preventDefault();
     cells[i + step]?.focus();
   });
-  cells[0].autofocus = true;
+  cells[(differences[0] ?? 0) * 2].autofocus = true;
   body.append(table);
   dialog.showModal();
 }

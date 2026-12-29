@@ -255,6 +255,8 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 		pointers[index] = &values[index]
 	}
 	occurrences := map[[sha256.Size]byte]int{}
+	integerKey := snapshotIntegerKey(anchor, plan, names, types)
+	row := encodedRow{Cells: make([]encodedCell, len(names))}
 	var count, bytesRead int64
 	lastProgress := time.Time{}
 	for rows.Next() {
@@ -264,7 +266,8 @@ func (s *Store) captureBaselineTable(ctx context.Context, source Queryer, anchor
 		if err := anchor.scanSnapshotValues(rows, pointers, values); err != nil {
 			return 0, err
 		}
-		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
+		row.normalize(names, types, values)
+		rowBlob, rowHash, keyBlob, keyHash, err := integerKey.identity(row, values, plan, occurrences)
 		if err != nil {
 			return 0, err
 		}

@@ -153,6 +153,11 @@ const faqJsonLd = {
             <p>On a local million-row SQLite database, the first 100 ordered rows took <strong>3.22 ms</strong> with <a href={withBase("/guide/#run-a-read-only-query-from-the-shell")}>dbterm query</a> v0.16.0 and <strong>9.67 ms</strong> with DBX CLI 0.4.154. With persistent MCP servers the medians were 1.79 and 6.90 ms. Deep reads were closer. We checked every row and column, and excluded desktop rendering.</p>
             <a href="https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md">Read the measurements and tradeoffs →</a>
           </article>
+          <article>
+            <h3>How fast is a live checkpoint scan?</h3>
+            <p>On a local SQLite table with 100,000 rows and 1,000 updates, scanning a saved baseline took 1.43 seconds in v0.12.0 and 276 ms in v0.17.0. Initial capture still took 1.16 seconds. Larger integer-keyed tables can trade temporary disk space for fewer lookups.</p>
+            <a href="https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/performance-history.md">See the benchmarks since v0.12 →</a>
+          </article>
         </div>
       </div>
     </section>

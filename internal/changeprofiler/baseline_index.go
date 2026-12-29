@@ -28,34 +28,44 @@ type baselineEntry struct {
 }
 
 type baselineIndex struct {
-	entries        []baselineEntry
-	compact        []integerEntry
-	seen           []uint64
-	prefix, suffix []byte
-	next           int
-	matched        int
+	integerLayout
+	entries []baselineEntry
+	compact []integerEntry
+	seen    []uint64
+	next    int
+	matched int
 }
 
-// Above the normal index limit, try a lossless representation of keys
-// differing only in one signed decimal value. Store the surrounding bytes
-// once. No hash truncation, pointer per row, or change to the saved format.
+// Try this layout for local SQLite rowid aliases and above the general
+// index limit. Only the signed decimal changes; the surrounding bytes are
+// shared. Each entry retains the full row hash.
 type integerEntry struct {
 	key     int64
 	rowHash [sha256.Size]byte
 }
 
-func (idx *baselineIndex) number(key []byte) (int64, bool) {
-	digits, ok := bytes.CutPrefix(key, idx.prefix)
+type integerLayout struct {
+	prefix, suffix []byte
+}
+
+func (layout integerLayout) number(key []byte) (int64, bool) {
+	digits, ok := bytes.CutPrefix(key, layout.prefix)
 	if !ok {
 		return 0, false
 	}
-	digits, ok = bytes.CutSuffix(digits, idx.suffix)
+	digits, ok = bytes.CutSuffix(digits, layout.suffix)
 	if !ok || len(digits) == 0 || len(digits) > 20 {
 		return 0, false
 	}
 	n, err := strconv.ParseInt(string(digits), 10, 64)
 	var buf [20]byte
 	return n, err == nil && bytes.Equal(digits, strconv.AppendInt(buf[:0], n, 10))
+}
+
+func (layout integerLayout) encode(n int64) []byte {
+	key := make([]byte, 0, len(layout.prefix)+20+len(layout.suffix))
+	key = strconv.AppendInt(append(key, layout.prefix...), n, 10)
+	return append(key, layout.suffix...)
 }
 
 func (idx *baselineIndex) addInteger(hash, key, rowHash []byte) bool {
@@ -80,7 +90,7 @@ func (idx *baselineIndex) addInteger(hash, key, rowHash []byte) bool {
 	return true
 }
 
-func loadBaselineIndex(ctx context.Context, tx *sql.Tx, id, table string, count int64) (*baselineIndex, error) {
+func loadBaselineIndex(ctx context.Context, tx *sql.Tx, id, table string, count int64, integerKey bool) (*baselineIndex, error) {
 	if count < 0 || count > maxCompactRows {
 		return nil, nil
 	}
@@ -90,7 +100,7 @@ func loadBaselineIndex(ctx context.Context, tx *sql.Tx, id, table string, count 
 		return nil, err
 	}
 	defer rows.Close()
-	return readBaselineIndex(ctx, rows, count, count > maxIndexedRows)
+	return readBaselineIndex(ctx, rows, count, integerKey || count > maxIndexedRows)
 }
 
 func readBaselineIndex(ctx context.Context, rows *sql.Rows, count int64, compact bool) (*baselineIndex, error) {
@@ -190,6 +200,11 @@ func (idx *baselineIndex) match(hash, key []byte) ([]byte, error) {
 	return row.rowHash[:], nil
 }
 
+const copyDeletedSQL = `INSERT INTO profiler_diff_rows
+	(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json)
+	SELECT anchor_id,table_name,key_hash,key_blob,'deleted',row_blob,NULL,'[]'
+	FROM profiler_baseline_rows WHERE anchor_id=? AND table_name=? AND key_hash=? AND key_blob=?`
+
 // For sparse deletes, copy just the missing entries in index order. When
 // most rows disappeared, populate the smaller seen set instead and let the
 // same anti-join as the streaming path copy the deleted rows in bulk.
@@ -204,10 +219,7 @@ func (idx *baselineIndex) recordDeletes(ctx context.Context, tx *sql.Tx, seen *s
 	bulk = idx.matched < total-idx.matched
 	stmt := seen
 	if !bulk {
-		stmt, err = tx.PrepareContext(ctx, `INSERT INTO profiler_diff_rows
-			(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json)
-			SELECT anchor_id,table_name,key_hash,key_blob,'deleted',row_blob,NULL,'[]'
-			FROM profiler_baseline_rows WHERE anchor_id=? AND table_name=? AND key_hash=? AND key_blob=?`)
+		stmt, err = tx.PrepareContext(ctx, copyDeletedSQL)
 		if err != nil {
 			return false, err
 		}
@@ -223,8 +235,7 @@ func (idx *baselineIndex) recordDeletes(ctx context.Context, tx *sql.Tx, seen *s
 	}
 	for i := range idx.compact {
 		if (idx.seen[i/64]&(uint64(1)<<(i%64)) != 0) == bulk {
-			key := strconv.AppendInt(idx.prefix[:len(idx.prefix):len(idx.prefix)], idx.compact[i].key, 10)
-			key = append(key, idx.suffix...)
+			key := idx.encode(idx.compact[i].key)
 			hash := sha256.Sum256(key)
 			if _, err := stmt.ExecContext(ctx, id, table, hash[:], key); err != nil {
 				return false, err

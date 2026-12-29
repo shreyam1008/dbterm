@@ -10,6 +10,7 @@ const readmeLinkTargets = new Map([
   ["go.mod", "https://github.com/shreyam1008/dbterm/blob/main/go.mod"],
   ["docs/apt-signing.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/apt-signing.md"],
   ["docs/reviews/read-only-workbench.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/read-only-workbench.md"],
+  ["docs/reviews/performance-history.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/performance-history.md"],
   ["docs/reviews/sqlite-playground.md", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/sqlite-playground.md"],
   ["docs/reviews/terminal-explorer.md", "https://dbterm.shreyam1008.com.np/comparison.md"],
   ["docs/reviews/terminal-explorer.md#measurements", "https://github.com/shreyam1008/dbterm/blob/main/docs/reviews/terminal-explorer.md#measurements"],

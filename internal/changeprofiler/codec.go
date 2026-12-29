@@ -86,6 +86,12 @@ func encodeScannedRow(columnNames, databaseTypes []string, values []any) ([]byte
 
 func normalizedRow(columnNames, databaseTypes []string, values []any) encodedRow {
 	row := encodedRow{Cells: make([]encodedCell, len(columnNames))}
+	row.normalize(columnNames, databaseTypes, values)
+	return row
+}
+
+// Snapshot scans reuse these cells after encoding the row and its identity.
+func (row encodedRow) normalize(columnNames, databaseTypes []string, values []any) {
 	for index, name := range columnNames {
 		databaseType := ""
 		if index < len(databaseTypes) {
@@ -93,7 +99,6 @@ func normalizedRow(columnNames, databaseTypes []string, values []any) encodedRow
 		}
 		row.Cells[index] = normalizeCell(name, databaseType, values[index])
 	}
-	return row
 }
 
 func encodeRow(row encodedRow) ([]byte, []byte, error) {
