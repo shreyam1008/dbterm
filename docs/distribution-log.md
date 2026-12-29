@@ -1,5 +1,81 @@
 # dbterm distribution and promotion log
 
+## Gandaki release — 29 December 2026
+
+[v0.17.0 Gandaki](https://github.com/shreyam1008/dbterm/releases/tag/v0.17.0)
+shipped from `ffde2ee` via [PR #36](https://github.com/shreyam1008/dbterm/pull/36).
+[Main CI](https://github.com/shreyam1008/dbterm/actions/runs/52482199835)
+and [release](https://github.com/shreyam1008/dbterm/actions/runs/52482199770)
+passed. The Git tag, Go proxy `@latest` and `go mod download` resolved to
+the merge commit. The [versioned Go page](https://pkg.go.dev/github.com/shreyam1008/dbterm@v0.17.0)
+served the new README after indexing.
+
+All ten assets matched GitHub's SHA-256 digests. The nine payloads matched
+`checksums.txt`. Six local Go 1.27.5 builds reproduced the Linux, macOS and
+Windows amd64 and arm64 executables byte for byte. Both Debian packages
+contained the matching Linux binaries. The source archive matched all 620
+tracked files. The classic Snap contained the tagged README and license.
+Its executable matched a separate rebuild using the Snap recipe, which
+omits the commit ID.
+The Snap remains a GitHub download.
+
+The installer selected Gandaki. The downloaded Linux binary completed the
+[SQLite walkthrough](first-workflow.md) in VTE, including stepping between
+changes, verifying manifests, removing journal objects and reopening the
+saved comparison. The encrypted zstd recovery drill preserved duplicates
+and foreign keys. A wrong identity returned no rows. A replacement restore
+required clean mode, confirmation and the exact disposable destination.
+
+On the [million-invoice backup fixture](reviews/terminal-explorer.md#december-29-from-two-sqlite-files-to-a-changed-field),
+the v0.16.0 and v0.17.0 Linux downloads returned the same 1,000 ordered changes.
+An independent SQLite join confirmed every balance. Medians across three
+alternating runs on CPU 3 were 893 ms in Trishuli and 883 ms in Gandaki.
+Input hashes were unchanged. Interrupting the comparison emitted no partial
+rows and closing the output pipe early left no staging files. The larger
+Gandaki speedups are for [live checkpoint scans](reviews/performance-history.md).
+
+Both [APT signatures](apt-signing.md), all four indexes and both packages
+verified. An isolated APT client downloaded v0.17.0 for amd64 and arm64.
+Using local copies of the signed repositories, a separate amd64 test
+installed v0.16.0, upgraded to v0.17.0 and purged the package. Both installed
+executables matched the release bytes and returned `42` from SQLite.
+The [website deployment](cloudflare-hosting.md#gandaki-hosting-check--29-december-2026)
+preserved the signed repository.
+
+[Homebrew #12](https://github.com/shreyam1008/homebrew-tap/pull/12) passed
+[installation tests on macOS and Linux](https://github.com/shreyam1008/homebrew-tap/actions/runs/52483206815).
+The [published formula](https://github.com/shreyam1008/homebrew-tap/blob/19b7267/Formula/dbterm.rb)
+matches the local recipe and pins the tagged source archive's SHA-256.
+The [post-merge workflow](https://github.com/shreyam1008/homebrew-tap/actions/runs/52484615958)
+tests the tap on both platforms.
+
+[Scoop #21](https://github.com/shreyam1008/scoop-bucket/pull/21) passed
+Windows checks [before](https://github.com/shreyam1008/scoop-bucket/actions/runs/52483209040)
+and [after merge](https://github.com/shreyam1008/scoop-bucket/actions/runs/52483435310).
+Both executable hashes in the published manifest match the release downloads.
+
+On isolated Arch Linux, `makepkg` reproduced `.SRCINFO` and both packages
+preserved the executable and license. The x86_64 installation passed
+`pacman -Qkk`, returned `42` from SQLite and uninstalled cleanly. The aarch64
+package was cross-built and inspected only. AUR RPC returned no `dbterm-bin` entry.
+
+The [WinGet directory](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm)
+still listed v0.14.0. The three local v0.17.0 candidates passed Microsoft's
+1.28.0 schemas and both hashes matched. Native validation and installation
+remain pending. The [US Store](microsoft-store.md) served v0.11.1.0. The
+[x64 MSIX build](https://github.com/shreyam1008/dbterm/actions/runs/52482996002)
+produced `0.17.0.0`, SHA-256
+`24194837067f7e91e147a29bd907faaf8cfc81e31c7c6861a0613c847bd03e06`.
+The receipt, identity, alias and embedded executable matched. Upload was
+skipped pending Partner Center access and installed-package acceptance.
+
+[Portfolio #85](https://github.com/shreyam1008/buggy/pull/85) added the
+performance history to the project page and both public text indexes.
+Chrome verified all five project links and the channel versions at 390
+and 1440 px on the [deployed revision](https://github.com/shreyam1008/buggy/runs/162366751308).
+AlternativeTo, SaaSHub and the Awesome TUI database category still linked
+to both the website and repository.
+
 ## Trishuli release — 29 December 2026
 
 [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0)

@@ -31,9 +31,9 @@ their own versions and verified hashes.
 | Homebrew | Published in [`shreyam1008/homebrew-tap`](https://github.com/shreyam1008/homebrew-tap); the tap formula records the current channel version |
 | Scoop | Published in [`shreyam1008/scoop-bucket`](https://github.com/shreyam1008/scoop-bucket); the bucket manifest records the current channel version |
 | WinGet | [`Shreyam1008.dbterm` v0.14.0](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm/0.14.0) merged in [PR #505442](https://github.com/microsoft/winget-pkgs/pull/505442) on 16 December. |
-| Microsoft Store | The [US Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves v0.11.1.0. The [v0.16.0.0 x64 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/52469415454) is a build candidate; upload awaits listing access and installed-package acceptance. |
+| Microsoft Store | The [US Store listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves v0.11.1.0. The [v0.17.0.0 x64 MSIX](https://github.com/shreyam1008/dbterm/actions/runs/52482996002) is a build candidate; upload awaits listing access and installed-package acceptance. |
 | AUR | Local packaging recipe only; AUR RPC returned no published `dbterm-bin` package |
-| Snap Store | Trishuli's classic Snap is a GitHub release artifact. No public Snap Store channel. |
+| Snap Store | Gandaki's classic Snap is a GitHub release artifact. No public Snap Store channel. |
 | Flatpak | Held for now; dbterm is a terminal-first client with local database drivers and no hosted GUI service |
 
 ## Snap candidate
@@ -48,7 +48,7 @@ Build and inspect a candidate locally on Ubuntu:
 
 ```sh
 snapcraft --destructive-mode
-snap install --dangerous --classic ./dbterm_0.16.0_amd64.snap
+snap install --dangerous --classic ./dbterm_0.17.0_amd64.snap
 dbterm --version
 ```
 
@@ -85,7 +85,7 @@ in Bash, select the release and verify every download before copying hashes:
 
 ```bash
 set -euo pipefail
-version=0.16.0
+version=0.17.0
 repo=shreyam1008/dbterm
 recipes="$PWD/packaging"
 downloads="$(mktemp -d)"
@@ -211,8 +211,8 @@ certutil -hashfile dbterm-windows-arm64.exe SHA256
 5. Validate and test on Windows, substituting the release version:
 
 ```powershell
-winget validate --manifest manifests/s/Shreyam1008/dbterm/0.16.0/
-winget install --manifest manifests/s/Shreyam1008/dbterm/0.16.0/
+winget validate --manifest manifests/s/Shreyam1008/dbterm/0.17.0/
+winget install --manifest manifests/s/Shreyam1008/dbterm/0.17.0/
 ```
 
 6. Submit PR to winget-pkgs

@@ -1,6 +1,6 @@
 # Microsoft Store
 
-The [public US dbterm listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves **v0.11.1.0** as of 29 December 2026. The [Trishuli v0.16.0.0 x64 MSIX build](https://github.com/shreyam1008/dbterm/actions/runs/52469415454) matches the package identity and the released Windows binary. Installed-package acceptance and access to the existing listing in Partner Center are needed before upload. See the [distribution log](distribution-log.md#trishuli-release--29-december-2026) for the public WinGet and other channel versions.
+The [public US dbterm listing](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) serves **v0.11.1.0** as of 29 December 2026. The [Gandaki v0.17.0.0 x64 MSIX build](https://github.com/shreyam1008/dbterm/actions/runs/52482996002) matches the package identity and the released Windows binary. Installed-package acceptance and access to the existing listing in Partner Center are needed before upload. See the [distribution log](distribution-log.md#gandaki-release--29-december-2026) for the public WinGet and other channel versions.
 
 11 September 2026 checkpoint: **dbterm v0.11.1.0 passed Partner Center package validation**, product `9P0RG2ZJ47M8`, Submission 1 `1152921505701871959`. Properties, free pricing and age ratings were saved, and submission had yet to occur at that checkpoint.
 
