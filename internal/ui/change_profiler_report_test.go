@@ -32,7 +32,8 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := profiler.OpenStore(filepath.Join(t.TempDir(), "profiler.db"))
+	path := filepath.Join(t.TempDir(), "profiler.db")
+	store, err := profiler.OpenStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +108,21 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	if !strings.Contains(grid.GetTitle(), "1–1 of 1") {
 		t.Fatal("changing tables did not reset the report page")
 	}
+	list.SetCurrentItem(0)
+	if !strings.Contains(grid.GetTitle(), "201–400 of 425") {
+		t.Fatal("lost the prior table's page")
+	}
+	backupRoundKey(a, tcell.KeyTab, 0)
+	backupRoundKey(a, tcell.KeyUp, 0)
+	if row, _ := grid.GetSelection(); row != 200 || !strings.Contains(grid.GetTitle(), "1–200") {
+		t.Fatalf("up should cross to previous page at its last row, got %d", row)
+	}
+	backupRoundKey(a, tcell.KeyDown, 0)
+	if row, _ := grid.GetSelection(); row != 1 || !strings.Contains(grid.GetTitle(), "201–400") {
+		t.Fatalf("down should advance one row, got %d", row)
+	}
+	backupRoundKey(a, tcell.KeyTab, 0)
+	list.SetCurrentItem(1)
 	for _, size := range [][2]int{{40, 12}, {80, 24}, {120, 30}, {160, 45}} {
 		screen.SetSize(size[0], size[1])
 		a.app.ForceDraw()
@@ -123,6 +139,176 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 			t.Fatalf("small-terminal report grid width=%d, want full 80 columns", gridWidth)
 		}
 		exportBackupFormScreen(t, screen, fmt.Sprintf("profiler-report-%dx%d", size[0], size[1]))
+	}
+	list.SetCurrentItem(0)
+	backupRoundKey(a, tcell.KeyTab, 0)
+	grid.Select(5, 0)
+	second, err := profiler.OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if _, err := source.Exec("DELETE FROM records WHERE id<=200"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Scan(ctx, source, anchor.ID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	backupRoundKey(a, tcell.KeyRune, ']')
+	if !a.pages.HasPage("alert") {
+		t.Fatal("crossed into another scan")
+	}
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	if row, _ := grid.GetSelection(); row != 5 || !strings.Contains(grid.GetTitle(), "201–400 of 425") || a.app.GetFocus() != grid {
+		t.Fatalf("failed load lost the previous page or selection: %d %s, focus %T", row, grid.GetTitle(), a.app.GetFocus())
+	}
+	a.showProfilerReport(anchor)
+	a.app.ForceDraw()
+	if shown := backupSimulationScreenText(screen); !strings.Contains(shown, "~226  -200") {
+		t.Fatalf("reopening used the stale anchor list: %s", shown)
+	}
+}
+
+func TestReportUsesInsertedRowIdentityAfterKeyChange(t *testing.T) {
+	a, screen := simulatedWorkspace(t)
+	store, err := profiler.OpenStore(filepath.Join(t.TempDir(), "report.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	a.profilerStore = store
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE orders(id INTEGER PRIMARY KEY,code TEXT,state);
+		INSERT INTO orders VALUES (17,'xyz','sent')`); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := profiler.Preflight(t.Context(), db, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := store.Start(t.Context(), db, profiler.StartRequest{Engine: config.SQLite, Tables: plans, ConnectionKey: "test", Name: "New key"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE orders; CREATE TABLE orders(id INTEGER,code TEXT PRIMARY KEY NOT NULL,state);
+		INSERT INTO orders VALUES(17,'xyz','paid'),(17,'abc',zeroblob(65536))`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := store.Scan(t.Context(), db, anchor.ID, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.showProfilerReport(report)
+	screen.SetSize(80, 24)
+	a.app.ForceDraw()
+	text := backupSimulationScreenText(screen)
+	if strings.Count(text, "id=17") != 1 || !strings.Contains(text, `code="abc"`) || !strings.Contains(text, `code="xyz"`) {
+		t.Fatalf("expected one old and two new keys: %s", text)
+	}
+}
+
+func TestReportFiltersSchemaAndChangedFields(t *testing.T) {
+	a, screen := simulatedWorkspace(t)
+	store, err := profiler.OpenStore(filepath.Join(t.TempDir(), "report.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	a.profilerStore = store
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE orders(id INTEGER PRIMARY KEY, a TEXT, status TEXT, units INTEGER);
+		INSERT INTO orders VALUES (1,'same','open',1),(2,'saved','removed',1);
+		CREATE TABLE labels(id INTEGER PRIMARY KEY); CREATE TABLE shipping(id INTEGER PRIMARY KEY, note TEXT);
+		INSERT INTO shipping VALUES(1,'note')`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	plans, err := profiler.Preflight(ctx, db, config.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := store.Start(ctx, db, profiler.StartRequest{Engine: config.SQLite, Tables: plans, Name: "Warehouse", ConnectionKey: "test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE labels ADD COLUMN "[red]SKU" TEXT;
+		UPDATE orders SET status='sent',units=2 WHERE id=1; DELETE FROM orders WHERE id=2; INSERT INTO orders VALUES (3,'item','new',4);
+		ALTER TABLE shipping ADD COLUMN tracking TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := store.Scan(ctx, db, anchor.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.showProfilerReport(report)
+	key := func(k tcell.Key) { backupRoundKey(a, k, 0) }
+	typeKeys := func(value string) {
+		for _, r := range value {
+			backupRoundKey(a, tcell.KeyRune, r)
+		}
+	}
+	check := func(want ...string) {
+		t.Helper()
+		a.app.ForceDraw()
+		rendered := backupSimulationScreenText(screen)
+		for _, s := range want {
+			if !strings.Contains(rendered, s) {
+				t.Fatalf("missing %q:\n%s", s, rendered)
+			}
+		}
+	}
+	check("Schema only", "added column [red]SKU")
+	key(tcell.KeyEnter)
+	check("added column [red]SKU", "C copy all")
+	key(tcell.KeyEscape)
+	typeKeys("/zzz")
+	check("No matching tables")
+	key(tcell.KeyEscape)
+	check("Changed Tables")
+	typeKeys("/ORD")
+	key(tcell.KeyEnter)
+	check("1/3", "a: item", "a: saved", "status: open → sent")
+	typeKeys("f")
+	check("updated · 1–1 of 1")
+	key(tcell.KeyTab)
+	key(tcell.KeyEnter)
+	detail := a.app.GetFocus().(*tview.Table)
+	for i, want := range []string{"status", "units", "status", "units"} {
+		row, _ := detail.GetSelection()
+		if got := detail.GetCell(row, 0).Text; got != want {
+			t.Fatalf("jump %d: %s, expected %s", i, got, want)
+		}
+		if i == 2 {
+			typeKeys("p")
+		} else {
+			typeKeys("n")
+		}
+	}
+	key(tcell.KeyEscape)
+	typeKeys("f")
+	check("inserted · 1–1", "a: item")
+	typeKeys("f")
+	check("deleted · 1–1", "a: saved")
+	typeKeys("a")
+	check("Changed Tables", "1–3 of 3")
+	key(tcell.KeyTab)
+	key(tcell.KeyDown)
+	check("added column tracking", "1–1 of 1")
+	typeKeys("s")
+	check("added column tracking", "C copy all")
+	key(tcell.KeyEscape)
+	if _, ok := a.app.GetFocus().(*tview.List); !ok {
+		t.Fatal("schema did not restore table focus")
 	}
 }
 

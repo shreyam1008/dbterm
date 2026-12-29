@@ -15,7 +15,7 @@ Install from GitHub, [signed APT](docs/apt-signing.md), Homebrew, Scoop, or WinG
 
 ## Browse a database
 
-Start with [v0.15.0 Sunkoshi](https://github.com/shreyam1008/dbterm/releases/tag/v0.15.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
+Start with [v0.16.0 Trishuli](https://github.com/shreyam1008/dbterm/releases/tag/v0.16.0) or follow the [SQLite walkthrough](https://dbterm.shreyam1008.com.np/first-workflow/) on a practice file.
 
 **[Try a foreign-key chain in your browser](https://dbterm.shreyam1008.com.np/#playground).** Start on order 1041’s `customer_id`. Press `F` then `Enter` to meet Asha Rana. Repeat on her ID to see her 23 orders. On an order ID, press `F` and choose `shipments`. `Backspace` retraces each hop. [Follow all six hops to the supplier](docs/reviews/sqlite-playground.md), or try comparing rows, inspecting JSON and explaining a query.
 
@@ -50,7 +50,9 @@ New `rclone://...` generation jobs fail closed because generic rclone finalizati
 
 PostgreSQL uses custom `pg_dump` archives; MySQL and MariaDB use single-database SQL dumps from `mysqldump` or `mariadb-dump`; SQLite uses a consistent built-in snapshot; Turso uses a single-transaction logical export; and D1 uses Cloudflare's native export API. Restore currently targets PostgreSQL, MySQL/MariaDB, and local SQLite.
 
-**New in Sunkoshi:** read a database from a shell script, get faster SQL suggestions and search full cell values faster. In a local test, comparing two 100,000-invoice SQLite backups took 1.60 seconds instead of 2.61. Both runs found the same 100 changed balances. See the [benchmarks and DBX comparison](docs/reviews/terminal-explorer.md#measurements).
+**New in Trishuli:** follow a change across tables, read schema changes and jump straight to the fields that differ. Comparing two local SQLite backups with one million integer-keyed invoices took 0.82 seconds in a development build and 41.6 seconds in v0.15.0. Both returned the same 1,000 balance changes. See the [measurements, limits and DBX comparison](docs/reviews/terminal-explorer.md#measurements).
+
+For a single read from a shell script:
 
 ```sh
 dbterm query --sqlite shop.db 'SELECT id, state FROM orders ORDER BY id LIMIT 10'
@@ -226,9 +228,9 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 | --- | --- |
 | [![Change Profiler naming a snapshot comparison Morning dispatch](site/public/screenshots/name-snapshot-checkpoint.png)](site/public/screenshots/name-snapshot-checkpoint.png) | [![Checkpoint review listing ten selected tables, their key types and risk status](site/public/screenshots/checkpoint-table-review.png)](site/public/screenshots/checkpoint-table-review.png) |
 
-### See what changed between checkpoints
+### Follow a dispatch across tables
 
-`Alt+W · F · Enter` — After the dispatch process finishes, stop capture. Read totals by table, then open the before and after values. The report shows net changes between observations, not who made them.
+`Alt+W · F · Tab · Enter` — Finish the checkpoint to see which orders and shipments changed. Open order 1041 and press N or P to jump between its status, total and units. S in the report explains schema changes.
 
 | See the four changes across two tables. | Inspect the three fields changed on order 1041. |
 | --- | --- |
@@ -244,7 +246,7 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 
 ### Compare two SQLite backups without restoring
 
-`Alt+W · B` — Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed.
+`Alt+W · B` — Choose two standalone images of the same engine. dbterm reads private copies and saves a local report. Matching SQLite integer primary keys can be compared in order without storing a second baseline. Keyless rows match by value and count.
 
 | Select the earlier and later images. | See stock changes within a 21-row report. |
 | --- | --- |
@@ -252,11 +254,11 @@ Follow Trailhead Supply, a fictional retailer, through real terminal sessions. E
 
 ### Reopen the evidence behind a change
 
-`Alt+W · Enter · Tab` — Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines.
+`Alt+W · Enter · Tab` — Match the two files by SHA-256 digest. Reopen the report, type /orders and press Enter. F cycles through updates, inserts and deletions. A clears the filters. For automation, dbterm backup compare --rows streams JSON Lines.
 
 | Identify both inputs in the saved report. | Follow each change by order ID. |
 | --- | --- |
-| [![Completed backup comparison showing both source file SHA-256 digests and net change counts](site/public/screenshots/backup-report-sha256.png)](site/public/screenshots/backup-report-sha256.png) | [![Orders report listing inserted, updated and deleted IDs and the changed column names](site/public/screenshots/backup-order-changes.png)](site/public/screenshots/backup-order-changes.png) |
+| [![Completed backup comparison showing both source file SHA-256 digests and net change counts](site/public/screenshots/backup-report-sha256.png)](site/public/screenshots/backup-report-sha256.png) | [![Orders report showing destinations for added and removed orders and the change from Packing to Shipped on order 1041](site/public/screenshots/backup-order-changes.png)](site/public/screenshots/backup-order-changes.png) |
 
 ### Check a Cloudflare D1 export in SQLite
 
@@ -418,6 +420,8 @@ Autocomplete runs entirely inside dbterm. Typing a prefix such as `sel` opens ra
 The Tables sidebar reuses that local catalog as a searchable schema tree. Right expands a table and then enters its first column; Left returns to the parent and then collapses it. Only one table is expanded at a time. Column names appear immediately; key/nullability badges and types are loaded asynchronously for the expanded table. Sidebar type-ahead searches tables, views, and other database objects without mixing in columns; Up/Down cycles through matching objects and Enter opens the highlighted match. The command palette still searches collapsed columns, and choosing a palette column expands it in the sidebar, opens its table, and selects the corresponding Results header. On wide layouts, drag the Tables panel's right border to resize the sidebar.
 
 ## Change Profiler
+
+In a report, press `/` to find a table, `F` to cycle through updates, inserts and deletions, or `A` to clear both filters. Press `S` to read a schema change. `Tab` moves to the rows. Open an update with `Enter` and jump between changed fields with `N` and `P`. Returning to a table restores your place.
 
 Press `Alt+W`, then `N`, to start a named checkpoint. **Incremental journal** records committed row changes without copying existing tables; press `F` to stop and see the net diff. It installs private source tables/triggers after confirmation. PostgreSQL/MySQL require the connection to stay open and hold schema/metadata guards until Stop; SQLite recording survives closing dbterm. Reports page through changes and open exact before/after values in bounded viewers.
 

@@ -29,14 +29,18 @@ func (s *Store) Start(ctx context.Context, source *sql.DB, request StartRequest,
 		return Anchor{}, err
 	}
 	defer release()
-	return s.startLocked(ctx, source, request, progress)
+	return s.startLocked(ctx, source, request, progress, nil)
 }
 
-func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc) (Anchor, error) {
+func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRequest, progress ProgressFunc, pair *sqlitePair) (Anchor, error) {
 	// A second spelling of the same SQLite file (including pre-upgrade
 	// relative paths) must not bypass the catalog's per-connection lock.
 	if request.Engine == config.SQLite {
-		if err := checkSQLiteJournalConflict(ctx, source); err != nil {
+		var check Queryer = source
+		if pair != nil {
+			check = pair.before
+		}
+		if err := checkSQLiteJournalConflict(ctx, check); err != nil {
 			return Anchor{}, err
 		}
 	}
@@ -72,11 +76,17 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 		ConnectionLabel: request.ConnectionLabel, Engine: request.Engine, TargetLabel: request.TargetLabel,
 		Status: StatusCapturing, Consistency: consistency, StartedAt: now}
 	anchor.snapshotVersion = snapshotVersionFor(request.Engine)
-	queryer, closeSnapshot, err := beginSnapshot(ctx, source, request.Engine)
-	if err != nil {
-		return Anchor{}, err
+	var queryer Queryer
+	if pair != nil {
+		queryer = pair.before
+	} else {
+		var closeSnapshot func()
+		queryer, closeSnapshot, err = beginSnapshot(ctx, source, request.Engine)
+		if err != nil {
+			return Anchor{}, err
+		}
+		defer closeSnapshot()
 	}
-	defer closeSnapshot()
 	// Re-read table metadata inside the source snapshot. The review screen is
 	// advisory; the baseline must use the exact structure captured at Start.
 	fresh := make([]TablePlan, 0, len(selected))
@@ -84,9 +94,13 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 		if progress != nil {
 			progress(Progress{Phase: "validating", Table: reviewed.Name, TableIndex: index + 1, TableCount: len(selected), Percent: index * 100 / len(selected)})
 		}
-		plan, inspectErr := inspectTable(ctx, queryer, request.Engine, reviewed.Name)
-		if inspectErr != nil {
-			return Anchor{}, fmt.Errorf("revalidate table %s: %w", reviewed.Name, inspectErr)
+		plan := reviewed
+		if pair == nil { // A staged pair was just inspected in this same transaction.
+			var inspectErr error
+			plan, inspectErr = inspectTable(ctx, queryer, request.Engine, reviewed.Name)
+			if inspectErr != nil {
+				return Anchor{}, fmt.Errorf("revalidate table %s: %w", reviewed.Name, inspectErr)
+			}
 		}
 		plan.Included = true
 		if isBackupPair(request.ConnectionKey) {
@@ -98,7 +112,17 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 		}
 	}
 	selected = fresh
-	meter := newProgressMeter(selected, false)
+	capturePlans := selected
+	if pair != nil {
+		pair.planMerge(selected)
+		capturePlans = make([]TablePlan, 0, len(selected)-len(pair.mergeKeys))
+		for _, plan := range selected {
+			if _, merge := pair.mergeKeys[plan.Name]; !merge {
+				capturePlans = append(capturePlans, plan)
+			}
+		}
+	}
+	meter := newProgressMeter(capturePlans, false)
 	allPlans := append([]TablePlan(nil), request.Tables...)
 	freshByName := make(map[string]TablePlan, len(selected))
 	for _, plan := range selected {
@@ -113,7 +137,7 @@ func (s *Store) startLocked(ctx context.Context, source *sql.DB, request StartRe
 		return Anchor{}, err
 	}
 
-	for _, plan := range selected {
+	for _, plan := range capturePlans {
 		if err := ctx.Err(); err != nil {
 			_ = s.deleteAnchorLocked(context.Background(), id)
 			return Anchor{}, err

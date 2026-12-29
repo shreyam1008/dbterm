@@ -20,6 +20,7 @@ import (
 	profiler "github.com/shreyam1008/dbterm/internal/changeprofiler"
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/osservice"
+	"github.com/shreyam1008/dbterm/internal/privatefile"
 	"github.com/shreyam1008/dbterm/internal/processinfo"
 )
 
@@ -467,7 +468,7 @@ func backupCompareCommand(args []string) error {
 	// private report. Receive SIGPIPE so writes return EPIPE and defers run.
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
 	defer cancel()
-	dir, err := os.MkdirTemp("", "dbterm-compare-*")
+	dir, err := privatefile.CreateTempDirectory(os.TempDir(), "dbterm-compare-")
 	if err != nil {
 		return err
 	}
@@ -514,6 +515,11 @@ func backupCompareCommand(args []string) error {
 	for _, table := range tables {
 		if _, err := fmt.Printf("  %q  +%d  ~%d  -%d  schema=%t  key=%s\n", table.Name, table.Inserted, table.Updated, table.Deleted, table.SchemaChanged, table.KeyKind); err != nil {
 			return err
+		}
+		if table.SchemaDetails != "" {
+			if _, err := fmt.Printf("    %q\n", table.SchemaDetails); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

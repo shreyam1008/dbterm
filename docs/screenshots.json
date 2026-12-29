@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "platform": "Linux · VTE · 120×34 · DejaVu Sans Mono 11",
-  "capturedVersion": "Development build after v0.13.0",
-  "capturedAt": "2026-12-13",
+  "capturedVersion": "December 13 development build, with report views refreshed December 29 for Trishuli",
+  "capturedAt": "2026-12-29",
   "width": 1082,
   "height": 614,
   "socialPreview": {
@@ -74,9 +74,9 @@
       "body": "Name a checkpoint and review the tables and key risks. Snapshot comparison reads the source without installing triggers. The separate incremental mode needs permission to create journal objects on supported writable databases."
     },
     {
-      "id": "changes", "label": "Before & after", "keys": "Alt+W · F · Enter",
-      "title": "See what changed between checkpoints",
-      "body": "After the dispatch process finishes, stop capture. Read totals by table, then open the before and after values. The report shows net changes between observations, not who made them."
+      "id": "changes", "label": "Before & after", "keys": "Alt+W · F · Tab · Enter",
+      "title": "Follow a dispatch across tables",
+      "body": "Finish the checkpoint to see which orders and shipments changed. Open order 1041 and press N or P to jump between its status, total and units. S in the report explains schema changes."
     },
     {
       "id": "backup", "label": "Backups", "keys": "Alt+B · Alt+K",
@@ -86,12 +86,12 @@
     {
       "id": "compare-backups", "label": "Backup comparison", "keys": "Alt+W · B",
       "title": "Compare two SQLite backups without restoring",
-      "body": "Choose two standalone images of the same engine. dbterm stages them privately, reads the tables and saves a local report. Keyless rows match by value and count. SQL dumps are never executed."
+      "body": "Choose two standalone images of the same engine. dbterm reads private copies and saves a local report. Matching SQLite integer primary keys can be compared in order without storing a second baseline. Keyless rows match by value and count."
     },
     {
       "id": "reports", "label": "Saved reports", "keys": "Alt+W · Enter · Tab",
       "title": "Reopen the evidence behind a change",
-      "body": "Match the report to each file by its SHA-256 digest. Reopen it to inspect changed orders. For automation, dbterm backup compare --rows streams a summary and changed rows as JSON Lines."
+      "body": "Match the two files by SHA-256 digest. Reopen the report, type /orders and press Enter. F cycles through updates, inserts and deletions. A clears the filters. For automation, dbterm backup compare --rows streams JSON Lines."
     },
     {
       "id": "recovery", "label": "Recovery drill", "keys": "Alt+K · I · Tab",
@@ -263,7 +263,7 @@
     },
     {
       "section": "reports", "path": "site/public/screenshots/backup-order-changes.png",
-      "alt": "Orders report listing inserted, updated and deleted IDs and the changed column names",
+      "alt": "Orders report showing destinations for added and removed orders and the change from Packing to Shipped on order 1041",
       "workflow": "Follow each change by order ID."
     },
     {

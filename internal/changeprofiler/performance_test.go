@@ -28,6 +28,96 @@ func BenchmarkCheckpointWorkflow(b *testing.B) {
 	}
 }
 
+// Keep the expensive boundary cases opt-in. Use -benchtime=1x.
+func BenchmarkCheckpointLarge(b *testing.B) {
+	for _, rows := range []int{131072, 131073, 1000000, 1048576, 1048577} {
+		b.Run(fmt.Sprintf("rows=%d", rows), func(b *testing.B) {
+			benchmarkCheckpointOperation(b, rows, 128, "scan-one-percent")
+		})
+	}
+}
+
+// An incompatible first key should cost the same at either end of the
+// compact range. No need to materialize a million-row tail we never read.
+func BenchmarkCompactRejectedKey(b *testing.B) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	for _, count := range []int64{maxIndexedRows + 1, maxCompactRows} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				rows, err := db.QueryContext(ctx, `SELECT zeroblob(32), '{"r":{"c":[{"n":"id","k":"text","v":"abc"}]}}', zeroblob(32)`)
+				if err != nil {
+					b.Fatal(err)
+				}
+				index, err := readBaselineIndex(ctx, rows, count, true)
+				rows.Close()
+				if index != nil || err != nil {
+					b.Fatalf("expected fallback: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkReportPage(b *testing.B) {
+	for _, size := range []int{128, 256 << 10} {
+		b.Run(fmt.Sprintf("bytes=%d", size), func(b *testing.B) {
+			ctx := b.Context()
+			source, err := sql.Open("sqlite", ":memory:")
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer source.Close()
+			if _, err := source.Exec(`CREATE TABLE docs(id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
+				b.Fatal(err)
+			}
+			store, err := OpenStore(filepath.Join(b.TempDir(), "catalog.db"))
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer store.Close()
+			plans, err := Preflight(ctx, source, config.SQLite)
+			if err != nil {
+				b.Fatal(err)
+			}
+			anchor, err := store.Start(ctx, source, StartRequest{Name: "pages", ConnectionKey: "benchmark", Engine: config.SQLite, Tables: plans}, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, err := source.Exec(`WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM s WHERE n<200) INSERT INTO docs SELECT n,? FROM s`, strings.Repeat("d", size)); err != nil {
+				b.Fatal(err)
+			}
+			report, err := store.Scan(ctx, source, anchor.ID, true, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, preview := range []bool{false, true} {
+				b.Run(fmt.Sprintf("preview=%v", preview), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						if preview {
+							rows, err := store.ReportPage(ctx, report, "docs", "", 0, 200, nil, false)
+							if err != nil || len(rows) != 200 || rows[0].Deferred != (size > previewBytes) {
+								b.Fatalf("previews: %d, %v", len(rows), err)
+							}
+						} else {
+							rows, err := store.ListDiffRowsPage(ctx, report.ID, "docs", 0, 200)
+							if err != nil || len(rows) != 200 || len(rows[0].After["body"].Text) != size {
+								b.Fatalf("full: %d, %v", len(rows), err)
+							}
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func benchmarkCheckpointOperation(b *testing.B, rows, payloadBytes int, operation string) {
 	b.StopTimer()
 	ctx := context.Background()

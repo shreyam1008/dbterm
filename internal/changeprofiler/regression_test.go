@@ -37,9 +37,10 @@ func TestIndexedAndStreamingScansAgree(t *testing.T) {
 	} {
 		execTestSQL(t, source, change)
 		var expected []DiffRow
-		for _, count := range []int{5, 1, maxIndexedRows + 1} {
+		for _, count := range []int{5, 1, maxIndexedRows + 1, maxCompactRows + 1} {
 			// A stale low count exhausts the budget partway through loading;
-			// a high one skips the index entirely. Neither may lose rows.
+			// a stale high count must discard the partial compact index. The
+			// last case bypasses both indexes. None may lose rows.
 			if _, err := store.db.Exec("UPDATE profiler_tables SET baseline_rows=?", count); err != nil {
 				t.Fatal(err)
 			}

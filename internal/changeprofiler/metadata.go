@@ -246,26 +246,27 @@ func inspectSQLiteTable(ctx context.Context, db Queryer, engine config.DBType, t
 		return plan, err
 	}
 	primaryIsStable := len(primary) > 0
-	for _, name := range primary {
-		if !columnNullable(plan.Columns, name) {
-			continue
-		}
-		rowIDAlias := len(primary) == 1
-		for _, index := range indexes {
-			if index.origin == "pk" {
-				rowIDAlias = false
+	if len(primary) == 1 {
+		for i := range plan.Columns {
+			col := &plan.Columns[i]
+			if col.Name != primary[0] || !strings.EqualFold(col.Type, "INTEGER") {
+				continue
 			}
-		}
-		for columnIndex := range plan.Columns {
-			column := &plan.Columns[columnIndex]
-			if column.Name == name {
-				rowIDAlias = rowIDAlias && strings.EqualFold(column.Type, "INTEGER")
-				if rowIDAlias {
-					column.Nullable = false
+			// Both WITHOUT ROWID and a non-alias descending primary key
+			// have a separate primary-key index, including NOT NULL keys.
+			plan.rowIDPrimary = true
+			for _, index := range indexes {
+				if index.origin == "pk" {
+					plan.rowIDPrimary = false
 				}
 			}
+			if plan.rowIDPrimary {
+				col.Nullable = false
+			}
 		}
-		primaryIsStable = primaryIsStable && rowIDAlias
+	}
+	for _, name := range primary {
+		primaryIsStable = primaryIsStable && !columnNullable(plan.Columns, name)
 	}
 	if primaryIsStable {
 		sort.SliceStable(primary, func(i, j int) bool {

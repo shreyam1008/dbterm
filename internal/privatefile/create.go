@@ -20,6 +20,24 @@ func Protect(path string) error {
 	return protect(path)
 }
 
+// ProtectSQLiteFiles tightens existing app-owned files before SQLite can
+// read them and again after initialization creates its sidecars. The caller
+// must first secure the containing directory. Do not open and close another
+// descriptor to the database here: that can drop POSIX process locks.
+func ProtectSQLiteFiles(path string, extra ...string) error {
+	for _, name := range append([]string{path, path + "-wal", path + "-shm", path + "-journal"}, extra...) {
+		if _, err := os.Lstat(name); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("inspect catalog file %s: %w", name, err)
+		}
+		if err := Protect(name); err != nil {
+			return fmt.Errorf("protect catalog file %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // EnsurePrivateDirectory creates or tightens a directory owned exclusively by
 // dbterm. Callers must not pass a shared directory: existing permissions are
 // deliberately replaced so files created below it inherit private access on

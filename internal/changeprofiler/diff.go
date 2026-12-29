@@ -33,10 +33,10 @@ func (s *Store) Scan(ctx context.Context, source *sql.DB, anchorID string, finis
 	if isBackupPair(anchor.ConnectionKey) {
 		return Anchor{}, fmt.Errorf("backup reports cannot be scanned against a live connection")
 	}
-	return s.scanSnapshotLocked(ctx, source, anchor, finish, progress)
+	return s.scanSnapshotLocked(ctx, source, anchor, finish, progress, nil)
 }
 
-func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor Anchor, finish bool, progress ProgressFunc) (_ Anchor, returnErr error) {
+func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor Anchor, finish bool, progress ProgressFunc, pair *sqlitePair) (_ Anchor, returnErr error) {
 	anchorID := anchor.ID
 	if anchor.Status != StatusActive {
 		return Anchor{}, fmt.Errorf("anchor %q is %s, not active", anchor.Name, anchor.Status)
@@ -67,14 +67,21 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 		}
 	}()
 
-	queryer, closeSnapshot, err := beginSnapshot(ctx, source, anchor.Engine)
-	if err != nil {
-		return Anchor{}, err
-	}
-	defer closeSnapshot()
-	currentPlans, err := inspectAllTablesWithProgress(ctx, queryer, anchor.Engine, progress)
-	if err != nil {
-		return Anchor{}, err
+	var queryer Queryer
+	var currentPlans []TablePlan
+	if pair != nil {
+		queryer, currentPlans = pair.after, pair.current
+	} else {
+		q, closeSnapshot, err := beginSnapshot(ctx, source, anchor.Engine)
+		if err != nil {
+			return Anchor{}, err
+		}
+		defer closeSnapshot()
+		queryer = q
+		currentPlans, err = inspectAllTablesWithProgress(ctx, queryer, anchor.Engine, progress)
+		if err != nil {
+			return Anchor{}, err
+		}
 	}
 	baselinePlans, err := s.loadPlans(ctx, anchorID)
 	if err != nil {
@@ -112,6 +119,13 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 	for _, plan := range baselinePlans {
 		baselineNames[plan.Name] = true
 	}
+	if pair != nil {
+		for i, plan := range workPlans {
+			if _, merge := pair.mergeKeys[plan.Name]; merge {
+				workPlans[i].EstimatedRows = currentByName[plan.Name].EstimatedRows
+			}
+		}
+	}
 	var addedPlans []TablePlan
 	for name, plan := range currentByName {
 		if !baselineNames[name] {
@@ -120,7 +134,7 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 	}
 	sort.Slice(addedPlans, func(i, j int) bool { return addedPlans[i].Name < addedPlans[j].Name })
 	workPlans = append(workPlans, addedPlans...)
-	meter := newProgressMeter(workPlans, len(addedPlans) == 0)
+	meter := newProgressMeter(workPlans, len(addedPlans) == 0 && pair == nil)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -146,6 +160,14 @@ func (s *Store) scanSnapshotLocked(ctx context.Context, source *sql.DB, anchor A
 			tableProgress = func(event Progress) { progress(meter.decorate(event, event.Complete)) }
 		}
 		current, exists := currentByName[baseline.Name]
+		if pair != nil {
+			if key, merge := pair.mergeKeys[baseline.Name]; merge {
+				if err := pair.compareTable(ctx, tx, anchor, current, key, tableProgress); err != nil {
+					return Anchor{}, fmt.Errorf("compare %s: %w", baseline.Name, err)
+				}
+				continue
+			}
+		}
 		if !exists {
 			if err := recordSchemaEvent(ctx, tx, anchorID, baseline.Name, "table_dropped", "Table was removed after the anchor"); err != nil {
 				return Anchor{}, err
@@ -298,6 +320,9 @@ func recordAllDeleted(ctx context.Context, tx *sql.Tx, id, table string) error {
 	return err
 }
 
+const insertDiffSQL = `INSERT INTO profiler_diff_rows
+	(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json) VALUES(?,?,?,?,?,?,?,?)`
+
 func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, baseline *TablePlan, progress ProgressFunc) error {
 	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
@@ -321,8 +346,7 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		return err
 	}
 	defer seen.Close()
-	diff, err := tx.PrepareContext(ctx, `INSERT INTO profiler_diff_rows
-		(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json) VALUES(?,?,?,?,?,?,?,?)`)
+	diff, err := tx.PrepareContext(ctx, insertDiffSQL)
 	if err != nil {
 		return err
 	}
@@ -350,7 +374,8 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 				return err
 			}
 		}
-		rowBlob, rowHash, keyBlob, keyHash, err := encodeScannedIdentity(names, types, values, plan.KeyColumns, plan.KeyKind, occurrences)
+		row := normalizedRow(names, types, values)
+		rowBlob, rowHash, keyBlob, keyHash, err := encodeIdentity(row, plan.KeyColumns, plan.KeyKind, occurrences)
 		if err != nil {
 			return err
 		}
@@ -376,7 +401,14 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 				if err != nil {
 					return err
 				}
-				changed, err := changedColumns(beforeRow, rowBlob)
+				var changed []string
+				if anchor.sqliteStorageClasses() {
+					changed, err = changedRowColumns(beforeRow, row)
+				} else {
+					// Other drivers can return non-UTF-8 strings that JSON
+					// replaces during encoding. Compare their saved form.
+					changed, err = changedColumns(beforeRow, rowBlob)
+				}
 				if err != nil {
 					return err
 				}
