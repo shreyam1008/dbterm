@@ -110,6 +110,10 @@ func encodeRow(row encodedRow) ([]byte, []byte, error) {
 // wide row after it has just been encoded.
 func encodeScannedIdentity(columnNames, databaseTypes []string, values []any, keyColumns []string, kind KeyKind, occurrences map[[sha256.Size]byte]int) (rowBlob, rowHash, keyBlob, keyHash []byte, err error) {
 	row := normalizedRow(columnNames, databaseTypes, values)
+	return encodeIdentity(row, keyColumns, kind, occurrences)
+}
+
+func encodeIdentity(row encodedRow, keyColumns []string, kind KeyKind, occurrences map[[sha256.Size]byte]int) (rowBlob, rowHash, keyBlob, keyHash []byte, err error) {
 	rowBlob, rowHash, err = encodeRow(row)
 	if err != nil {
 		return
@@ -285,11 +289,16 @@ func decodeRow(payload []byte) (map[string]Value, error) {
 }
 
 func changedColumns(beforePayload, afterPayload []byte) ([]string, error) {
-	var before, after encodedRow
-	if err := json.Unmarshal(beforePayload, &before); err != nil {
+	var after encodedRow
+	if err := json.Unmarshal(afterPayload, &after); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(afterPayload, &after); err != nil {
+	return changedRowColumns(beforePayload, after)
+}
+
+func changedRowColumns(beforePayload []byte, after encodedRow) ([]string, error) {
+	var before encodedRow
+	if err := json.Unmarshal(beforePayload, &before); err != nil {
 		return nil, err
 	}
 	left := make(map[string]encodedCell, len(before.Cells))

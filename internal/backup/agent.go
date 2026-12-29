@@ -61,37 +61,18 @@ func OpenDefaultStore() (*Store, error) {
 	if err := privatefile.EnsurePrivateDirectory(directory); err != nil {
 		return nil, fmt.Errorf("protect default backup state directory: %w", err)
 	}
-	if err := protectDefaultStoreFiles(path); err != nil {
+	if err := privatefile.ProtectSQLiteFiles(path); err != nil {
 		return nil, err
 	}
 	store, err := OpenStore(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := protectDefaultStoreFiles(path); err != nil {
+	if err := privatefile.ProtectSQLiteFiles(path); err != nil {
 		_ = store.Close()
 		return nil, err
 	}
 	return store, nil
-}
-
-func protectDefaultStoreFiles(path string) error {
-	for _, candidate := range []string{path, path + "-wal", path + "-shm"} {
-		info, err := os.Lstat(candidate)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return fmt.Errorf("inspect default backup store file %s: %w", candidate, err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("default backup store file must be a regular file, not a symlink: %s", candidate)
-		}
-		if err := privatefile.Protect(candidate); err != nil {
-			return fmt.Errorf("protect default backup store file %s: %w", candidate, err)
-		}
-	}
-	return nil
 }
 
 func AgentHealth(ctx context.Context, store *Store, now time.Time) (AgentStatus, error) {

@@ -17,6 +17,7 @@ import (
 	"github.com/shreyam1008/dbterm/internal/appdirs"
 	"github.com/shreyam1008/dbterm/internal/config"
 	"github.com/shreyam1008/dbterm/internal/database"
+	"github.com/shreyam1008/dbterm/internal/privatefile"
 )
 
 type Store struct {
@@ -38,7 +39,22 @@ func OpenDefaultStore() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return OpenStore(path)
+	if err := privatefile.EnsurePrivateDirectory(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("protect change profiler directory: %w", err)
+	}
+	lock := path + ".journal.lock"
+	if err := privatefile.ProtectSQLiteFiles(path, lock); err != nil {
+		return nil, err
+	}
+	store, err := OpenStore(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := privatefile.ProtectSQLiteFiles(path, lock); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	return store, nil
 }
 
 func OpenStore(path string) (*Store, error) {
@@ -399,7 +415,10 @@ func (s *Store) deleteAnchorLocked(ctx context.Context, id string) error {
 
 func (s *Store) TableSummaries(ctx context.Context, anchorID string) ([]TableSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT table_name, inserted_count, updated_count, deleted_count,
-		schema_changed, key_kind, key_columns_json, risk FROM profiler_tables WHERE anchor_id = ?
+		schema_changed, key_kind, key_columns_json, risk,
+		COALESCE((SELECT group_concat(e.details,'; ' ORDER BY e.kind) FROM profiler_schema_events e
+		          WHERE e.anchor_id=t.anchor_id AND e.table_name=t.table_name),'')
+		FROM profiler_tables t WHERE anchor_id = ?
 		AND (inserted_count > 0 OR updated_count > 0 OR deleted_count > 0 OR schema_changed = 1)
 		ORDER BY table_name`, anchorID)
 	if err != nil {
@@ -411,7 +430,7 @@ func (s *Store) TableSummaries(ctx context.Context, anchorID string) ([]TableSum
 		var summary TableSummary
 		var keys []byte
 		if err := rows.Scan(&summary.Name, &summary.Inserted, &summary.Updated, &summary.Deleted,
-			&summary.SchemaChanged, &summary.KeyKind, &keys, &summary.Risk); err != nil {
+			&summary.SchemaChanged, &summary.KeyKind, &keys, &summary.Risk, &summary.SchemaDetails); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(keys, &summary.KeyColumns); err != nil {

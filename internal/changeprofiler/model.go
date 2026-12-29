@@ -70,6 +70,9 @@ type TablePlan struct {
 	EstimatedBytes int64    `json:"estimated_bytes,omitempty"`
 	Risks          []Risk   `json:"risks,omitempty"`
 	Included       bool     `json:"included"`
+	// Valid only for freshly inspected SQLite metadata, never inferred from
+	// a saved column declaration (e.g. INTEGER PRIMARY KEY DESC).
+	rowIDPrimary bool
 }
 
 type Anchor struct {
@@ -139,6 +142,7 @@ type TableSummary struct {
 	Updated       int64    `json:"updated"`
 	Deleted       int64    `json:"deleted"`
 	SchemaChanged bool     `json:"schema_changed"`
+	SchemaDetails string   `json:"schema_details,omitempty"`
 	KeyKind       KeyKind  `json:"key_kind"`
 	KeyColumns    []string `json:"key_columns"`
 	Risk          string   `json:"risk,omitempty"`

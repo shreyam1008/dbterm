@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -683,12 +684,8 @@ func (a *App) runProfilerScan(anchor profiler.Anchor, finish bool) {
 				}
 				return
 			}
-			summaries, err := a.profilerStore.TableSummaries(context.Background(), updated.ID)
-			if err == nil {
-				a.activateProfilerReport(updated, summaries)
-			}
 			a.profilerSelectedAnchor = updated.ID
-			a.showChangeProfiler()
+			a.showProfilerReport(updated)
 		})
 	}()
 }
@@ -788,18 +785,16 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 	list.SetBackgroundColor(bg)
 	list.SetMainTextColor(text).SetSecondaryTextColor(subtext0)
 	list.SetSelectedBackgroundColor(surface0).SetSelectedTextColor(green)
-	for _, summary := range summaries {
-		list.AddItem(fmt.Sprintf("  %s  %s", profilerTableMarker(summary), tview.Escape(summary.Name)),
-			fmt.Sprintf("  [green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]", summary.Inserted, summary.Updated, summary.Deleted), 0, nil)
-	}
-	if len(summaries) == 0 {
-		list.AddItem("  [green]No changes[-]", "  The latest comparison matches the anchor baseline.", 0, nil)
-	}
 	grid := tview.NewTable().SetBorders(false).SetSelectable(true, false).SetFixed(1, 0).SetSeparator(tview.Borders.Vertical)
 	grid.SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
 	grid.SetBorder(true).SetTitle(" Row and Cell Changes ").SetTitleColor(mauve).SetBorderColor(surface1)
 	footer := tview.NewTextView().SetDynamicColors(true).SetTextAlign(tview.AlignCenter)
 	footer.SetBackgroundColor(crust)
+	filter := tview.NewInputField().SetLabel(" Find table: ").SetFieldWidth(0)
+	filter.SetLabelColor(blue).SetFieldBackgroundColor(surface0).SetFieldTextColor(text)
+	hints := tview.NewPages().AddPage("keys", footer, true, true).AddPage("filter", filter, true, false)
+	schema := tview.NewTextView().SetWrap(false).SetTextColor(mauve)
+	schema.SetBackgroundColor(mantle)
 	screenW, _ := a.getScreenSize()
 	heading := tview.NewTextView().SetDynamicColors(true).SetWrap(false).SetTextAlign(tview.AlignCenter)
 	totals := fmt.Sprintf("[green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]  [#cba6f7]Δ%d[-]",
@@ -813,72 +808,231 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 		footer.SetText(profilerReportFooterText(width))
 	}
 	setLabels(screenW)
-	var diffRows []profiler.DiffRow
+	body := tview.NewFlex().AddItem(list, 0, 2, true).AddItem(grid, 0, 5, false)
+	container := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(heading, 1, 0, false).
+		AddItem(body, 0, 1, true).
+		AddItem(schema, 0, 0, false).
+		AddItem(hints, 1, 0, false)
+	list.SetFocusFunc(func() { list.SetBorderColor(blue); grid.SetBorderColor(surface1) })
+	grid.SetFocusFunc(func() { grid.SetBorderColor(blue); list.SetBorderColor(surface1) })
+	var visible []profiler.TableSummary
+	var diffRows []profiler.ReportRow
+	var kind profiler.DiffKind
+	type position struct{ offset, row, scroll int }
+	positions := map[string]position{}
 	selectedTable, offset, hasMore := 0, 0, false
-	loadPage := func() {
+	var explanation string
+	render := func() {
 		grid.Clear()
-		diffRows = nil
-		hasMore = false
-		grid.SetOffset(0, 0)
-		grid.Select(1, 0)
-		for col, title := range []string{"CHANGE", "KEY", "CHANGED COLUMNS", "BEFORE → AFTER"} {
+		change, keyWidth := "CHANGE", 26
+		if screenW < 62 {
+			change, keyWidth = "±", max(6, screenW/4)
+		}
+		for col, title := range []string{change, "KEY", "BEFORE → AFTER"} {
 			grid.SetCell(0, col, tview.NewTableCell(title).SetTextColor(peach).SetSelectable(false).SetBackgroundColor(mantle))
 		}
-		if selectedTable < 0 || selectedTable >= len(summaries) {
-			grid.SetCell(1, 0, tview.NewTableCell("No recorded changes").SetTextColor(subtext0).SetSelectable(false))
-			return
-		}
-		summary := summaries[selectedTable]
-		rows, err := a.profilerStore.ListDiffRowsPage(context.Background(), anchor.ID, summary.Name, offset, profilerReportPageSize+1)
-		if err != nil {
-			grid.SetCell(1, 0, tview.NewTableCell(tview.Escape("Could not load changes: "+err.Error())).SetTextColor(red).SetSelectable(false))
-			return
-		}
-		hasMore = len(rows) > profilerReportPageSize
-		if hasMore {
-			rows = rows[:profilerReportPageSize]
-		}
-		diffRows = rows
-		total := summary.Inserted + summary.Updated + summary.Deleted
-		first := offset + 1
-		if len(rows) == 0 {
-			first = 0
-		}
-		grid.SetTitle(fmt.Sprintf(" Row Changes · %d–%d of %d ", first, offset+len(rows), total))
-		for rowIndex, row := range rows {
+		for rowIndex, row := range diffRows {
 			color, background, label := profilerDiffStyle(row.Kind)
-			changed := strings.Join(row.ChangedColumns, ", ")
-			if changed == "" {
-				changed = "all values"
+			if screenW < 62 {
+				label = label[:1]
 			}
-			preview := profilerDiffPreview(row)
-			values := []string{label, profilerReportKey(row, summary.KeyColumns), truncateForDisplay(changed, 80), preview}
-			for col, value := range values {
+			keys := visible[selectedTable].KeyColumns
+			key := row.Fingerprint()
+			if row.Key != "" && len(keys) > 0 {
+				key = profilerReportKey(row.DiffRow, keys)
+			}
+			var preview string
+			if row.Deferred {
+				preview = "Enter for full row"
+				if len(row.ChangedColumns) > 0 {
+					preview = resultValuePreview(strings.Join(row.ChangedColumns, ", "), 36) + " · " + preview
+				}
+			} else {
+				preview = profilerDiffPreview(row.DiffRow, keys)
+			}
+			for col, value := range []string{label, key, preview} {
 				cell := tview.NewTableCell(tview.Escape(value)).SetTextColor(color).SetBackgroundColor(background)
-				cell.SetMaxWidth([]int{10, 28, 26, 80}[col])
-				if col == 3 {
+				cell.SetMaxWidth([]int{10, keyWidth, 120}[col])
+				if col == 2 {
 					cell.SetExpansion(1)
 				}
 				grid.SetCell(rowIndex+1, col, cell)
 			}
 		}
-		if len(rows) == 0 {
-			grid.SetCell(1, 0, tview.NewTableCell("Structure changed; no row values changed").SetTextColor(mauve))
+	}
+	loadPage := func(edge *profiler.ReportRow, back bool) {
+		diffRows, hasMore, explanation = nil, false, ""
+		grid.Clear().SetOffset(0, 0)
+		grid.Select(1, 0)
+		grid.SetTitle(" Row Changes ")
+		container.ResizeItem(schema, 0, 0)
+		if len(visible) == 0 {
+			grid.SetCell(0, 0, tview.NewTableCell("No matching changes").SetTextColor(subtext0).SetSelectable(false))
+			return
+		}
+		summary := visible[selectedTable]
+		if summary.SchemaChanged {
+			explanation = nonEmptyOr(summary.SchemaDetails, "Table structure changed")
+			schema.SetText(" Δ  S schema · " + visibleResultText(explanation, false)).ScrollToBeginning()
+			container.ResizeItem(schema, 1, 0)
+		}
+		total := profilerKindCount(summary, kind)
+		if total == 0 {
+			grid.SetCell(0, 0, tview.NewTableCell("Schema only · S details").SetTextColor(mauve).SetSelectable(false))
+			return
+		}
+		rows, err := a.profilerStore.ReportPage(context.Background(), anchor, summary.Name, kind, offset, profilerReportPageSize, edge, back)
+		remaining := total - int64(offset)
+		if err == nil && (int64(len(rows)) > remaining || len(rows) < profilerReportPageSize && int64(len(rows)) != remaining) {
+			err = fmt.Errorf("report changed; reopen it from Change Profiler")
+		}
+		if err != nil {
+			grid.SetCell(0, 0, tview.NewTableCell(tview.Escape("Could not load changes: "+err.Error())).SetTextColor(red).SetSelectable(false))
+			return
+		}
+		diffRows, hasMore = rows, int64(offset+len(rows)) < total && len(rows) == profilerReportPageSize
+		title := "Row Changes"
+		if kind != "" {
+			title = string(kind)
+		}
+		grid.SetTitle(fmt.Sprintf(" %s · %d–%d of %d ", title, offset+1, offset+len(rows), total))
+		render()
+	}
+	var rebuilding bool
+	remember := func() {
+		if len(visible) == 0 || len(diffRows) == 0 {
+			return
+		}
+		row, _ := grid.GetSelection()
+		scroll, _ := grid.GetOffset()
+		positions[visible[selectedTable].Name] = position{offset, row, scroll}
+	}
+	restore := func() {
+		var pos position
+		if len(visible) > 0 {
+			pos = positions[visible[selectedTable].Name]
+		}
+		offset = pos.offset
+		loadPage(nil, false)
+		if pos.row > 0 && pos.row <= len(diffRows) {
+			grid.Select(pos.row, 0).SetOffset(pos.scroll, 0)
 		}
 	}
+	refresh := func() {
+		rebuilding = true
+		prev := ""
+		if len(visible) > 0 {
+			prev = visible[selectedTable].Name
+		}
+		list.Clear()
+		visible = visible[:0]
+		selectedTable, offset = 0, 0
+		search := strings.ToLower(filter.GetText())
+		for _, summary := range summaries {
+			if !strings.Contains(strings.ToLower(summary.Name), search) || (kind != "" && profilerKindCount(summary, kind) == 0) {
+				continue
+			}
+			if summary.Name == prev {
+				selectedTable = len(visible)
+			}
+			visible = append(visible, summary)
+			list.AddItem(fmt.Sprintf("  %s  %s", profilerTableMarker(summary), tview.Escape(visibleResultText(summary.Name, false))),
+				fmt.Sprintf("  [green]+%d[-]  [yellow]~%d[-]  [red]-%d[-]", summary.Inserted, summary.Updated, summary.Deleted), 0, nil)
+		}
+		title := fmt.Sprintf(" Changed Tables · %d ", len(visible))
+		if search != "" || kind != "" {
+			title = fmt.Sprintf(" %d/%d · %s ", len(visible), len(summaries), nonEmptyOr(string(kind), "all"))
+			if search != "" {
+				title += " /" + tview.Escape(visibleResultText(filter.GetText(), false)) + " "
+			}
+		}
+		list.SetTitle(title)
+		if len(visible) == 0 {
+			if len(summaries) == 0 {
+				list.AddItem("  [green]No changes[-]", "  No recorded differences.", 0, nil)
+			} else {
+				list.AddItem("  No matching tables", "  A clears filters", 0, nil)
+			}
+		}
+		list.SetCurrentItem(selectedTable)
+		rebuilding = false
+		restore()
+	}
+	filter.SetChangedFunc(func(string) {
+		if !rebuilding {
+			remember()
+			refresh()
+		}
+	})
+	filter.SetDoneFunc(func(key tcell.Key) {
+		if key == tcell.KeyEscape {
+			filter.SetText("")
+		}
+		hints.SwitchToPage("keys")
+		a.app.SetFocus(list)
+	})
 	list.SetChangedFunc(func(index int, _, _ string, _ rune) {
-		selectedTable, offset = index, 0
-		loadPage()
+		if rebuilding || index < 0 || index >= len(visible) || selectedTable == index {
+			return
+		}
+		remember()
+		selectedTable = index
+		restore()
 	})
 	grid.SetSelectedFunc(func(row, _ int) {
 		if row > 0 && row-1 < len(diffRows) {
-			a.showProfilerDiffDetail(diffRows[row-1])
+			detail, err := a.profilerStore.ReportDetail(context.Background(), anchor, diffRows[row-1], kind, offset+row-1)
+			if err != nil {
+				a.ShowAlert(tview.Escape(err.Error()), pageProfilerReport)
+				return
+			}
+			a.showProfilerDiffDetail(detail)
 		}
 	})
 	handleReportKey := func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEscape {
 			a.pages.RemovePage(pageProfilerReport)
 			a.showChangeProfiler()
+			return nil
+		}
+		if matchesPlainShortcut(event, '/') {
+			hints.SwitchToPage("filter")
+			a.app.SetFocus(filter)
+			return nil
+		}
+		if matchesPlainShortcut(event, 'a') {
+			kind = ""
+			clear(positions)
+			rebuilding = true
+			filter.SetText("")
+			refresh()
+			return nil
+		}
+		if matchesPlainShortcut(event, 'f') {
+			clear(positions)
+			for {
+				switch kind {
+				case "":
+					kind = profiler.DiffUpdated
+				case profiler.DiffUpdated:
+					kind = profiler.DiffInserted
+				case profiler.DiffInserted:
+					kind = profiler.DiffDeleted
+				default:
+					kind = ""
+				}
+				if kind == "" || slices.ContainsFunc(summaries, func(s profiler.TableSummary) bool {
+					return profilerKindCount(s, kind) > 0 && strings.Contains(strings.ToLower(s.Name), strings.ToLower(filter.GetText()))
+				}) {
+					break
+				}
+			}
+			refresh()
+			return nil
+		}
+		if explanation != "" && (matchesPlainShortcut(event, 's') || event.Key() == tcell.KeyEnter && len(diffRows) == 0) {
+			a.showProfilerCellDetail(explanation, false, a.app.GetFocus())
 			return nil
 		}
 		if event.Key() == tcell.KeyTab || event.Key() == tcell.KeyBacktab {
@@ -889,46 +1043,47 @@ func (a *App) showProfilerReport(anchor profiler.Anchor) {
 			}
 			return nil
 		}
-		if matchesPlainShortcut(event, ']') {
+		at, _ := grid.GetSelection()
+		inRows := a.app.GetFocus() == grid && len(diffRows) > 0
+		if matchesPlainShortcut(event, ']') || inRows && event.Key() == tcell.KeyDown && at == len(diffRows) && hasMore {
 			if hasMore {
 				offset += profilerReportPageSize
-				loadPage()
+				loadPage(&diffRows[len(diffRows)-1], false)
 			}
 			return nil
 		}
-		if matchesPlainShortcut(event, '[') {
-			if offset > 0 {
+		if matchesPlainShortcut(event, '[') || inRows && event.Key() == tcell.KeyUp && at == 1 && offset > 0 {
+			if offset > 0 && len(diffRows) > 0 {
 				offset = max(0, offset-profilerReportPageSize)
-				loadPage()
+				loadPage(&diffRows[0], true)
+				if event.Key() == tcell.KeyUp && len(diffRows) > 0 {
+					grid.Select(len(diffRows), 0)
+				}
 			}
 			return nil
 		}
 		if event.Key() == tcell.KeyEnter && a.app.GetFocus() == list {
 			a.app.SetFocus(grid)
-			if grid.GetRowCount() > 1 {
-				grid.Select(1, 0)
-			}
 			return nil
 		}
 		return event
 	}
 	grid.SetInputCapture(handleReportKey)
 	list.SetInputCapture(handleReportKey)
-	loadPage()
-	body := tview.NewFlex().AddItem(list, 0, 2, true).AddItem(grid, 0, 5, false)
-	container := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(heading, 1, 0, false).
-		AddItem(body, 0, 1, true).
-		AddItem(footer, 1, 0, false)
+	refresh()
 	container.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
 		if width < 100 {
-			body.SetDirection(tview.FlexRow).ResizeItem(list, clamp((height-2)/4, 6, 8), 0).ResizeItem(grid, 0, 1)
+			body.SetDirection(tview.FlexRow).ResizeItem(list, clamp((height-2)/4, 4, 8), 0).ResizeItem(grid, 0, 1)
 		} else {
 			body.SetDirection(tview.FlexColumn).ResizeItem(list, 0, 2).ResizeItem(grid, 0, 5)
 		}
 		if screenW != width {
+			refit := (screenW < 62) != (width < 62) || width < 62
 			screenW = width
 			setLabels(width)
+			if refit && len(diffRows) > 0 {
+				render()
+			}
 		}
 		return x, y, width, height
 	})
@@ -962,6 +1117,7 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 	table := tview.NewTable().SetBorders(true).SetSelectable(true, true).SetFixed(1, 0)
 	table.SetSelectedStyle(tcell.StyleDefault.Background(blue).Foreground(crust))
 	table.SetBackgroundColor(mantle)
+	var differences []int
 	for col, title := range []string{"COLUMN", left, right} {
 		table.SetCell(0, col, tview.NewTableCell(title).SetTextColor(peach).SetSelectable(false).SetBackgroundColor(mantle))
 	}
@@ -970,11 +1126,19 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 		background := tcell.ColorDefault
 		if changed[name] || row.Kind != profiler.DiffUpdated {
 			_, background, _ = profilerDiffStyle(row.Kind)
+			if changed[name] && row.Kind == profiler.DiffUpdated {
+				differences = append(differences, index+1)
+			}
 		}
 		values := []string{name, profilerDetailValue(before, row.Before, name), profilerDetailValue(after, row.After, name)}
-		if !before.Null && !after.Null && values[1] == values[2] && before.Kind != after.Kind && before.Kind != "" && after.Kind != "" {
-			values[1] += " (" + before.Kind + ")"
-			values[2] += " (" + after.Kind + ")"
+		if values[1] == values[2] && before.Kind != "" && after.Kind != "" {
+			if before.Kind != after.Kind {
+				values[1] += " (" + before.Kind + ")"
+				values[2] += " (" + after.Kind + ")"
+			} else if before.Type != after.Type {
+				values[1] += " (" + before.Type + ")"
+				values[2] += " (" + after.Type + ")"
+			}
 		}
 		for column, value := range values {
 			color := text
@@ -1003,7 +1167,18 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 		}
 	}
 	table.SetBorder(true).SetTitleColor(mauve).SetBorderColor(surface1)
-	table.Select(1, 1)
+	start, side := 1, 1
+	if len(differences) > 0 {
+		start = differences[0]
+	}
+	if row.Kind == profiler.DiffInserted || start <= len(names) && table.GetCell(start, 1).GetReference() == nil && table.GetCell(start, 2).GetReference() != nil {
+		side = 2
+	}
+	table.Select(start, side)
+	jump := ""
+	if len(differences) > 1 {
+		jump = " · N/P change"
+	}
 	grid := tview.NewGrid().AddItem(table, 1, 1, 1, 1, 0, 0, true)
 	var lastWidth int
 	grid.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
@@ -1011,7 +1186,8 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 		grid.SetColumns(0, modalW, 0).SetRows(0, clamp(height-2, 1, 38), 0)
 		if modalW != lastWidth {
 			lastWidth = modalW
-			table.SetTitle(footerTextThatFits(modalW-2, " "+title+" · Enter full cell · Esc back ",
+			table.SetTitle(footerTextThatFits(modalW-2, " "+title+jump+" · Enter full cell · Esc back ",
+				" "+title+jump+" · Enter cell · Esc ", " Enter cell"+jump+" · Esc ",
 				" "+title+" · Enter cell · Esc ", " Enter full cell · Esc back "))
 			labelWidth := clamp(modalW/4, 10, 20)
 			valueWidth := max(6, (modalW-labelWidth-6)/2)
@@ -1026,6 +1202,17 @@ func (a *App) showDiffDetail(row profiler.DiffRow, left, right, title string) {
 	returnFocus := a.app.GetFocus()
 	a.pages.AddPage(pageProfilerDiffDetail, grid, true, true)
 	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if len(differences) > 0 && (matchesPlainShortcut(event, 'n') || matchesPlainShortcut(event, 'p')) {
+			selected, col := table.GetSelection()
+			if matchesPlainShortcut(event, 'n') {
+				i := sort.SearchInts(differences, selected+1)
+				table.Select(differences[i%len(differences)], col)
+			} else {
+				i := sort.SearchInts(differences, selected)
+				table.Select(differences[(i+len(differences)-1)%len(differences)], col)
+			}
+			return nil
+		}
 		if event.Key() == tcell.KeyEscape {
 			a.pages.RemovePage(pageProfilerDiffDetail)
 			if returnFocus != nil {
@@ -1244,10 +1431,10 @@ func profilerReportName(name string, width int) string {
 }
 
 func profilerReportFooterText(width int) string {
-	full := " [yellow]Tab[-] Switch panel  │  [yellow][ / ][-] Previous/next page  │  [yellow]Enter[-] Row detail  │  [yellow]Esc[-] Anchors "
-	short := " [yellow]Tab[-] Panel  │  [yellow][ / ][-] Page  │  [yellow]Enter[-] Detail  │  [yellow]Esc[-] Back "
-	minimal := " [yellow]Tab[-] Panel  [yellow][ / ][-] Page  [yellow]Enter[-] Detail  [yellow]Esc[-] Back "
-	return footerTextThatFits(width, full, short, minimal, "[yellow]Tab[-] Panel [yellow][ / ][-] Page [yellow]Enter[-] Row [yellow]Esc[-] Back")
+	full := " [yellow]/[-] Find table  │  [yellow]F[-] Change kind  │  [yellow]A[-] All  │  [yellow]Tab[-] Panel  │  [yellow][ / ][-] Page  │  [yellow]Enter[-] Row detail  │  [yellow]Esc[-] Anchors "
+	short := " [yellow]/[-] Table  [yellow]F[-] Kind  [yellow]A[-] All  [yellow]Tab[-] Panel  [yellow][ / ][-] Page  [yellow]Enter[-] Detail  [yellow]Esc[-] Back "
+	minimal := "[yellow]/[-] Find [yellow]F[-] Kind [yellow]A[-] All [yellow]Tab[-] Panel [yellow][ / ][-] Page [yellow]Enter[-] Row [yellow]Esc[-] Back"
+	return footerTextThatFits(width, full, short, minimal, "[yellow]/[-] Find [yellow]F[-] Kind [yellow]Tab[-] [yellow][ / ][-] [yellow]Enter[-] [yellow]Esc[-]")
 }
 
 func profilerStatusLabel(status profiler.Status) string {
@@ -1287,21 +1474,61 @@ func profilerDiffStyle(kind profiler.DiffKind) (tcell.Color, tcell.Color, string
 	}
 }
 
-func profilerDiffPreview(row profiler.DiffRow) string {
-	if row.Kind == profiler.DiffInserted {
-		return "new row"
+func profilerKindCount(s profiler.TableSummary, kind profiler.DiffKind) int64 {
+	switch kind {
+	case profiler.DiffUpdated:
+		return s.Updated
+	case profiler.DiffInserted:
+		return s.Inserted
+	case profiler.DiffDeleted:
+		return s.Deleted
 	}
-	if row.Kind == profiler.DiffDeleted {
-		return "row removed"
+	return s.Inserted + s.Updated + s.Deleted
+}
+
+func profilerDiffPreview(row profiler.DiffRow, keys []string) string {
+	names := row.ChangedColumns
+	if row.Kind != profiler.DiffUpdated {
+		values := row.After
+		if row.Kind == profiler.DiffDeleted {
+			values = row.Before
+		}
+		names = make([]string, 0, len(values))
+		for name := range values {
+			if !slices.Contains(keys, name) {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		if len(names) == 0 {
+			return "Key only"
+		}
 	}
-	parts := make([]string, 0, len(row.ChangedColumns))
-	for _, name := range row.ChangedColumns {
+	parts := make([]string, 0, 2)
+	for _, name := range names {
 		before := profilerDetailValue(row.Before[name], row.Before, name)
 		after := profilerDetailValue(row.After[name], row.After, name)
-		parts = append(parts, fmt.Sprintf("%s: %s → %s", name, resultValuePreview(before, 18), resultValuePreview(after, 18)))
+		label := resultValuePreview(name, 24) + ": "
+		switch row.Kind {
+		case profiler.DiffInserted:
+			parts = append(parts, label+resultValuePreview(after, 24))
+		case profiler.DiffDeleted:
+			parts = append(parts, label+resultValuePreview(before, 24))
+		default:
+			l, r := row.Before[name], row.After[name]
+			if before == after && l.Kind != r.Kind {
+				before, after = l.Kind+" "+before, r.Kind+" "+after
+			} else if before == after && l.Type != r.Type {
+				before, after = l.Type+" "+before, r.Type+" "+after
+			}
+			parts = append(parts, label+resultValuePreview(before, 18)+" → "+resultValuePreview(after, 18))
+		}
 		if len(parts) == 2 {
 			break
 		}
+	}
+	if len(names) > 2 {
+		parts = append(parts, fmt.Sprintf("+%d more", len(names)-2))
 	}
 	return strings.Join(parts, "  │  ")
 }
