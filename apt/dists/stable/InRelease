@@ -8,28 +8,28 @@ Codename: stable
 Architectures: amd64 arm64
 Components: main
 Description: APT repository for dbterm
-Date: Tue, 29 Dec 2026 07:02:59 +0000
+Date: Tue, 29 Dec 2026 08:35:50 +0000
 MD5Sum:
- 3b1ce112429e122d8d2221a3aab25326              522 main/binary-amd64/Packages
- 6c827672337d44cd21d47a93dba54a38              402 main/binary-amd64/Packages.gz
- 05a720ac5100129133df56241cb03d6d              522 main/binary-arm64/Packages
- 47c1eb8a6f934339af32f2258aeb2107              400 main/binary-arm64/Packages.gz
+ e8a94002386eac78ec390cacbb4af503              522 main/binary-amd64/Packages
+ 3003d8fa31a3e3e2a4f1052cc325a680              400 main/binary-amd64/Packages.gz
+ da77d430ec98cdbaffd8f23ee4e8a0dd              522 main/binary-arm64/Packages
+ 1f1c13f1fc0ce5a0942933a2f02358af              402 main/binary-arm64/Packages.gz
 SHA256:
- 583af346887d966d625c8924505b52e32511fd4bcb01d6a80de1e38c4f67b695              522 main/binary-amd64/Packages
- 381476288a6aa383f350c50e6ea7fbd070bb96acda4d180fe530d5e2ed9e021e              402 main/binary-amd64/Packages.gz
- 61372082ed0431c9903411aceac35ee35db93e8495ba9670696ccb6231acd463              522 main/binary-arm64/Packages
- 6c35f7e52c5b3e104f17d412492efe53cf7cd372a63381cd2be2a6536d7c9ec6              400 main/binary-arm64/Packages.gz
+ cb1a093adadfc0c74d925ead9299069106bcc57cba8ac473d40e79b54b6a5e8e              522 main/binary-amd64/Packages
+ 67a2b119fc2d31c422ac70b9fd13faf53b4840e017be4e66f8e13253813296ee              400 main/binary-amd64/Packages.gz
+ 4d8ceab5220da0f0359d0b48c436f73d12f027f7d1ddc01424c04e7c973ac67c              522 main/binary-arm64/Packages
+ 205bd8f002105d86c3506f7106dc1387a71666ddedecfe9f39f52c1b73c96124              402 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQGzBAEBCAAdFiEEjXZzKA2QmzwSruZpcf7KBTcw6FsFAmszWyMACgkQcf7KBTcw
-6FuSsgv7BrMAxj12tSlrtdaX8+UD9QmM9u5wlAVk3mkF6zrhNe1uuZ0/tUie57Te
-Spu2JXfH4xrUEcukQm7d9D48feHH5fId26FjMyVWF4FDvlEIjl/rx+8E9tOboYgY
-ezf2hV4X2zRn0tI8k/CTLGbI1bizfQ3ASsr8MV9ztp77pWZsntdY/JZQ8kkInfiF
-0JdkQ9O38MAzwj9mmOLXgA+oTgnqLJJZosF5yveYURNdqkLdUaHguWwWhSZiHwfM
-zz5E9+YSslMH5EaYKhcdBGwuIrrapacDbMzMy6nykgXP9mZuQHO2e0VAvirSYxuI
-g8DrmBh5RJsodsRfUflnk2uGVYI9wjr2H/JGexNf+IS5us7nPtytULasDAVAG7z5
-lkm2ni3FPJio3JC3TcvU/i4BnQ3e6eWPG2F/P03tqZGuPkVRCMkYFW9k/gm3HoDw
-8+Kdd5XDiy1rMNNC2sZBfYFuBvF53cU+gfk1wRQYdEFmMr/TSby/DET2TMXs2FmU
-cvF7RJD+
-=7vsi
+iQGzBAEBCAAdFiEEjXZzKA2QmzwSruZpcf7KBTcw6FsFAmszcOYACgkQcf7KBTcw
+6FsABwv/fbBz3FBA9DdRA6ttIxvrlNvz7Rpe0UR7oSDjO7pNnLdEOytU+/CaB5SR
+9UPn5jqyxg3qC3NNAqg1mEpRXxXjHoteZMCNe481Jt3Ui/AVxNd9oLedECLSpWsR
+7ODVeQfyHqtaiB8kgBtfLF5AJq/3tGYrB7I69/QEqJqIhKiT2Z42zGFghIF/v4G4
+/CaVKkcH6wIr3Wpx321ScS9++gCv/oJXYWTzvGuveLL1fbf2EvrPeAzwYYeu/W/D
+XGkRrdxRN+K/Gz/Yz3yZC/PMqRnREztyfxJNZIpbTpqK4CRKEa4+zC7UUZ0vVjmx
+82M4DB4eNX5G8oiQcdYNw8RCbzqBkHl6VaVObKhWrZ9LUmNBTm4ME0GTNCOKuQLZ
+a9Mc8m7xov7uvbSUuEF8ScIpRAOypIEAjZZUdMFPnBHvUsl2jydTuufUPd9or2ou
+6XtRkGoIFlFE8I1dtrIh4LOF2fthHYjj45R1gUsisuhbzTyXpqWO0lx669qEX/Ay
+xn9utruf
+=HEH7
 -----END PGP SIGNATURE-----
