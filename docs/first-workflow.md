@@ -58,9 +58,9 @@ UPDATE tasks SET status = 'done' WHERE id = 1;
 INSERT INTO tasks VALUES (4, 'Record the demo', 'todo');
 ```
 
-Open Change Profiler again with `Alt+W`. Select your checkpoint and press `F` to stop recording. The report opens automatically in v0.16.0. On earlier versions, press `Enter` to open it.
+Open Change Profiler again with `Alt+W`. Select your checkpoint and press `F` to stop recording. The report opens automatically from v0.16.0 onward. On earlier versions, press `Enter` to open it.
 
-Look for `+1 ~1 -0`. Use `Tab` to focus the row list, select the updated row with the arrow keys, and press `Enter`. Task 1's `status` changed from `todo` to `done`. Task 4 was inserted. Tasks 2 and 3 should be absent from the report.
+Look for `+1 ~1 -0`. Use `Tab` to focus the row list, select the updated row with the arrow keys, and press `Enter`. Task 1's `status` changed from `todo` to `done`. In v0.17.0 press `[` to see the inserted task 4, then `]` to return to task 1. Tasks 2 and 3 should be absent from the report.
 
 Stop removes the source journal after saving the report. The report shows what changed, not who made the changes. Keep the backup for recovery.
 

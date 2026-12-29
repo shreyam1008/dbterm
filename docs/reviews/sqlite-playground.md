@@ -1,6 +1,6 @@
 # Try the dbterm explorer in a browser
 
-Updated 19 December 2026 · [Open the SQLite demo](https://dbterm.shreyam1008.com.np/#playground)
+Updated 29 December 2026 · [Open the SQLite demo](https://dbterm.shreyam1008.com.np/#playground)
 
 The browser workspace uses SQLite WASM and the fictional Trailhead Supply shop from the [terminal tour](../../README.md#screenshot-tour). It starts with 340 orders, ten tables and a view. It runs against a temporary in-memory database. The browser implements a subset of the [installed workspace](../user-guide.md#navigate-the-workspace-and-command-palette); it does not run the Go binary. Connections, change tracking, scheduled backups and recovery require the installed app.
 
@@ -19,7 +19,8 @@ On `orders.status`, `F` shows no declared relationship. Press `V` **in that pick
 
 ## Other paths
 
-- **Inspect shipment JSON:** `F` toggles formatted and raw text, `P` / `N` step through loaded rows, `C` copies the original. **Compare two orders:** arrows choose a field, `Enter` inspects the complete value. Or mark a row with `Space`, move and press `D`. Use `Y` for structured copy.
+- **Inspect shipment JSON:** `F` toggles formatted and raw text, `P` / `N` step through loaded rows, `C` copies the original.
+- **Compare two orders:** start on the first differing field. Use the arrows to choose a side, then `N` / `P` or the next and previous buttons to move between differences on that side. `Enter` inspects the complete value and `Esc` returns to that cell. For another pair, mark a row with `Space`, move and press `D`. Use `Y` for structured copy.
 - **Try a query:** `F7` shows the `orders_by_customer` index. `F2` adds a draft, `F6` runs a selected read, `F8` toggles a favorite. `Alt+Y` recalls SQL without running it. Reset or reload clears this visit’s state.
 - Table pages have 100 rows. SQL runs one read at a time, up to 4,000 characters, 100 columns, 100 loaded rows and about 2 MiB of values. Table sorting runs in SQLite; SQL result sorting and `Ctrl+F` search operate on loaded cells. CSV export can include all matching table rows. The web demo can materialize them because the sample is small.
 

@@ -87,11 +87,11 @@ Tests live beside the implementation they exercise.
 | `format` | Shared human-readable value formatting | `bytes.go` |
 | `history` | Persist query history per saved connection | `manager.go` |
 | `mcpserver` | Local MCP tools, read-only SQL policy, metadata, and relationship following | `server.go`, then `service.go` |
-| `changeprofiler` | Stream compressed named baselines, stable-key hashes, determinate progress, and row/cell/schema diff reports | `capture.go`, `progress.go`, then `diff.go` |
+| `changeprofiler` | Capture compressed baselines, match exact identities and read saved changes | `capture.go`, `diff.go`, `baseline_index.go`, `ordered_baseline.go`, `report.go` |
 | `osservice` | Manage systemd, launchd, and Windows scheduled tasks | `osservice.go` |
 | `persist` | Atomically save JSON files | `jsonfile.go` |
 | `processinfo` | Inspect process state and resource usage | `processinfo.go` |
-| `ui` | TUI state, screens, keyboard flows, and async loading | `app.go` |
+| `ui` | TUI state, screens, keyboard flows, and async loading | `app.go`; for saved reports see `change_profiler_report.go` and `diff_detail.go` |
 
 Platform-specific files use Go suffixes such as `_linux.go`, `_darwin.go`, and
 `_windows.go`. Shared behavior stays in the unsuffixed file in the same module.
