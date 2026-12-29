@@ -99,6 +99,23 @@ try {
   assert.match(await page.locator("[data-demo-filter-chip]").innerText(), /status != Paid/);
   assert.equal(await page.locator('th[aria-sort="descending"] button').getAttribute("data-column"), "1");
   assert.equal(await page.locator("[data-marked]").count(), 1);
+  await press("d", "ArrowRight");
+  const comparison = page.locator("[data-demo-compare-dialog]");
+  const changed = comparison.locator("tr[data-changed]");
+  const count = await changed.count();
+  assert(count > 1);
+  const atChange = async (index) => assert(await changed.nth(index).locator("button").nth(1).evaluate(e => e === document.activeElement));
+  await atChange(0);
+  await press("p");
+  await atChange(count - 1);
+  await press("n", "n", "Enter");
+  assert(await page.locator("[data-demo-detail-dialog]").isVisible());
+  await press("Escape");
+  await atChange(1);
+  await comparison.getByRole("button", { name: /Prev change/ }).click();
+  await atChange(0);
+  await press("Escape");
+  assert.deepEqual(await focus(), previous);
 
   await page.locator("[data-demo-reset]").click();
   await press("ArrowLeft");

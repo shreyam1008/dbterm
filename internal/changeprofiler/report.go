@@ -96,6 +96,16 @@ func previewImage(blob []byte, scratch []byte) ([]byte, error) {
 // An oversized key is deliberately omitted from previews. In that case use
 // the stable offset instead of assuming a hash alone identifies a row.
 func (s *Store) ReportPage(ctx context.Context, anchor Anchor, table string, kind DiffKind, offset, limit int, edge *ReportRow, back bool) ([]ReportRow, error) {
+	return s.readReportPage(ctx, anchor, table, kind, offset, limit, edge, back && edge != nil && edge.Key != "")
+}
+
+// ReportTail reads the final limit changes in display order without walking
+// the earlier pages. A partial last page needs only the remaining row count.
+func (s *Store) ReportTail(ctx context.Context, anchor Anchor, table string, kind DiffKind, limit int) ([]ReportRow, error) {
+	return s.readReportPage(ctx, anchor, table, kind, 0, limit, nil, true)
+}
+
+func (s *Store) readReportPage(ctx context.Context, anchor Anchor, table string, kind DiffKind, offset, limit int, edge *ReportRow, back bool) ([]ReportRow, error) {
 	if limit <= 0 || limit > 200 || offset < 0 {
 		return nil, fmt.Errorf("invalid report page")
 	}
@@ -128,7 +138,7 @@ func (s *Store) ReportPage(ctx context.Context, anchor Anchor, table string, kin
 		}
 		offset = 0
 	}
-	if seek && back {
+	if back {
 		query += ` ORDER BY kind DESC,key_hash DESC,key_blob DESC`
 	} else {
 		query += ` ORDER BY kind,key_hash,key_blob`
@@ -191,7 +201,7 @@ func (s *Store) ReportPage(ctx context.Context, anchor Anchor, table string, kin
 		}
 		page = append(page, r)
 	}
-	if seek && back {
+	if back {
 		slices.Reverse(page)
 	}
 	return page, rows.Err()

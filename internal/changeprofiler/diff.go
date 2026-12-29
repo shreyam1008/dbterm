@@ -324,6 +324,36 @@ const insertDiffSQL = `INSERT INTO profiler_diff_rows
 	(anchor_id,table_name,key_hash,key_blob,kind,before_blob,after_blob,changed_columns_json) VALUES(?,?,?,?,?,?,?,?)`
 
 func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, baseline *TablePlan, progress ProgressFunc) error {
+	// For a much smaller source prefer the bulk anti-join for deletes. Only
+	// retry a layout mismatch, on the same pinned SQLite read transaction.
+	ordered := baseline != nil && baseline.EstimatedRows > maxCompactRows &&
+		anchor.Engine == config.SQLite && anchor.snapshotVersion == typedSnapshotVersion &&
+		!isBackupPair(anchor.ConnectionKey) && plan.rowIDPrimary &&
+		(plan.EstimatedRows <= 0 || plan.EstimatedRows >= baseline.EstimatedRows/4)
+	if ordered {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT ordered_scan"); err != nil {
+			return err
+		}
+		err := compareSnapshotRows(ctx, source, tx, anchor, plan, baseline, progress, true)
+		if err != nil && err != errUnordered {
+			return err
+		}
+		if err == errUnordered {
+			if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO ordered_scan"); rollbackErr != nil {
+				return rollbackErr
+			}
+		}
+		if _, releaseErr := tx.ExecContext(ctx, "RELEASE ordered_scan"); releaseErr != nil {
+			return releaseErr
+		}
+		if err == nil {
+			return nil
+		}
+	}
+	return compareSnapshotRows(ctx, source, tx, anchor, plan, baseline, progress, false)
+}
+
+func compareSnapshotRows(ctx context.Context, source Queryer, tx *sql.Tx, anchor Anchor, plan TablePlan, baseline *TablePlan, progress ProgressFunc, tryOrdered bool) error {
 	rows, names, types, err := queryTableRows(ctx, source, anchor, plan)
 	if err != nil {
 		return err
@@ -359,6 +389,9 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 	occurrences := map[[sha256.Size]byte]int{}
 	var count, bytesRead int64
 	var index *baselineIndex
+	var ordered *orderedBaseline
+	integerKey := snapshotIntegerKey(anchor, plan, names, types)
+	row := encodedRow{Cells: make([]encodedCell, len(names))}
 	lastProgress := time.Time{}
 	for rows.Next() {
 		if err := ctx.Err(); err != nil {
@@ -369,26 +402,35 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 		}
 		// An empty source only needs a bulk copy of the baseline.
 		if count == 0 && baseline != nil {
-			index, err = loadBaselineIndex(ctx, tx, anchor.ID, plan.Name, baseline.EstimatedRows)
+			if tryOrdered && integerKey != nil {
+				ordered, err = openOrderedBaseline(ctx, tx, anchor.ID, plan.Name, baseline.EstimatedRows, integerKey.integerLayout)
+				if err == nil {
+					defer ordered.close()
+				}
+			} else {
+				index, err = loadBaselineIndex(ctx, tx, anchor.ID, plan.Name, baseline.EstimatedRows, integerKey != nil)
+			}
 			if err != nil {
 				return err
 			}
 		}
-		row := normalizedRow(names, types, values)
-		rowBlob, rowHash, keyBlob, keyHash, err := encodeIdentity(row, plan.KeyColumns, plan.KeyKind, occurrences)
+		row.normalize(names, types, values)
+		rowBlob, rowHash, keyBlob, keyHash, err := integerKey.identity(row, values, plan, occurrences)
 		if err != nil {
 			return err
 		}
 		var beforeHash, beforeBlob []byte
 		lookupErr := sql.ErrNoRows
-		if index != nil {
+		if ordered != nil {
+			beforeHash, lookupErr = ordered.match(ctx, keyBlob)
+		} else if index != nil {
 			beforeHash, lookupErr = index.match(keyHash, keyBlob)
 		} else if baseline != nil {
 			lookupErr = lookup.QueryRowContext(ctx, anchor.ID, plan.Name, keyHash, keyBlob).Scan(&beforeHash)
 		}
 		switch {
 		case lookupErr == nil:
-			if index == nil {
+			if index == nil && ordered == nil {
 				if _, err := seen.ExecContext(ctx, anchor.ID, plan.Name, keyHash, keyBlob); err != nil {
 					return err
 				}
@@ -446,6 +488,13 @@ func scanCurrentTable(ctx context.Context, source Queryer, tx *sql.Tx, anchor An
 	if count == 0 && baseline != nil {
 		if err := recordAllDeleted(ctx, tx, anchor.ID, plan.Name); err != nil {
 			return err
+		}
+		bulkDelete = false
+	} else if ordered != nil {
+		for ordered.valid {
+			if err := ordered.deleteOne(ctx); err != nil {
+				return err
+			}
 		}
 		bulkDelete = false
 	} else if index != nil {

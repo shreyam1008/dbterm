@@ -121,6 +121,46 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	if row, _ := grid.GetSelection(); row != 1 || !strings.Contains(grid.GetTitle(), "201–400") {
 		t.Fatalf("down should advance one row, got %d", row)
 	}
+	backupRoundKey(a, tcell.KeyEnd, 0)
+	if row, _ := grid.GetSelection(); row != 25 || !strings.Contains(grid.GetTitle(), "401–425") {
+		t.Fatal("End did not reach the aligned last page")
+	}
+	backupRoundKey(a, tcell.KeyRune, 'f')
+	if !strings.Contains(grid.GetTitle(), "updated · 1–200") {
+		t.Fatal("new kind did not start at first page")
+	}
+	grid.Select(14, 0)
+	backupRoundKey(a, tcell.KeyRune, 'a')
+	if row, _ := grid.GetSelection(); row != 25 || !strings.Contains(grid.GetTitle(), "401–425") {
+		t.Fatal("clearing filters lost the unfiltered position")
+	}
+	backupRoundKey(a, tcell.KeyRune, 'f')
+	if row, _ := grid.GetSelection(); row != 14 {
+		t.Fatal("cycling filters lost the filtered position")
+	}
+	backupRoundKey(a, tcell.KeyRune, 'f')
+	backupRoundKey(a, tcell.KeyHome, 0)
+	if row, _ := grid.GetSelection(); row != 1 || !strings.Contains(grid.GetTitle(), "1–200") {
+		t.Fatal("Home did not reach first change")
+	}
+	grid.Select(200, 0)
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	for _, key := range []rune{']', '[', ']'} {
+		backupRoundKey(a, tcell.KeyRune, key)
+		a.app.ForceDraw()
+		want, number := 1, "201/425"
+		if key == '[' {
+			want, number = 200, "200/425"
+		}
+		detail, ok := a.app.GetFocus().(*tview.Table)
+		if row, _ := grid.GetSelection(); row != want || !ok || detail == grid || !strings.Contains(detail.GetTitle(), number) {
+			t.Fatalf("detail step %c: grid at %d, expected row %s in detail", key, row, number)
+		}
+	}
+	backupRoundKey(a, tcell.KeyEscape, 0)
+	if row, _ := grid.GetSelection(); row != 1 || a.app.GetFocus() != grid || !strings.Contains(grid.GetTitle(), "201–400") {
+		t.Fatal("detail step lost the grid position or focus")
+	}
 	backupRoundKey(a, tcell.KeyTab, 0)
 	list.SetCurrentItem(1)
 	for _, size := range [][2]int{{40, 12}, {80, 24}, {120, 30}, {160, 45}} {
@@ -154,6 +194,24 @@ func TestProfilerReportPagesAllChangesAndSwitchesFocus(t *testing.T) {
 	if _, err := second.Scan(ctx, source, anchor.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
+	backupRoundKey(a, tcell.KeyEnd, 0)
+	if !a.pages.HasPage("alert") {
+		t.Fatal("End crossed into another scan")
+	}
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	grid.Select(200, 0)
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	detail := a.app.GetFocus()
+	backupRoundKey(a, tcell.KeyRune, ']')
+	if !a.pages.HasPage("alert") {
+		t.Fatal("detail crossed into another scan")
+	}
+	backupRoundKey(a, tcell.KeyEnter, 0)
+	if row, _ := grid.GetSelection(); row != 200 || a.app.GetFocus() != detail {
+		t.Fatal("failed step moved the grid or lost detail focus")
+	}
+	backupRoundKey(a, tcell.KeyEscape, 0)
+	grid.Select(5, 0)
 	backupRoundKey(a, tcell.KeyRune, ']')
 	if !a.pages.HasPage("alert") {
 		t.Fatal("crossed into another scan")
