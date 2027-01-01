@@ -8,11 +8,15 @@ Important scope: backup supports all five database targets; restore currently su
 
 ## Documentation
 
+Search these guides by keyword at https://dbterm.shreyam1008.com.np/.well-known/search?q=backup. This searches published descriptions only.
+
+- [About dbterm](https://dbterm.shreyam1008.com.np/): terminal database explorer, SQL client and backup agent by Shreyam Adhikari.
+
 - [Read-only JSON CLI](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell): `dbterm query` runs one statement against a SQLite file or a saved connection ID. Check the truncation flag and tagged values.
 - [Visual feature tour](https://dbterm.shreyam1008.com.np/features/#quick-tour): Real terminal screenshots and shortcuts for browsing, SQL tabs, backup comparison and recovery. The DuckDB preview requires a separate Linux build.
 - [Terminal database explorer comparison](https://dbterm.shreyam1008.com.np/comparison.md): Compare Harlequin, LazySQL, rainfrog, DBX and dbterm by workflow, with measurement methods and limitations.
 - [Complete user guide](https://dbterm.shreyam1008.com.np/guide.md): Installation, connections, dashboard, workspace, SQL, results, relationships, Change Profiler, services, backup, settings, CLI, paths, security, and troubleshooting.
-- [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md): Full backup job, agent, storage, retention, encryption, notification, inspection, and restore reference.
+- [Backup Center handbook](https://dbterm.shreyam1008.com.np/backup.md): PostgreSQL, MySQL/MariaDB, SQLite, Turso and D1 backup jobs, storage, retention, encryption, notifications and restore limitations.
 - [Local MCP server guide](https://dbterm.shreyam1008.com.np/agents.md): Agent setup, tools, scope controls, runtime flags, and read-only safety model.
 - [Change Profiler architecture](https://dbterm.shreyam1008.com.np/change-profiler.md): Portable before/after capture model and its attribution boundary.
 - [Complete combined context](https://dbterm.shreyam1008.com.np/llms-full.txt): Repository overview plus every primary operating manual in one document.

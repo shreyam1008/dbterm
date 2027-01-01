@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Search public dbterm guides by keyword. Database connections and queries stay local.
+  endpoint: "https://dbterm.shreyam1008.com.np/.well-known/search?q={query}"
+  method: GET
+  documentation: https://dbterm.shreyam1008.com.np/openapi.json
+---
+
 # dbterm: terminal database explorer, SQL client and backup agent
 
 dbterm is a keyboard-first database workbench created by [Shreyam Adhikari](https://shreyam1008.com.np/) (`shreyam1008`). The canonical product site is [dbterm.shreyam1008.com.np](https://dbterm.shreyam1008.com.np/) and the MIT-licensed source is on [GitHub](https://github.com/shreyam1008/dbterm).
