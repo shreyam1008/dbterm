@@ -87,6 +87,10 @@ const jsonLdBlocks = Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [];
     <meta name="description" content={description} />
     <meta name="author" content="Shreyam Adhikari" />
     <meta name="application-name" content="dbterm" />
+    <meta name="agent:instructions" content="Search public dbterm guides by keyword. Database connections and queries stay local." />
+    <meta name="agent:endpoint" content="https://dbterm.shreyam1008.com.np/.well-known/search?q={query}" />
+    <meta name="agent:method" content="GET" />
+    <meta name="agent:documentation" content="https://dbterm.shreyam1008.com.np/openapi.json" />
     <meta id="theme-color" name="theme-color" content="#f6f4ea" />
     <meta name="format-detection" content="telephone=no" />
     <meta name="google-site-verification" content="nsLMV5dqPB3vxpuq7DPX9iBtRAikKDpxEUJNvMnriTk" />

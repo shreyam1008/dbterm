@@ -17,6 +17,10 @@ and public signing keys.
 The existing `dbterm-discovery` Worker route adds discovery headers and serves
 `product.md` for homepage requests accepting Markdown. Its origin fetch must
 continue to work with Pages; check both normal HTML and Markdown after DNS changes.
+Pages runs `site/public/_worker.js` only on `/.well-known/search` to match
+keywords against links in `llms.txt`. Keep the route list narrow: APT packages,
+site assets and the Markdown documents are static. `verify:live` checks search
+separately because result pages have `X-Robots-Tag: noindex`.
 
 ## Verify a deployment
 

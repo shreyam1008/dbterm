@@ -363,6 +363,21 @@ const indexedSkill = JSON.parse(generatedIndex).skills?.find((skill) => skill.na
 assert(indexedSkill?.digest === skillDigest, "Agent Skill discovery digest does not match SKILL.md");
 
 const robotsText = await readDist("robots.txt");
+const { default: reader } = await import("../dist/_worker.js");
+const search = (q, method = "GET") => reader.fetch(new Request(expectedUrl(`.well-known/search?q=${q}`), { method }), {
+  ASSETS: { async fetch(req) {
+    assert(req.url === expectedUrl("llms.txt"), "search must use the local directory only");
+    return new Response(await readDist("llms.txt"));
+  } }
+});
+assert(JSON.stringify(JSON.parse(await readDist("_routes.json")).include) === '["/.well-known/search"]', "keep APT and site assets static");
+assert((await readDist("product.md")).includes("endpoint: \"" + expectedUrl(".well-known/search?q={query}")), "Markdown search link missing");
+assert((await readDist("index.html")).includes('name="agent:endpoint"'), "HTML search link missing");
+assert((await (await search("PostgreSQL+backup")).text()).includes("/backup.md"), "backup search failed");
+assert((await (await search("about")).text()).startsWith("# Search results\n\n- ["), "product search failed");
+assert((await search("sql", "POST")).status === 405, "search must be read-only");
+assert((await search("sql", "HEAD")).body === null, "HEAD must be empty");
+assert((await search("x".repeat(129))).status === 400, "reject overlong queries");
 assert(/^User-agent:\s*\*$/im.test(robotsText), "robots.txt needs the wildcard user agent");
 assert(/^Allow:\s*\/$/im.test(robotsText), "robots.txt must allow crawling");
 assert(/^Disallow:\s*\/cdn-cgi\/$/im.test(robotsText), "robots.txt must exclude Cloudflare-managed endpoints");

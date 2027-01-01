@@ -20,6 +20,13 @@ export async function verifyLive({ siteRoot, readDist, localPages, checkPage, im
   }
 
   const lf = (s) => s.replaceAll("\r\n", "\n");
+  const search = await fetch(new URL(".well-known/search?q=backup", siteRoot), {
+    headers: { Accept: "text/markdown" }, redirect: "manual", signal: AbortSignal.timeout(15_000)
+  });
+  assert.equal(search.status, 200);
+  assert.match(search.headers.get("content-type") || "", /^text\/markdown/);
+  assert.match(search.headers.get("x-robots-tag") || "", /noindex/);
+  assert.match(await search.text(), /^# Search results\n[^]*\/backup\.md/);
   for (const [route, type, source = route] of [
     ["sitemap.xml", "application/xml"],
     ["robots.txt", "text/plain"],
