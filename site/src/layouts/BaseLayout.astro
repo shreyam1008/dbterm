@@ -212,7 +212,7 @@ const jsonLdBlocks = Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [];
       </div>
     </footer>
 
-    <script is:inline>
+    <script is:inline data-cfasync="false">
       const themeButton = document.querySelector("[data-theme-toggle]");
 
       const applyTheme = (theme) => {
@@ -248,6 +248,7 @@ const jsonLdBlocks = Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [];
       };
 
       document.querySelectorAll("[data-copy-target]").forEach((button) => {
+        button.hidden = false;
         button.setAttribute("aria-live", "polite");
         button.addEventListener("click", async () => {
           const source = document.getElementById(button.dataset.copyTarget || "");

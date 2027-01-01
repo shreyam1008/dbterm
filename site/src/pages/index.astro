@@ -283,22 +283,19 @@ const faqJsonLd = {
           </div>
           <span class="rounded border border-[#45475a] px-2 py-1 font-mono text-[.62rem] text-[#a6adc8]">v{currentRelease.version}</span>
         </div>
-        <div class="mb-3 flex gap-1 border-b border-[#313244]" role="tablist" aria-label="Installation platform">
-          <button class="install-tab" type="button" role="tab" aria-selected="true" aria-controls="install-unix-panel" data-install-tab="unix">Linux / macOS</button>
-          <button class="install-tab" type="button" role="tab" aria-selected="false" aria-controls="install-windows-panel" data-install-tab="windows">Windows</button>
-        </div>
-        <div id="install-unix-panel" role="tabpanel" data-install-panel="unix">
-          <div class="flex min-w-0 items-start gap-3 rounded-lg border border-[#313244] bg-[#181825] p-3">
-            <pre class="m-0 min-w-0 flex-1 overflow-x-auto font-mono text-[.68rem] leading-relaxed"><code id="install-unix" class="text-[#cdd6f4]">{installUnix}</code></pre>
-            <button class="install-copy" type="button" data-copy-target="install-unix" data-default-label="Copy">Copy</button>
-          </div>
-        </div>
-        <div id="install-windows-panel" role="tabpanel" data-install-panel="windows" hidden>
-          <div class="flex min-w-0 items-start gap-3 rounded-lg border border-[#313244] bg-[#181825] p-3">
-            <pre class="m-0 min-w-0 flex-1 overflow-x-auto font-mono text-[.68rem] leading-relaxed"><code id="install-windows" class="text-[#cdd6f4]">{installWindows}</code></pre>
-            <button class="install-copy" type="button" data-copy-target="install-windows" data-default-label="Copy">Copy</button>
-          </div>
-        </div>
+        <fieldset class="min-w-0">
+          <legend class="sr-only">Installation platform</legend>
+          <input class="sr-only" type="radio" name="platform" id="platform-unix" value="unix" checked />
+          <label class="install-tab" for="platform-unix">Linux / macOS</label>
+          <input class="sr-only" type="radio" name="platform" id="platform-windows" value="windows" />
+          <label class="install-tab" for="platform-windows">Windows</label>
+          {Object.entries({ unix: installUnix, windows: installWindows }).map(([platform, command]) => (
+            <div id={`install-${platform}-panel`} class="mt-3 flex min-w-0 items-start gap-3 rounded-lg border border-[#313244] bg-[#181825] p-3">
+              <pre class="m-0 min-w-0 flex-1 overflow-x-auto font-mono text-[.68rem] leading-relaxed"><code id={`install-${platform}`} class="text-[#cdd6f4]">{command}</code></pre>
+              <button hidden class="install-copy" type="button" data-copy-target={`install-${platform}`} data-default-label="Copy">Copy</button>
+            </div>
+          ))}
+        </fieldset>
         <div class="mt-4 flex flex-wrap gap-x-5 gap-y-2 font-mono text-[.66rem]">
           <a class="text-[#a6e3a1]" href={currentRelease.url}>Binaries ↗</a>
           <a class="text-[#a6e3a1]" href={store.url}>Microsoft Store {store.version} (US) ↗</a>
@@ -466,20 +463,14 @@ dbterm backup status --json</code></pre>
     </div>
   </section>
 
-  <script>
-    const installTabs = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-install-tab]"));
-    const installPanels = Array.from(document.querySelectorAll<HTMLElement>("[data-install-panel]"));
-    installTabs.forEach((tab) => {
-      tab.addEventListener("click", () => {
-        const target = tab.dataset.installTab;
-        installTabs.forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
-        installPanels.forEach((panel) => { panel.hidden = panel.dataset.installPanel !== target; });
-      });
-    });
-  </script>
-
   <style>
+    #platform-unix:checked ~ #install-windows-panel,
+    #platform-windows:checked ~ #install-unix-panel {
+      display: none;
+    }
+
     .install-tab {
+      display: inline-block;
       border: 0;
       border-bottom: 2px solid transparent;
       background: transparent;
@@ -489,7 +480,12 @@ dbterm backup status --json</code></pre>
       cursor: pointer;
     }
 
-    .install-tab[aria-selected="true"] {
+    input:focus-visible + .install-tab {
+      outline: 2px solid #a6e3a1;
+      outline-offset: 2px;
+    }
+
+    input:checked + .install-tab {
       border-bottom-color: #a6e3a1;
       color: #a6e3a1;
     }

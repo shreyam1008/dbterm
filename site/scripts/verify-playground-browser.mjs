@@ -10,6 +10,19 @@ const errors = [];
 let browser;
 try {
   browser = await chromium.launch({ channel: "chrome" });
+  const installer = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 320, height: 844 } });
+  await installer.goto(url + "#package-versions");
+  assert.ok(await installer.locator("#package-versions").isVisible());
+  assert.equal(await installer.locator("#package-versions li").count(), 5);
+  assert.ok(await installer.locator("#install-unix").isVisible());
+  await installer.getByText("Windows", { exact: true }).click();
+  assert.match(await installer.locator("#install-windows:visible").innerText(), /install\.ps1/);
+  assert.ok(await installer.locator("#install-unix").isHidden());
+  assert.equal(await installer.locator("#install button:visible").count(), 0);
+  await installer.getByRole("radio", { name: "Windows" }).press("ArrowLeft");
+  assert.ok(await installer.locator("#install-unix").isVisible());
+  assert.ok(await installer.locator("#install-windows").isHidden());
+  await installer.close();
   const open = async (width, touch = false) => {
     const page = await browser.newPage({
       viewport: { width, height: 844 }, reducedMotion: "reduce", hasTouch: touch, isMobile: touch

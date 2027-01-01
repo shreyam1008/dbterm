@@ -1,5 +1,18 @@
 # dbterm distribution and promotion log
 
+## Gandaki package availability — 1 January 2027
+
+[Compare versions](https://dbterm.shreyam1008.com.np/#package-versions) before
+installing. Signed APT, Homebrew and Scoop serve v0.17.0. The US x64 Store
+catalog offers 0.11.1.0 and the WinGet community repository lists 0.14.0.
+
+The [Windows Server 2025 run](https://github.com/shreyam1008/dbterm/actions/runs/53133676386)
+used WinGet 1.30.320 with the published 0.14.0 and candidate 0.17.0 manifests.
+Both validated. On x64 the upgrade, fresh installation and removal passed.
+The installed `dbterm.exe` matched the GitHub release hash after each install.
+The arm64 installer hash matched the release; native arm64 testing and community
+publication remain pending.
+
 ## Gandaki release — 29 December 2026
 
 [v0.17.0 Gandaki](https://github.com/shreyam1008/dbterm/releases/tag/v0.17.0)
@@ -62,7 +75,7 @@ package was cross-built and inspected only. AUR RPC returned no `dbterm-bin` ent
 The [WinGet directory](https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm)
 still listed v0.14.0. The three local v0.17.0 candidates passed Microsoft's
 1.28.0 schemas and both hashes matched. Native validation and installation
-remain pending. The [US Store](microsoft-store.md) served v0.11.1.0. The
+were pending at release time. The [US Store](microsoft-store.md) served v0.11.1.0. The
 [x64 MSIX build](https://github.com/shreyam1008/dbterm/actions/runs/52482996002)
 produced `0.17.0.0`, SHA-256
 `24194837067f7e91e147a29bd907faaf8cfc81e31c7c6861a0613c847bd03e06`.
