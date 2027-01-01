@@ -86,7 +86,7 @@ dbterm backup restore \
       // STDIO integration and open public documentation, but it cannot access
       // a database or receive credentials in the browser.
       (() => {
-        const context = navigator.modelContext;
+        const context = document.modelContext ?? navigator.modelContext;
         if (!context?.registerTool && !context?.provideContext) return;
         const origin = window.location.origin;
         const tools = [
@@ -118,11 +118,10 @@ dbterm backup restore \
         ];
         if (context.registerTool) {
           const controller = new AbortController();
-          window.addEventListener("pagehide", () => controller.abort(), { once: true });
+          window.addEventListener("pagehide", (event) => { if (!event.persisted) controller.abort(); });
           tools.forEach((tool) => {
             try { void context.registerTool(tool, { signal: controller.signal }); } catch {}
           });
-        }
-        if (context.provideContext) void context.provideContext({ tools });
+        } else if (context.provideContext) void context.provideContext({ tools });
       })();
     })();</script></body></html>
