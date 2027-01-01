@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import sharp from "sharp";
 import { renderTour } from "./readme-tour.mjs";
 
@@ -283,6 +284,18 @@ for (const [relativePath, markers] of documentMarkers) {
 }
 
 const indexHtml = await readDist("index.html");
+const webmcp = [...indexHtml.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
+  .map((match) => match[1]).find((script) => script.includes("get_dbterm_release"));
+assert(webmcp, "missing WebMCP script");
+const tools = new Map();
+runInNewContext(webmcp, {
+  window: { location: siteRoot, addEventListener() {} },
+  document: { modelContext: { registerTool(tool) { tools.set(tool.name, tool); } } },
+  navigator: {}, AbortController,
+});
+const release = tools.get("get_dbterm_release")?.execute({});
+assert(release?.version === releaseVersion && release.url === releaseUrl, "WebMCP release differs from the release manifest");
+assert(tools.has("open_dbterm_resource"), "WebMCP public resource lookup missing");
 assert(indexHtml.includes('href="https://apps.microsoft.com/detail/9P0RG2ZJ47M8"'), "home must link the live dbterm Microsoft Store listing");
 assert(!indexHtml.includes("Microsoft Store is not published yet"), "home still claims the Microsoft Store listing is unpublished");
 assert(indexHtml.includes(`"softwareVersion":"${releaseVersion}"`), "home structured data version differs from the release manifest");
