@@ -71,9 +71,14 @@ scoop install dbterm
 
 ### WinGet
 
+Check the version offered by the community repository before installing:
+
 ```powershell
+winget show --id Shreyam1008.dbterm --exact --source winget
 winget install --id Shreyam1008.dbterm --exact --source winget
 ```
+
+The [Microsoft Store](https://apps.microsoft.com/detail/9P0RG2ZJ47M8) has its own review cycle. [Compare package versions](https://dbterm.shreyam1008.com.np/#package-versions) if a command or shortcut is missing. In PowerShell, `Get-Command dbterm -All` shows which copies are on your path. Use the channel that installed your copy to update it.
 
 ### Signed APT
 
@@ -86,7 +91,7 @@ dbterm --version
 dbterm --info
 ```
 
-Update to the newest release or a specific version:
+For a direct installation, update to the newest release or a specific version:
 
 ```bash
 dbterm --update
