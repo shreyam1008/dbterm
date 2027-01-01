@@ -116,6 +116,11 @@ func (p *sqlitePair) compareTable(ctx context.Context, tx *sql.Tx, anchor Anchor
 		compared++
 		if progress != nil && (compared == 1 || time.Since(last) >= 200*time.Millisecond) {
 			progress(Progress{Phase: "comparing", Table: plan.Name, Rows: compared})
+			// Cancellation in the callback can close the statement before the
+			// next write. Return the cancellation error directly.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			last = time.Now()
 		}
 		var kind DiffKind
