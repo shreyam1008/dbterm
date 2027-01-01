@@ -11,6 +11,7 @@ Important scope: backup supports all five database targets; restore currently su
 Search these guides by keyword at https://dbterm.shreyam1008.com.np/.well-known/search?q=backup. This searches published descriptions only.
 
 - [About dbterm](https://dbterm.shreyam1008.com.np/): terminal database explorer, SQL client and backup agent by Shreyam Adhikari.
+- [Install and compare package versions](https://dbterm.shreyam1008.com.np/#package-versions): Check signed APT, Homebrew, Scoop, WinGet and Microsoft Store versions against the GitHub release. On Windows, check which build runs with `dbterm --version`.
 
 - [Read-only JSON CLI](https://dbterm.shreyam1008.com.np/guide/#run-a-read-only-query-from-the-shell): `dbterm query` runs one statement against a SQLite file or a saved connection ID. Check the truncation flag and tagged values.
 - [Visual feature tour](https://dbterm.shreyam1008.com.np/features/#quick-tour): Real terminal screenshots and shortcuts for browsing, SQL tabs, backup comparison and recovery. The DuckDB preview requires a separate Linux build.

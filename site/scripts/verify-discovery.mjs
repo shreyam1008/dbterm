@@ -344,6 +344,17 @@ for (const url of llmsLinks.filter((url) => url.origin === siteRoot.origin)) {
 const generatedProduct = await readDist("product.json");
 assert(generatedProduct.trimEnd() === productSource.trimEnd(), "dist/product.json differs from repository product.json");
 const product = JSON.parse(generatedProduct);
+const packages = indexHtml.match(/<div id="package-versions"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+assert(packages && llms.includes(`${siteRoot.href}#package-versions`), "package comparison must be discoverable");
+for (const channel of ["APT repository", "Homebrew tap", "Scoop bucket", "WinGet", "Microsoft Store listing"]) {
+  const item = product.distributions.find((entry) => entry.channel === channel);
+  assert(item?.status === "live" && item.version && /^\d{4}-\d{2}-\d{2}$/.test(item.verifiedAt), `${channel} needs a verified version`);
+  const href = channel === "APT repository" ? "/guide/#signed-apt" : item.url;
+  const [caption, list] = packages.split("<ul");
+  const row = list.split("</li>").find((line) => line.includes(`href="${href}"`));
+  const label = row?.match(/<a\b[^>]*>([^<]*)<\/a>/)?.[1].trim();
+  assert(label?.endsWith(` ${item.version}`) && (caption + row).includes(`datetime="${item.verifiedAt}"`), `${channel} version or date differs from product.json`);
+}
 for (const channel of ["Product website", "GitHub Releases"]) {
   const distribution = product.distributions?.find((entry) => entry.channel === channel);
   assert(distribution?.version === releaseVersion, `${channel} version differs from the release manifest`);

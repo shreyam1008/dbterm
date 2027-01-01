@@ -113,7 +113,7 @@ scoop install dbterm
 winget install --id Shreyam1008.dbterm --exact --source winget
 ```
 
-Package-manager versions can lag behind GitHub Releases.
+[Compare package versions](https://dbterm.shreyam1008.com.np/#package-versions) before installing. Run `dbterm --version` to check the build your terminal uses.
 
 ### Debian / Ubuntu
 

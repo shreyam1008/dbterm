@@ -5,6 +5,12 @@ import ShaderField from "../components/ShaderField.astro";
 import ScreenshotTour from "../components/ScreenshotTour.astro";
 import { explorer, height, imageObjects, socialPreview, width } from "../lib/tour";
 import { currentRelease, releaseGo } from "../lib/release";
+import { distributions } from "../../../product.json";
+
+const packages = distributions.filter(({ status, verifiedAt }) => status === "live" && verifiedAt);
+const store = packages.find(({ channel }) => channel === "Microsoft Store listing");
+if (!store) throw new Error("Missing verified Microsoft Store listing");
+const checkedTogether = packages.every((entry) => entry.verifiedAt === store.verifiedAt);
 
 const title = "dbterm — Terminal Database Explorer & SQL Client";
 const description =
@@ -295,13 +301,26 @@ const faqJsonLd = {
         </div>
         <div class="mt-4 flex flex-wrap gap-x-5 gap-y-2 font-mono text-[.66rem]">
           <a class="text-[#a6e3a1]" href={currentRelease.url}>Binaries ↗</a>
-          <a class="text-[#a6e3a1]" href="https://apps.microsoft.com/detail/9P0RG2ZJ47M8">Microsoft Store ↗</a>
+          <a class="text-[#a6e3a1]" href={store.url}>Microsoft Store {store.version} (US) ↗</a>
           <a class="text-[#a6e3a1]" href={withBase("/guide/")}>Install guide →</a>
         </div>
         <details class="mt-4 text-sm">
           <summary class="cursor-pointer text-[#a6e3a1]">APT, Homebrew, Scoop and WinGet</summary>
-          <p class="mt-3">Use signed APT on Debian or Ubuntu, Homebrew on macOS, or Scoop and WinGet on Windows. Package-manager versions may differ from the GitHub release.</p>
-          <a class="text-[#a6e3a1] underline" href={withBase("/guide/#install-verify-update-and-uninstall")}>Package-manager install instructions →</a>
+          <div id="package-versions" class="my-3">
+            <p>Each channel updates separately. Run <code class="whitespace-nowrap text-[#a6e3a1]">dbterm --version</code> to check your build.</p>
+            {checkedTogether && <small class="text-[#a6adc8]">Checked <time datetime={store.verifiedAt}>{store.verifiedAt}</time></small>}
+            <ul class="mt-2 grid gap-1 p-0">
+              {packages.map(({ channel, url, version, verifiedAt }) => (
+                <li class="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <a class="py-1 text-[#a6e3a1] underline" href={channel === "APT repository" ? withBase("/guide/#signed-apt") : url}>
+                    {channel === "Microsoft Store listing" ? "Microsoft Store (US x64)" : channel} {version}
+                  </a>
+                  {!checkedTogether && <small class="text-[#a6adc8]">Checked <time datetime={verifiedAt}>{verifiedAt}</time></small>}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <a class="text-[#a6e3a1] underline" href={withBase("/guide/#install-verify-update-and-uninstall")}>Installation instructions →</a>
         </details>
         <p class="mt-3 mb-0 text-xs text-[#a6adc8]">Release binaries built with <a class="text-[#a6e3a1] underline" href={`https://github.com/shreyam1008/dbterm/blob/v${currentRelease.version}/go.mod`}>Go {releaseGo}</a>. No Go installation required.</p>
       </aside>
