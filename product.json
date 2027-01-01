@@ -8,7 +8,7 @@
   "lifecycle": "released",
   "repository": "https://github.com/shreyam1008/dbterm",
   "canonicalUrl": "https://dbterm.shreyam1008.com.np/",
-  "creatorUrl": "https://shreyam1008.com.np/me",
+  "creatorUrl": "https://shreyam1008.com.np/",
   "versionSource": "cmd/dbterm/releases.txt",
   "verifyCommand": "go test ./... && (cd site && bun install --frozen-lockfile && bun run verify)",
   "changelog": "cmd/dbterm/releases.txt",
@@ -49,35 +49,35 @@
       "status": "live",
       "url": "https://dbterm.shreyam1008.com.np/apt/dists/stable/Release",
       "version": "0.17.0",
-      "verifiedAt": "2026-12-29"
+      "verifiedAt": "2027-01-01"
     },
     {
       "channel": "Homebrew tap",
       "status": "live",
       "url": "https://github.com/shreyam1008/homebrew-tap/blob/main/Formula/dbterm.rb",
       "version": "0.17.0",
-      "verifiedAt": "2026-12-29"
+      "verifiedAt": "2027-01-01"
     },
     {
       "channel": "Scoop bucket",
       "status": "live",
       "url": "https://github.com/shreyam1008/scoop-bucket/blob/main/bucket/dbterm.json",
       "version": "0.17.0",
-      "verifiedAt": "2026-12-29"
+      "verifiedAt": "2027-01-01"
     },
     {
       "channel": "WinGet",
       "status": "live",
       "url": "https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/Shreyam1008/dbterm",
       "version": "0.14.0",
-      "verifiedAt": "2026-12-29"
+      "verifiedAt": "2027-01-01"
     },
     {
       "channel": "Microsoft Store listing",
       "status": "live",
       "url": "https://apps.microsoft.com/detail/9P0RG2ZJ47M8",
       "version": "0.11.1.0",
-      "verifiedAt": "2026-12-29"
+      "verifiedAt": "2027-01-01"
     }
   ]
 }
